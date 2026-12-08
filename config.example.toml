@@ -1,0 +1,158 @@
+# Miso — example configuration.
+# Copy to ~/.config/miso/config.toml (or ./miso.toml in a project, or point
+# $SR_CONFIG / --config at it). No secret in this file.
+#
+# The model ids below must be FILLED IN / CHECKED for your accounts:
+#  - claude: aliases documented by `claude --help` (opus, sonnet, fable) or a full name;
+#  - agy:    ids listed by `agy models` (checked by `miso doctor`);
+#  - codex:  leave `model` out to keep the model of ~/.codex/config.toml.
+# An unavailable model is only detected at launch (CLI error), except for agy.
+
+# Reference configuration: used when the selector fails, hesitates or is not configured
+# (replaced automatically, for one routing, when its quota is exhausted).
+reference = "claude-sonnet-medium"
+
+# Automatic routing: a profile is excluded when its agent has less than this percentage left
+# in one of its quota windows (5 h, week…).
+min_remaining_pct = 3
+
+# Unified conversation (`miso`): agents run headless, nobody can answer their approval
+# prompts. This level says what they may do on their own:
+#   "read"  : read-only (claude: your settings; codex read-only; agy --mode=plan)
+#   "edits" : project files may be edited (claude acceptEdits, codex workspace-write,
+#             agy default mode, which also runs commands); anything else is denied (✗)
+#   "auto"  : claude --permission-mode auto; codex workspace-write; agy default mode
+#   "all"   : (default) no sandbox, nothing asked: claude --dangerously-skip-permissions,
+#             codex danger-full-access + approval never, agy default mode. Agents act as you.
+# Shift-Tab changes it for the session. Ctrl-O opens the session in the native TUI.
+[chat]
+permissions = "all"
+# Maximum size (characters) of the conversation excerpt handed to an agent that missed the
+# latest exchanges (less when its window is nearly full; halved when a task state exists).
+context_chars = 24000
+# Hidden folder (relative to the current directory) where agents must write their working files
+# (reports, plans, notes…). Created with a "*" .gitignore: never versioned.
+work_dir = ".sr"
+# codex through `codex app-server` (live approvals, edit diffs); false = `codex exec --json`.
+codex_app_server = true
+# Keep routing to the agent that holds the conversation (its native session remembers
+# everything); the selector then only picks its model and effort. It moves to another agent when
+# that one has less than sticky_min_pct % of quota left, cannot take the message, or is forced.
+sticky = true
+sticky_min_pct = 20
+# The agents keep a short task state in <work_dir>/state/<conversation>.md, read first by an
+# agent taking over (with the files changed since its last turn, then the latest exchanges).
+state_file = true
+# More directories the agents may read and work in, in every conversation ("~" = whole home).
+# add_dirs = ["~"]
+# Let codex use the network in its sandbox (git clone, gh, package managers).
+# network = false
+
+# Executables: a name resolved through PATH, or an absolute path.
+[cli]
+claude = "claude"
+codex = "codex"
+antigravity = "agy"
+
+# Selector: a small model picks the profile from the task AND the remaining quotas
+# (read at every routing: `claude -p /usage`, `agy -p /quota`, codex's local journal).
+# provider = "cli": asks one of the installed CLIs, with its own login (subscription), without
+# tools or saved session. The first entry of `chain` whose quota is not exhausted is called; the
+# next one is only tried on a technical failure.
+[selector]
+provider = "cli"
+chain = [
+  { agent = "claude", model = "haiku", effort = "low" },          # ~2-4 s, Claude Code quota
+  { agent = "antigravity", model = "gemini-3.8-flash-low" },      # ~5 s, agy "Gemini" quota
+]
+timeout_secs = 20
+# API variant (key billed separately):
+# provider = "anthropic"            # or "openai" (chat/completions-compatible endpoint)
+# model = "claude-haiku-5-5"
+# api_key_env = "ANTHROPIC_API_KEY"
+# max_tokens = 200
+
+# Candidate profiles = (agent, model, effort).
+#  strengths / notes : capabilities DECLARED by you (passed to the selector, not measured)
+#  cost_tier         : ESTIMATE (low | medium | high), only used as a tie-breaker
+#  extra_args        : arguments added as is to the CLI (argv, never a shell).
+#                      Options that disable safeguards (bypass/yolo) are refused.
+#  enabled = false   : excludes the profile without deleting it.
+# Efforts: claude and agy accept low|medium|high|xhigh|max; codex gets
+# -c model_reasoning_effort="<effort>" (values not checked by the router).
+
+[[profile]]
+id = "claude-fable-max"
+agent = "claude"
+model = "fable"                      # alias of the latest Fable
+effort = "max"
+strengths = ["hardest tasks", "long autonomous sessions", "architecture", "elusive bugs"]
+notes = "the most powerful and the most expensive in quota: only when the task requires it"
+cost_tier = "high"
+
+[[profile]]
+id = "claude-opus-high"
+agent = "claude"
+model = "opus"
+effort = "high"
+strengths = ["hard debugging", "multi-file refactoring", "Rust", "long reasoning"]
+cost_tier = "high"
+# Example: allow edits without prompting in headless mode (the user's choice):
+# extra_args = ["--permission-mode", "acceptEdits"]
+
+[[profile]]
+id = "claude-sonnet-medium"
+agent = "claude"
+model = "sonnet"
+effort = "medium"
+strengths = ["everyday tasks", "small fixes", "tests", "documentation"]
+cost_tier = "medium"
+
+[[profile]]
+id = "claude-haiku-low"
+agent = "claude"
+model = "haiku"
+effort = "low"
+strengths = ["questions", "greetings", "short explanations", "small obvious edits"]
+cost_tier = "low"
+
+[[profile]]
+id = "codex-default"
+agent = "codex"
+# model = "<model-id>"               # omitted = model of ~/.codex/config.toml
+effort = "high"
+strengths = ["feature implementation", "scripts and shell tooling", "TypeScript/Python"]
+cost_tier = "medium"
+# For codex, prefer -c key=value (accepted by both `exec` and `exec resume`):
+# extra_args = ["-c", "sandbox_mode=\"workspace-write\""]
+
+[[profile]]
+id = "agy-gemini-flash"
+agent = "antigravity"
+model = "gemini-3.8-flash-high"      # the effort is in the model name: agy refuses --effort on top
+strengths = ["quick tasks", "web front-end", "browser navigation"]
+cost_tier = "low"
+enabled = true
+
+# Claude and GPT models served by agy ("Claude and GPT models" group of `agy /quota`):
+# agy quota separate from Claude Code's; 4.6 versions, older than native claude.
+[[profile]]
+id = "agy-claude-opus"
+agent = "antigravity"
+model = "claude-opus-4-6-thinking"   # check with `agy models`
+strengths = ["long reasoning", "refactoring", "agy quota separate from Claude Code"]
+cost_tier = "low"
+
+[[profile]]
+id = "agy-claude-sonnet"
+agent = "antigravity"
+model = "claude-sonnet-4-6"          # check with `agy models`
+strengths = ["everyday tasks", "agy quota separate from Claude Code"]
+cost_tier = "low"
+
+[[profile]]
+id = "agy-gpt-oss"
+agent = "antigravity"
+model = "gpt-oss-120b-medium"        # check with `agy models`
+strengths = ["simple tasks", "scripts"]
+cost_tier = "low"

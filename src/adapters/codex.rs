@@ -1,0 +1,205 @@
+//! Codex: `codex exec --json ... -` (prompt on stdin), resume with
+//! `codex exec resume --json ... <thread_id> -`. Effort is passed as
+//! `-c model_reasoning_effort="<effort>"`. Sandbox/approvals stay those of the
+//! user's Codex config. No App Server, no SDK.
+
+use super::{short, Adapter, Event, Launch};
+use serde_json::Value;
+use std::process::Command;
+
+pub struct Codex;
+
+impl Adapter for Codex {
+    fn command(&self, l: &Launch) -> Command {
+        let mut c = Command::new(l.exe);
+        c.arg("exec");
+        if l.resume.is_some() {
+            c.arg("resume");
+        }
+        c.arg("--json");
+        if let Some(m) = &l.profile.model {
+            c.args(["-m", m]);
+        }
+        if let Some(e) = &l.profile.effort {
+            // effort validated as [A-Za-z0-9_-]+ by the registry: safe TOML string
+            c.args(["-c", &format!("model_reasoning_effort=\"{e}\"")]);
+        }
+        c.args(&l.profile.extra_args);
+        if let Some(id) = l.resume {
+            c.arg(id);
+        }
+        c.arg("-");
+        c
+    }
+
+    fn prompt_on_stdin(&self) -> bool {
+        true
+    }
+
+    fn parse_line(&self, line: &str) -> Vec<Event> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
+        let mut ev = vec![];
+        match v["type"].as_str() {
+            Some("thread.started") => {
+                if let Some(id) = v["thread_id"].as_str() {
+                    ev.push(Event::Session(id.into()));
+                }
+            }
+            Some("item.started") => {
+                let it = &v["item"];
+                match it["type"].as_str() {
+                    Some("command_execution") => ev.push(Event::ToolCall {
+                        id: it["id"].as_str().unwrap_or("").into(),
+                        title: format!("Shell {}", short(&unwrap_shell(it["command"].as_str().unwrap_or("")), 140)),
+                        input: Value::Null,
+                    }),
+                    Some("mcp_tool_call") => ev.push(Event::Tool(format!(
+                        "MCP {}.{}",
+                        it["server"].as_str().unwrap_or("?"),
+                        it["tool"].as_str().unwrap_or("?")
+                    ))),
+                    Some("web_search") => {
+                        ev.push(Event::Tool(format!("web search: {}", short(it["query"].as_str().unwrap_or(""), 100))))
+                    }
+                    _ => {}
+                }
+            }
+            Some("item.completed") => {
+                let it = &v["item"];
+                match it["type"].as_str() {
+                    Some("agent_message") => {
+                        if let Some(t) = it["text"].as_str() {
+                            ev.push(Event::Text(t.into()));
+                        }
+                    }
+                    Some("command_execution") => {
+                        let code = it["exit_code"].as_i64();
+                        let ok = it["status"] == "completed" && code.is_none_or(|c| c == 0);
+                        let mut output = it["aggregated_output"].as_str().unwrap_or("").to_string();
+                        if !ok && output.trim().is_empty() {
+                            output = format!("exit code {}", code.map(|c| c.to_string()).unwrap_or("?".into()));
+                        }
+                        ev.push(Event::ToolResult { id: it["id"].as_str().unwrap_or("").into(), ok, output });
+                    }
+                    Some("file_change") => {
+                        let files: Vec<String> = it["changes"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|c| format!("{} ({})", c["path"].as_str().unwrap_or("?"), c["kind"].as_str().unwrap_or("?")))
+                            .collect();
+                        ev.push(Event::Tool(format!("files: {}", short(&files.join(", "), 160))));
+                    }
+                    Some("error") => {
+                        ev.push(Event::Warning(short(it["message"].as_str().unwrap_or("error"), 200)))
+                    }
+                    _ => {}
+                }
+            }
+            Some("turn.completed") => {
+                let u = &v["usage"];
+                ev.push(Event::Usage {
+                    input_tokens: u["input_tokens"].as_u64(),
+                    output_tokens: u["output_tokens"].as_u64(),
+                    cost_usd: None,
+                });
+                ev.push(Event::Result { ok: true, detail: None, final_text: None });
+            }
+            Some("turn.failed") => ev.push(Event::Result {
+                ok: false,
+                detail: Some(short(v["error"]["message"].as_str().unwrap_or("turn.failed"), 200)),
+                final_text: None,
+            }),
+            Some("error") => ev.push(Event::Warning(short(v["message"].as_str().unwrap_or("error"), 200))),
+            _ => {}
+        }
+        ev
+    }
+
+    fn interactive_resume_hint(&self, exe: &str, session: &str) -> String {
+        format!("{exe} resume {session}")
+    }
+    fn interactive_args(&self, l: &Launch, _new_session: &str) -> Vec<String> {
+        let mut a: Vec<String> = vec![];
+        if l.resume.is_some() {
+            a.push("resume".into());
+        }
+        if let Some(m) = &l.profile.model {
+            a.extend(["-m".into(), m.clone()]);
+        }
+        if let Some(e) = &l.profile.effort {
+            a.extend(["-c".into(), format!("model_reasoning_effort=\"{e}\"")]);
+        }
+        a.extend(l.profile.extra_args.iter().cloned());
+        a.push("--".into());
+        if let Some(id) = l.resume {
+            a.push(id.to_string());
+        }
+        a.push(l.prompt.to_string());
+        a
+    }
+}
+
+/// `/bin/zsh -lc "cmd"` → `cmd`: codex wraps every command in the user's shell.
+pub fn unwrap_shell(cmd: &str) -> String {
+    for sh in ["/bin/zsh -lc ", "/bin/bash -lc ", "/usr/bin/zsh -lc ", "/usr/bin/bash -lc ", "bash -lc ", "zsh -lc ", "sh -c "] {
+        if let Some(rest) = cmd.strip_prefix(sh) {
+            let r = rest.trim();
+            for q in ['"', '\''] {
+                if r.len() >= 2 && r.starts_with(q) && r.ends_with(q) {
+                    return r[1..r.len() - 1].replace("\\\"", "\"");
+                }
+            }
+            return r.to_string();
+        }
+    }
+    cmd.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::AgentKind;
+    use crate::registry::Profile;
+
+    #[test]
+    fn parses_real_stream() {
+        let a = Codex;
+        assert_eq!(
+            a.parse_line(r#"{"type":"thread.started","thread_id":"01a1e44d"}"#),
+            vec![Event::Session("01a1e44d".into())]
+        );
+        let started = r#"{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"/bin/zsh -lc \"printf 'hi' > hello.txt\"","aggregated_output":"","exit_code":null,"status":"in_progress"}}"#;
+        assert_eq!(a.parse_line(started), vec![Event::ToolCall { id: "item_0".into(), title: "Shell printf 'hi' > hello.txt".into(), input: Value::Null }]);
+        let ok = r#"{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"x","aggregated_output":"hi\n","exit_code":0,"status":"completed"}}"#;
+        assert_eq!(a.parse_line(ok), vec![Event::ToolResult { id: "item_0".into(), ok: true, output: "hi\n".into() }]);
+        let bad = r#"{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"cargo test","aggregated_output":"a\nerror: boom\n","exit_code":101,"status":"failed"}}"#;
+        assert!(matches!(&a.parse_line(bad)[0], Event::ToolResult { ok: false, output, .. } if output.contains("boom")));
+        assert_eq!(
+            a.parse_line(r#"{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"DONE"}}"#),
+            vec![Event::Text("DONE".into())]
+        );
+        let done = a.parse_line(r#"{"type":"turn.completed","usage":{"input_tokens":36492,"cached_input_tokens":18048,"output_tokens":90}}"#);
+        assert_eq!(done[0], Event::Usage { input_tokens: Some(36492), output_tokens: Some(90), cost_usd: None });
+        let failed = a.parse_line(r#"{"type":"turn.failed","error":{"message":"quota"}}"#);
+        assert_eq!(failed[0], Event::Result { ok: false, detail: Some("quota".into()), final_text: None });
+    }
+
+    #[test]
+    fn resume_argv() {
+        let p = Profile {
+            id: "x".into(),
+            agent: AgentKind::Codex,
+            model: Some("m1".into()),
+            effort: Some("high".into()),
+            enabled: true,
+            strengths: vec![],
+            notes: None,
+            cost_tier: None,
+            extra_args: vec![],
+        };
+        let c = Codex.command(&Launch { exe: "codex", profile: &p, prompt: "p", resume: Some("tid") });
+        let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        assert_eq!(args, ["exec", "resume", "--json", "-m", "m1", "-c", "model_reasoning_effort=\"high\"", "tid", "-"]);
+    }
+}

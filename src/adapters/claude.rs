@@ -1,0 +1,280 @@
+//! Claude Code: `claude -p --output-format stream-json --verbose`, prompt on stdin,
+//! resume with `--resume <session_id>`. Permission mode is left to the user's
+//! Claude settings; denials are reported (system/permission_denied, result.permission_denials).
+
+use super::{short, Adapter, Event, Launch, LimitWindow};
+use serde_json::Value;
+use std::process::Command;
+
+pub struct Claude;
+
+impl Adapter for Claude {
+    fn command(&self, l: &Launch) -> Command {
+        let mut c = Command::new(l.exe);
+        c.args(["-p", "--output-format", "stream-json", "--verbose"]);
+        if let Some(m) = &l.profile.model {
+            c.args(["--model", m]);
+        }
+        if let Some(e) = &l.profile.effort {
+            c.args(["--effort", e]);
+        }
+        if let Some(id) = l.resume {
+            c.args(["--resume", id]);
+        }
+        c.args(&l.profile.extra_args);
+        c
+    }
+
+    fn prompt_on_stdin(&self) -> bool {
+        true
+    }
+
+    fn parse_line(&self, line: &str) -> Vec<Event> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
+        let mut ev = vec![];
+        match v["type"].as_str() {
+            Some("system") => match v["subtype"].as_str() {
+                Some("init") => {
+                    if let Some(id) = v["session_id"].as_str() {
+                        ev.push(Event::Session(id.into()));
+                    }
+                    if let Some(m) = v["model"].as_str() {
+                        ev.push(Event::Model(m.into()));
+                    }
+                }
+                Some("permission_denied") => ev.push(Event::Blocked(format!(
+                    "permission denied for {}: {}",
+                    v["tool_name"].as_str().unwrap_or("?"),
+                    short(v["message"].as_str().unwrap_or(""), 200)
+                ))),
+                _ => {}
+            },
+            Some("assistant") => {
+                // tokens in the context at this call: everything sent (cached or not) + the answer
+                let u = &v["message"]["usage"];
+                let used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].iter().filter_map(|k| u[*k].as_u64()).reduce(|a, b| a + b);
+                if used.is_some_and(|n| n > 0) && v["parent_tool_use_id"].is_null() {
+                    ev.push(Event::Context { used, window: None });
+                }
+                for b in v["message"]["content"].as_array().into_iter().flatten() {
+                    match b["type"].as_str() {
+                        Some("text") => {
+                            if let Some(t) = b["text"].as_str() {
+                                ev.push(Event::Text(t.into()));
+                            }
+                        }
+                        // the to-do list is shown as a plan, not as a tool call
+                        Some("tool_use") if b["name"] == "TodoWrite" => ev.push(Event::Plan(
+                            b["input"]["todos"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .map(|t| (t["status"].as_str().unwrap_or("pending").to_string(), t["content"].as_str().unwrap_or("").to_string()))
+                                .collect(),
+                        )),
+                        Some("tool_use") => ev.push(Event::ToolCall { id: b["id"].as_str().unwrap_or("").into(), title: tool_summary(b), input: b["input"].clone() }),
+                        _ => {}
+                    }
+                }
+            }
+            Some("user") => {
+                for b in v["message"]["content"].as_array().into_iter().flatten() {
+                    if b["type"] == "tool_result" {
+                        ev.push(Event::ToolResult {
+                            id: b["tool_use_id"].as_str().unwrap_or("").into(),
+                            ok: b["is_error"] != true,
+                            output: result_text(&b["content"]),
+                        });
+                    }
+                }
+            }
+            // only with --include-partial-messages (unified chat): streamed text
+            Some("stream_event") => {
+                let e = &v["event"];
+                if e["type"] == "content_block_delta" && e["delta"]["type"] == "text_delta" {
+                    if let Some(t) = e["delta"]["text"].as_str() {
+                        ev.push(Event::TextDelta(t.into()));
+                    }
+                }
+            }
+            Some("rate_limit_event") => {
+                let info = &v["rate_limit_info"];
+                let mut w: Vec<LimitWindow> = info["unifiedWindows"]
+                    .as_object()
+                    .map(|m| {
+                        m.iter()
+                            .map(|(k, x)| LimitWindow {
+                                window: k.clone(),
+                                utilization: x["utilization"].as_f64(),
+                                resets_at: x["resetsAt"].as_u64(),
+                                status: x["status"].as_str().map(String::from),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if w.is_empty() {
+                    if let Some(k) = info["rateLimitType"].as_str() {
+                        w.push(LimitWindow {
+                            window: k.into(),
+                            utilization: info["utilization"].as_f64(),
+                            resets_at: info["resetsAt"].as_u64(),
+                            status: info["status"].as_str().map(String::from),
+                        });
+                    }
+                }
+                if !w.is_empty() {
+                    ev.push(Event::RateLimits(w));
+                }
+            }
+            Some("result") => {
+                let u = &v["usage"];
+                let input = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+                    .iter()
+                    .filter_map(|k| u[*k].as_u64())
+                    .reduce(|a, b| a + b);
+                ev.push(Event::Usage {
+                    input_tokens: input,
+                    output_tokens: u["output_tokens"].as_u64(),
+                    // `total_cost_usd` is cumulative over a resumed session; the cost
+                    // of this run alone is in `model_usage_since_last_result`.
+                    cost_usd: v["model_usage_since_last_result"]
+                        .as_object()
+                        .map(|m| m.values().filter_map(|x| x["costUSD"].as_f64()).sum::<f64>())
+                        .or_else(|| v["total_cost_usd"].as_f64()),
+                });
+                // the window of the main model (the largest one reported)
+                let window = v["modelUsage"].as_object().and_then(|m| m.values().filter_map(|x| x["contextWindow"].as_u64()).max());
+                if window.is_some() {
+                    ev.push(Event::Context { used: None, window });
+                }
+                let n = v["permission_denials"].as_array().map(|a| a.len()).unwrap_or(0);
+                if n > 0 {
+                    ev.push(Event::Denials(n));
+                }
+                let ok = v["is_error"] != true && v["subtype"] == "success";
+                ev.push(Event::Result {
+                    ok,
+                    detail: (!ok).then(|| {
+                        format!(
+                            "{} {}",
+                            v["subtype"].as_str().unwrap_or("error"),
+                            v["api_error_status"].as_str().or(v["result"].as_str()).map(|s| short(s, 200)).unwrap_or_default()
+                        )
+                    }),
+                    final_text: v["result"].as_str().map(String::from),
+                });
+            }
+            _ => {}
+        }
+        ev
+    }
+
+    fn interactive_resume_hint(&self, exe: &str, session: &str) -> String {
+        format!("{exe} --resume {session}")
+    }
+    fn interactive_args(&self, l: &Launch, new_session: &str) -> Vec<String> {
+        let mut a = vec![];
+        if let Some(m) = &l.profile.model {
+            a.extend(["--model".into(), m.clone()]);
+        }
+        if let Some(e) = &l.profile.effort {
+            a.extend(["--effort".into(), e.clone()]);
+        }
+        match l.resume {
+            Some(id) => a.extend(["--resume".into(), id.to_string()]),
+            None => a.extend(["--session-id".into(), new_session.to_string()]),
+        }
+        a.extend(l.profile.extra_args.iter().cloned());
+        // `--` keeps a prompt starting with '-' from being read as an option.
+        a.extend(["--".into(), l.prompt.to_string()]);
+        a
+    }
+    fn adopts_session_id(&self) -> bool {
+        true
+    }
+}
+
+/// Text of a tool result: a string, or the text blocks of a list (images are skipped).
+fn result_text(c: &Value) -> String {
+    match c {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn tool_summary(b: &Value) -> String {
+    let name = b["name"].as_str().unwrap_or("outil");
+    let i = &b["input"];
+    let arg = ["command", "file_path", "path", "pattern", "url", "description"]
+        .iter()
+        .find_map(|k| i[*k].as_str())
+        .unwrap_or("");
+    format!("{name} {}", short(arg, 120)).trim_end().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::AgentKind;
+
+    #[test]
+    fn parses_real_stream() {
+        let a = Claude;
+        let init = r#"{"type":"system","subtype":"init","session_id":"fff7a7ea","model":"x"}"#;
+        assert_eq!(a.parse_line(init), vec![Event::Session("fff7a7ea".into()), Event::Model("x".into())]);
+        let tool = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"/p/hello2.txt","content":"hi"}}]}}"#;
+        assert_eq!(a.parse_line(tool), vec![Event::ToolCall { id: "t1".into(), title: "Write /p/hello2.txt".into(), input: serde_json::json!({"file_path": "/p/hello2.txt", "content": "hi"}) }]);
+        let out = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":[{"type":"text","text":"denied"}]}]}}"#;
+        assert_eq!(a.parse_line(out), vec![Event::ToolResult { id: "t1".into(), ok: false, output: "denied".into() }]);
+        let denied = r#"{"type":"system","subtype":"permission_denied","tool_name":"Write","message":"Claude requested permissions to write to /p/hello2.txt, but you haven't granted it yet."}"#;
+        assert!(matches!(&a.parse_line(denied)[0], Event::Blocked(m) if m.contains("Write")));
+        let res = r#"{"type":"result","subtype":"success","is_error":false,"result":"OK","total_cost_usd":0.04,"usage":{"input_tokens":2,"cache_creation_input_tokens":10,"cache_read_input_tokens":5,"output_tokens":4},"permission_denials":[{"tool_name":"Write"}]}"#;
+        let resumed = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.0727,"model_usage_since_last_result":{"m":{"costUSD":0.0023}},"usage":{}}"#;
+        assert!(matches!(a.parse_line(resumed)[0], Event::Usage { cost_usd: Some(c), .. } if (c - 0.0023).abs() < 1e-9));
+        let ev = a.parse_line(res);
+        assert_eq!(ev[0], Event::Usage { input_tokens: Some(17), output_tokens: Some(4), cost_usd: Some(0.04) });
+        assert_eq!(ev[1], Event::Denials(1));
+        assert_eq!(ev[2], Event::Result { ok: true, detail: None, final_text: Some("OK".into()) });
+        assert!(a.parse_line("not json").is_empty());
+        // to-do list → plan; context from the message usage and the result's model window
+        let todo = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"usage":{"input_tokens":3,"cache_read_input_tokens":20000,"cache_creation_input_tokens":500,"output_tokens":40},"content":[{"type":"tool_use","id":"t1","name":"TodoWrite","input":{"todos":[{"content":"Read","status":"completed","activeForm":"Reading"},{"content":"Fix","status":"in_progress","activeForm":"Fixing"}]}}]}}"#;
+        assert_eq!(
+            a.parse_line(todo),
+            vec![Event::Context { used: Some(20543), window: None }, Event::Plan(vec![("completed".into(), "Read".into()), ("in_progress".into(), "Fix".into())])]
+        );
+        let win = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{},"modelUsage":{"claude-haiku":{"contextWindow":200000},"claude-opus":{"contextWindow":1000000}}}"#;
+        assert!(a.parse_line(win).contains(&Event::Context { used: None, window: Some(1000000) }));
+        let rl = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1794840600,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.33,"resetsAt":1794840600,"status":"allowed"},"seven_day":{"utilization":0.23,"resetsAt":1795186800,"status":"allowed"}}}}"#;
+        match &a.parse_line(rl)[0] {
+            Event::RateLimits(w) => {
+                assert_eq!(w.len(), 2);
+                let f = w.iter().find(|x| x.window == "five_hour").unwrap();
+                assert_eq!((f.utilization, f.resets_at), (Some(0.33), Some(1794840600)));
+            }
+            e => panic!("{e:?}"),
+        }
+    }
+
+    #[test]
+    fn builds_argv_without_shell() {
+        let p = crate::registry::Profile {
+            id: "c".into(),
+            agent: AgentKind::Claude,
+            model: Some("opus".into()),
+            effort: Some("high".into()),
+            enabled: true,
+            strengths: vec![],
+            notes: None,
+            cost_tier: None,
+            extra_args: vec!["--permission-mode".into(), "acceptEdits".into()],
+        };
+        let c = Claude.command(&Launch { exe: "claude", profile: &p, prompt: "-rm -rf", resume: Some("s1") });
+        let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        assert_eq!(
+            args,
+            ["-p", "--output-format", "stream-json", "--verbose", "--model", "opus", "--effort", "high", "--resume", "s1", "--permission-mode", "acceptEdits"]
+        );
+    }
+}

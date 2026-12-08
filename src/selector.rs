@@ -1,0 +1,659 @@
+//! Selection policy: manual choice, single candidate, one small LLM call,
+//! or the reference configuration. The LLM advises, this code decides.
+
+use crate::registry::{self, AgentKind, Config, Profile, SelectorAgent, SelectorConfig};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "detail", rename_all = "snake_case")]
+pub enum Source {
+    Manual,
+    SingleCandidate,
+    Llm,
+    /// Reference configuration used; detail = why.
+    Fallback(String),
+    /// Same configuration as the previous message ("continue", "ok"…): no selector call.
+    #[serde(rename = "continue")]
+    Continue,
+}
+
+impl Source {
+    pub fn describe(&self) -> String {
+        match self {
+            Source::Manual => "manual choice (no selector call)".into(),
+            Source::SingleCandidate => "single admissible candidate (no selector call)".into(),
+            Source::Llm => "LLM selector (1 call)".into(),
+            Source::Fallback(_) => "reference configuration (fallback)".into(),
+            Source::Continue => "same configuration as the previous message (no selector call)".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LlmUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_usd: Option<f64>,
+}
+
+pub struct LlmReply {
+    pub text: String,
+    pub usage: Option<LlmUsage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Decision {
+    pub profile: Profile,
+    pub source: Source,
+    pub reason: String,
+    pub selector_usage: Option<LlmUsage>,
+    /// Whether the small LLM was actually called (even if its answer was rejected).
+    pub selector_called: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct ManualChoice {
+    pub profile: Option<String>,
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+impl ManualChoice {
+    pub fn is_set(&self) -> bool {
+        self.profile.is_some() || self.agent.is_some() || self.model.is_some() || self.effort.is_some()
+    }
+}
+
+/// Explicit user choice. Never calls the selector; never substitutes silently.
+pub fn resolve_manual(
+    cfg: &Config,
+    choice: &ManualChoice,
+    exe_available: &dyn Fn(AgentKind) -> bool,
+) -> Result<Decision, String> {
+    let profile = if let Some(id) = &choice.profile {
+        if choice.agent.is_some() || choice.model.is_some() || choice.effort.is_some() {
+            return Err("--profile cannot be combined with --agent/--model/--effort".into());
+        }
+        let p = cfg.profile(id).ok_or_else(|| {
+            let ids: Vec<_> = cfg.profiles.iter().map(|p| p.id.as_str()).collect();
+            format!("unknown profile \"{id}\" (profiles: {})", ids.join(", "))
+        })?;
+        if !p.enabled {
+            return Err(format!("profile \"{id}\" is disabled in the configuration"));
+        }
+        p.clone()
+    } else {
+        let agent_s = choice
+            .agent
+            .as_deref()
+            .ok_or("--model/--effort require --agent (or use --profile)")?;
+        let agent = AgentKind::parse(agent_s)
+            .ok_or_else(|| format!("unknown agent \"{agent_s}\" (claude | codex | antigravity/agy)"))?;
+        if let Some(e) = &choice.effort {
+            registry::validate_effort(agent, e)?;
+        }
+        if let Some(m) = &choice.model {
+            if m.trim().is_empty() || m.starts_with('-') {
+                return Err(format!("invalid model \"{m}\""));
+            }
+        }
+        let matches: Vec<&Profile> = cfg
+            .profiles
+            .iter()
+            .filter(|p| p.enabled && p.agent == agent)
+            .filter(|p| choice.model.is_none() || p.model == choice.model)
+            .filter(|p| choice.effort.is_none() || p.effort == choice.effort)
+            .collect();
+        match matches.len() {
+            1 => matches[0].clone(),
+            0 => Profile {
+                // Explicit ad-hoc triplet: passed as-is to the CLI, availability unverified.
+                id: format!(
+                    "manual:{agent}/{}/{}",
+                    choice.model.as_deref().unwrap_or("default"),
+                    choice.effort.as_deref().unwrap_or("default")
+                ),
+                agent,
+                model: choice.model.clone(),
+                effort: choice.effort.clone(),
+                enabled: true,
+                strengths: vec![],
+                notes: None,
+                cost_tier: None,
+                extra_args: vec![],
+            },
+            _ => {
+                let ids: Vec<_> = matches.iter().map(|p| p.id.as_str()).collect();
+                return Err(format!(
+                    "several profiles match ({}): give --model/--effort or --profile",
+                    ids.join(", ")
+                ));
+            }
+        }
+    };
+    if !exe_available(profile.agent) {
+        return Err(format!(
+            "executable \"{}\" for {} not found",
+            cfg.cli.for_agent(profile.agent),
+            profile.agent
+        ));
+    }
+    Ok(Decision {
+        profile,
+        source: Source::Manual,
+        reason: "explicitly requested configuration".into(),
+        selector_usage: None,
+        selector_called: false,
+    })
+}
+
+pub type LlmFn<'a> = &'a dyn Fn(&str, &str) -> Result<LlmReply, String>;
+
+/// Automatic selection among admissible candidates. At most one LLM call.
+pub fn select_auto(
+    cfg: &Config,
+    admissible: &[&Profile],
+    request: &str,
+    project_summary: &str,
+    llm: Option<LlmFn>,
+    quota: &dyn Fn(&Profile) -> Option<String>,
+) -> Result<Decision, String> {
+    if admissible.is_empty() {
+        return Err("no admissible configuration (see `miso profiles`)".into());
+    }
+    // one candidate, and no reasoning effort to choose for it (a `/lock` leaves the effort)
+    if admissible.len() == 1 && cfg.efforts.get(&admissible[0].id).is_none_or(|l| l.len() < 2) {
+        return Ok(Decision {
+            profile: admissible[0].clone(),
+            source: Source::SingleCandidate,
+            reason: "only admissible configuration".into(),
+            selector_usage: None,
+            selector_called: false,
+        });
+    }
+    let fallback = |why: String, usage: Option<LlmUsage>| -> Result<Decision, String> {
+        match admissible.iter().find(|p| p.id == cfg.reference) {
+            Some(p) => Ok(Decision {
+                profile: (*p).clone(),
+                reason: why.clone(),
+                source: Source::Fallback(why),
+                selector_usage: usage,
+                selector_called: false,
+            }),
+            None => Err(format!(
+                "{why}; and the reference configuration \"{}\" is not admissible",
+                cfg.reference
+            )),
+        }
+    };
+    let Some(llm) = llm else {
+        return fallback("LLM selector not configured or API key missing".into(), None);
+    };
+    let (system, user) = build_prompt(cfg, admissible, request, project_summary, quota);
+    let called = |d: Result<Decision, String>| d.map(|d| Decision { selector_called: true, ..d });
+    let reply = match llm(&system, &user) {
+        Ok(r) => r,
+        Err(e) => return called(fallback(format!("selector failed ({e})"), None)),
+    };
+    called(match parse_reply(&reply.text, admissible) {
+        Ok((id, reason, effort)) => {
+            let p = admissible.iter().find(|p| p.id == id).expect("validated id");
+            let mut profile = (*p).clone();
+            // the selector may tune the reasoning effort among those the model accepts
+            if let Some(e) = effort.filter(|e| cfg.efforts.get(&p.id).is_some_and(|l| l.contains(e))) {
+                profile.effort = Some(e);
+            }
+            Ok(Decision {
+                profile,
+                source: Source::Llm,
+                reason,
+                selector_usage: reply.usage,
+                selector_called: true,
+            })
+        }
+        Err(why) => fallback(why, reply.usage),
+    })
+}
+
+#[derive(Deserialize)]
+struct SelectorOutput {
+    selected_config_id: String,
+    #[serde(default)]
+    effort: Option<String>,
+    #[serde(default)]
+    reason: String,
+    #[serde(default)]
+    uncertain: bool,
+}
+
+/// Validate the selector's JSON. Err(explanation) → caller falls back.
+pub fn parse_reply(text: &str, admissible: &[&Profile]) -> Result<(String, String, Option<String>), String> {
+    let start = text.find('{');
+    let end = text.rfind('}');
+    let json = match (start, end) {
+        (Some(s), Some(e)) if e > s => &text[s..=e],
+        _ => return Err("selector reply is not JSON".into()),
+    };
+    let out: SelectorOutput =
+        serde_json::from_str(json).map_err(|_| "invalid selector JSON".to_string())?;
+    if !admissible.iter().any(|p| p.id == out.selected_config_id) {
+        return Err(format!(
+            "the selector proposed \"{}\", which is not an admissible candidate",
+            clean(&out.selected_config_id, 60)
+        ));
+    }
+    if out.uncertain {
+        return Err(format!(
+            "selector uncertain (proposed {}: {})",
+            out.selected_config_id,
+            clean(&out.reason, 160)
+        ));
+    }
+    let reason = clean(&out.reason, 240);
+    let effort = out.effort.map(|e| clean(&e, 20).to_lowercase()).filter(|e| !e.is_empty());
+    Ok((out.selected_config_id, if reason.is_empty() { "(no reason given)".into() } else { reason }, effort))
+}
+
+/// Strip control characters and truncate text coming from the LLM before display.
+pub fn clean(s: &str, max: usize) -> String {
+    let s: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let s = s.trim();
+    if s.chars().count() > max {
+        format!("{}…", s.chars().take(max).collect::<String>())
+    } else {
+        s.to_string()
+    }
+}
+
+pub fn build_prompt(
+    cfg: &Config,
+    admissible: &[&Profile],
+    request: &str,
+    project_summary: &str,
+    quota: &dyn Fn(&Profile) -> Option<String>,
+) -> (String, String) {
+    let system = "You route a software-development request to ONE coding-agent configuration \
+(agent CLI, model, effort). The user has a subscription to each agent, each with its own quota. \
+Goal: get the task done well while spreading usage so no agent runs out. Size the configuration \
+to the request: a greeting, a question or a small edit does not need the strongest model or a \
+high effort; reserve strong models and high effort for hard, long or risky work. Among options \
+able to do the task, prefer the one whose agent has the most quota left, and avoid agents low on \
+quota (under ~20% in a window) unless only they fit. Model families: Fable > Opus > Sonnet > \
+Haiku for Claude; agy models share the quota group shown. Do not invent capabilities beyond what \
+is listed. When a candidate lists efforts, also pick the reasoning effort the request needs \
+(low for trivial, higher only for hard work; it trades quota and speed for depth). \
+Reply with ONE JSON object and nothing else: {\"selected_config_id\": <one listed id>, \
+\"effort\": <one of that candidate's efforts, or null to keep its current one>, \
+\"reason\": <max 25 words, in English>, \"uncertain\": <true if the listed \
+information is insufficient to prefer an option over the reference>}."
+        .to_string();
+    let mut user = String::new();
+    user.push_str("Request:\n");
+    user.push_str(&truncate(request, 4000));
+    user.push_str("\n\nProject: ");
+    user.push_str(project_summary);
+    user.push_str("\n\nCandidates (strengths/notes are declared by the user; cost_tier is an estimate):\n");
+    for p in admissible {
+        user.push_str(&format!(
+            "- id={}; agent={}; model={}; effort={}",
+            p.id,
+            p.agent,
+            p.model.as_deref().unwrap_or("cli-default"),
+            p.effort.as_deref().unwrap_or("cli-default")
+        ));
+        if !p.strengths.is_empty() {
+            user.push_str(&format!("; strengths={}", p.strengths.join(", ")));
+        }
+        if let Some(n) = &p.notes {
+            user.push_str(&format!("; notes={}", truncate(n, 200)));
+        }
+        if let Some(l) = cfg.efforts.get(&p.id) {
+            user.push_str(&format!("; efforts={}", l.join("|")));
+        }
+        user.push_str(&format!("; cost_tier={}", p.cost_tier.as_deref().unwrap_or("unknown")));
+        user.push_str(&format!("; quota_left={}\n", quota(p).unwrap_or_else(|| "unknown".into())));
+    }
+    user.push_str(&format!("Reference configuration: {}\n", cfg.reference));
+    (system, user)
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() > max {
+        format!("{}…[truncated]", s.chars().take(max).collect::<String>())
+    } else {
+        s.to_string()
+    }
+}
+
+/// Ask one installed agent CLI (its own login, no API key) in print mode: no tools, no
+/// saved session, neutral cwd (temp dir), prompt on stdin when the CLI supports it.
+pub fn call_cli(exe: &std::path::Path, a: &SelectorAgent, timeout_secs: u64, system: &str, user: &str) -> Result<LlmReply, String> {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(exe);
+    let mut stdin_text = None;
+    match a.agent {
+        AgentKind::Claude => {
+            cmd.args(["-p", "--output-format", "json", "--tools", "", "--no-session-persistence", "--strict-mcp-config"]);
+            cmd.args(["--disable-slash-commands", "--system-prompt", system]);
+            if let Some(m) = &a.model {
+                cmd.args(["--model", m]);
+            }
+            if let Some(e) = &a.effort {
+                cmd.args(["--effort", e]);
+            }
+            stdin_text = Some(user.to_string());
+        }
+        AgentKind::Antigravity => {
+            cmd.arg(format!("--print={system}\n\n{user}"));
+            cmd.args(["--output-format", "json", "--disable-slash-commands"]);
+            if let Some(m) = &a.model {
+                cmd.arg(format!("--model={m}"));
+            }
+            if let Some(e) = &a.effort {
+                cmd.arg(format!("--effort={e}"));
+            }
+        }
+        AgentKind::Codex => {
+            cmd.args(["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"]);
+            if let Some(m) = &a.model {
+                cmd.args(["-m", m]);
+            }
+            if let Some(e) = &a.effort {
+                cmd.args(["-c", &format!("model_reasoning_effort=\"{e}\"")]);
+            }
+            cmd.arg("-");
+            stdin_text = Some(format!("{system}\n\n{user}"));
+        }
+    }
+    let mut child = cmd
+        .current_dir(std::env::temp_dir())
+        .stdin(if stdin_text.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
+    if let (Some(t), Some(mut w)) = (stdin_text, child.stdin.take()) {
+        let _ = w.write_all(t.as_bytes());
+    }
+    let mut out = child.stdout.take().expect("piped");
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = out.read_to_string(&mut s);
+        s
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if start.elapsed() < Duration::from_secs(timeout_secs) => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("timed out after {timeout_secs} s"));
+            }
+        }
+    };
+    let out = reader.join().unwrap_or_default();
+    if !status.success() {
+        return Err(format!("exit code {}", status.code().unwrap_or(-1)));
+    }
+    parse_cli_reply(a.agent, &out)
+}
+
+/// Extract the answer and token usage from a CLI's print-mode output. Cost is not
+/// reported: the call is covered by the subscription.
+pub fn parse_cli_reply(agent: AgentKind, out: &str) -> Result<LlmReply, String> {
+    let usage = |i: Option<u64>, o: Option<u64>| i.map(|i| LlmUsage { input_tokens: i, output_tokens: o.unwrap_or(0), cost_usd: None });
+    match agent {
+        AgentKind::Claude => {
+            let v: serde_json::Value = serde_json::from_str(out.trim()).map_err(|_| "unreadable claude output".to_string())?;
+            if v["is_error"].as_bool() == Some(true) {
+                return Err(format!("claude: {}", clean(v["result"].as_str().unwrap_or("error"), 120)));
+            }
+            let u = &v["usage"];
+            let input = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+                .iter()
+                .map(|k| u[*k].as_u64())
+                .try_fold(0u64, |acc, x| x.map(|x| acc + x).or(Some(acc)));
+            Ok(LlmReply { text: v["result"].as_str().unwrap_or_default().to_string(), usage: usage(input, u["output_tokens"].as_u64()) })
+        }
+        AgentKind::Antigravity => {
+            let v: serde_json::Value = serde_json::from_str(out.trim()).map_err(|_| "sortie d'agy illisible".to_string())?;
+            if v["status"].as_str().is_some_and(|s| s != "SUCCESS") {
+                return Err(format!("agy: status {}", clean(v["status"].as_str().unwrap_or("?"), 40)));
+            }
+            let u = &v["usage"];
+            Ok(LlmReply { text: v["response"].as_str().unwrap_or_default().to_string(), usage: usage(u["input_tokens"].as_u64(), u["output_tokens"].as_u64()) })
+        }
+        AgentKind::Codex => {
+            use crate::adapters::{Adapter, Event};
+            let mut text = String::new();
+            let (mut i, mut o) = (None, None);
+            for line in out.lines() {
+                for ev in crate::adapters::codex::Codex.parse_line(line) {
+                    match ev {
+                        Event::Text(t) => text = t,
+                        Event::Result { final_text: Some(t), .. } => text = t,
+                        Event::Usage { input_tokens, output_tokens, .. } => {
+                            i = input_tokens.or(i);
+                            o = output_tokens.or(o);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if text.is_empty() {
+                return Err("codex: no answer".into());
+            }
+            Ok(LlmReply { text, usage: usage(i, o) })
+        }
+    }
+}
+
+/// One HTTP call to the configured small model. Short timeout; no retry.
+pub fn call_llm(sc: &SelectorConfig, api_key: &str, system: &str, user: &str) -> Result<LlmReply, String> {
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(sc.timeout_secs)).build();
+    let (text, usage) = if sc.provider == "anthropic" {
+        let url = format!(
+            "{}/v1/messages",
+            sc.base_url.as_deref().unwrap_or("https://api.anthropic.com").trim_end_matches('/')
+        );
+        let body = serde_json::json!({
+            "model": sc.model,
+            "max_tokens": sc.max_tokens,
+            "system": system,
+            "messages": [{"role": "user", "content": user}],
+        });
+        let v: serde_json::Value = agent
+            .post(&url)
+            .set("x-api-key", api_key)
+            .set("anthropic-version", "2023-06-01")
+            .send_json(body)
+            .map_err(http_err)?
+            .into_json()
+            .map_err(|e| format!("unreadable reply: {e}"))?;
+        let text = v["content"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join(""))
+            .unwrap_or_default();
+        let usage = v["usage"]["input_tokens"].as_u64().map(|i| (i, v["usage"]["output_tokens"].as_u64().unwrap_or(0)));
+        (text, usage)
+    } else {
+        let url = format!(
+            "{}/chat/completions",
+            sc.base_url.as_deref().unwrap_or("https://api.openai.com/v1").trim_end_matches('/')
+        );
+        let body = serde_json::json!({
+            "model": sc.model,
+            "max_tokens": sc.max_tokens,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user}
+            ],
+        });
+        let v: serde_json::Value = agent
+            .post(&url)
+            .set("Authorization", &format!("Bearer {api_key}"))
+            .send_json(body)
+            .map_err(http_err)?
+            .into_json()
+            .map_err(|e| format!("unreadable reply: {e}"))?;
+        let text = v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
+        let usage = v["usage"]["prompt_tokens"].as_u64().map(|i| (i, v["usage"]["completion_tokens"].as_u64().unwrap_or(0)));
+        (text, usage)
+    };
+    let usage = usage.map(|(i, o)| LlmUsage {
+        input_tokens: i,
+        output_tokens: o,
+        cost_usd: match (sc.input_usd_per_mtok, sc.output_usd_per_mtok) {
+            (Some(pi), Some(po)) => Some(i as f64 * pi / 1e6 + o as f64 * po / 1e6),
+            _ => None,
+        },
+    });
+    Ok(LlmReply { text, usage })
+}
+
+fn http_err(e: ureq::Error) -> String {
+    match e {
+        // The body is not echoed: it could contain request details.
+        ureq::Error::Status(code, _) => format!("HTTP {code}"),
+        ureq::Error::Transport(t) => format!("network: {}", t.kind()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::tests::SAMPLE;
+    use std::cell::Cell;
+
+    fn cfg() -> Config {
+        Config::parse(SAMPLE).unwrap()
+    }
+    fn all(_: AgentKind) -> bool {
+        true
+    }
+    fn reply(t: &str) -> Result<LlmReply, String> {
+        Ok(LlmReply { text: t.into(), usage: None })
+    }
+
+    #[test]
+    fn manual_profile_and_triplet_never_call_llm() {
+        let c = cfg();
+        let d = resolve_manual(&c, &ManualChoice { profile: Some("codex-fast".into()), ..Default::default() }, &all).unwrap();
+        assert_eq!(d.profile.id, "codex-fast");
+        assert_eq!(d.source, Source::Manual);
+        let d = resolve_manual(
+            &c,
+            &ManualChoice { agent: Some("codex".into()), model: Some("other-model".into()), effort: Some("high".into()), ..Default::default() },
+            &all,
+        )
+        .unwrap();
+        assert_eq!(d.profile.id, "manual:codex/other-model/high");
+        // incompatible option → error, no substitution
+        let e = resolve_manual(&c, &ManualChoice { agent: Some("claude".into()), effort: Some("turbo".into()), ..Default::default() }, &all);
+        assert!(e.is_err());
+        let e = resolve_manual(&c, &ManualChoice { profile: Some("agy-off".into()), ..Default::default() }, &all);
+        assert!(e.unwrap_err().contains("disabled"));
+        let e = resolve_manual(&c, &ManualChoice { profile: Some("codex-fast".into()), ..Default::default() }, &|k| k != AgentKind::Codex);
+        assert!(e.unwrap_err().contains("not found"));
+    }
+
+    #[test]
+    fn single_candidate_skips_llm() {
+        let c = cfg();
+        let calls = Cell::new(0);
+        let llm = |_: &str, _: &str| {
+            calls.set(calls.get() + 1);
+            reply("{}")
+        };
+        let cands = vec![&c.profiles[1]];
+        let d = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None).unwrap();
+        assert_eq!(d.source, Source::SingleCandidate);
+        assert_eq!(calls.get(), 0);
+    }
+
+    #[test]
+    fn valid_llm_choice_is_used_with_one_call() {
+        let c = cfg();
+        let calls = Cell::new(0);
+        let llm = |_: &str, _: &str| {
+            calls.set(calls.get() + 1);
+            reply("```json\n{\"selected_config_id\":\"codex-fast\",\"reason\":\"simple task\",\"uncertain\":false}\n```")
+        };
+        let cands = vec![&c.profiles[0], &c.profiles[1]];
+        let d = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None).unwrap();
+        assert_eq!((d.profile.id.as_str(), d.source), ("codex-fast", Source::Llm));
+        assert_eq!(d.reason, "simple task");
+        assert_eq!(calls.get(), 1);
+        assert!(d.selector_called);
+    }
+
+    #[test]
+    fn selector_tunes_effort_within_the_model_efforts() {
+        let mut c = cfg();
+        c.efforts.insert("codex-fast".into(), vec!["low".into(), "xhigh".into()]);
+        let cands = vec![&c.profiles[0], &c.profiles[1]];
+        let pick = |e: &str| {
+            let text = format!("{{\"selected_config_id\":\"codex-fast\",\"effort\":\"{e}\",\"reason\":\"r\",\"uncertain\":false}}");
+            let llm = move |_: &str, _: &str| reply(&text);
+            select_auto(&c, &cands, "x", "", Some(&llm), &|_| None).unwrap().profile.effort
+        };
+        assert_eq!(pick("XHIGH").as_deref(), Some("xhigh"));
+        let before = c.profiles[1].effort.clone();
+        assert_eq!(pick("ultra"), before, "an effort the model does not accept is ignored");
+        let (_, user) = build_prompt(&c, &cands, "x", "", &|_| None);
+        assert!(user.contains("id=codex-fast;") && user.contains("; efforts=low|xhigh"), "{user}");
+    }
+
+    #[test]
+    fn invalid_unknown_uncertain_or_error_fall_back_to_reference() {
+        let c = cfg();
+        let cands = vec![&c.profiles[0], &c.profiles[1]];
+        let cases: Vec<(&str, Result<LlmReply, String>)> = vec![
+            ("not JSON", reply("I think codex")),
+            ("invalid", reply("{\"selected\": 3}")),
+            ("not an admissible", reply("{\"selected_config_id\":\"agy-off\",\"reason\":\"r\",\"uncertain\":false}")),
+            ("uncertain", reply("{\"selected_config_id\":\"codex-fast\",\"reason\":\"?\",\"uncertain\":true}")),
+            ("failed", Err("timeout".into())),
+        ];
+        for (needle, r) in cases {
+            let cell = std::cell::RefCell::new(Some(r));
+            let llm = |_: &str, _: &str| cell.borrow_mut().take().unwrap();
+            let d = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None).unwrap();
+            assert_eq!(d.profile.id, "claude-main", "case {needle}");
+            assert!(d.selector_called, "a call was made in case {needle}");
+            match d.source {
+                Source::Fallback(why) => assert!(why.contains(needle), "{why} !~ {needle}"),
+                s => panic!("expected fallback, got {s:?}"),
+            }
+        }
+        // no selector configured → reference, no call
+        let d = select_auto(&c, &cands, "x", "", None, &|_| None).unwrap();
+        assert!(matches!(d.source, Source::Fallback(_)));
+        assert!(!d.selector_called);
+    }
+
+    #[test]
+    fn fallback_errors_when_reference_not_admissible() {
+        let c = cfg();
+        let p2 = Profile { id: "codex-2".into(), ..c.profiles[1].clone() };
+        let cands = vec![&c.profiles[1], &p2];
+        let llm = |_: &str, _: &str| reply("garbage");
+        let e = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None).unwrap_err();
+        assert!(e.contains("reference"));
+    }
+
+    #[test]
+    fn prompt_only_lists_admissible_candidates() {
+        let c = cfg();
+        let cands = vec![&c.profiles[0], &c.profiles[1]];
+        let (_, user) = build_prompt(&c, &cands, "fix bug", "languages: Rust", &|_| Some("5h 80% restant".into()));
+        assert!(user.contains("quota_left=5h 80% restant"));
+        assert!(user.contains("id=claude-main") && user.contains("id=codex-fast"));
+        assert!(!user.contains("agy-off"));
+    }
+}

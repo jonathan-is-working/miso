@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Fake `claude` CLI for tests: emits a minimal stream-json transcript.
+# Records its argv in $FAKE_LOG; FAKE_MODE=fail simulates an API error.
+echo "$*" >> "${FAKE_LOG:-/dev/null}"
+prompt=$(cat)
+sid="fake-session-1"
+echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$sid\"}"
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}'
+echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"echo: $prompt\"}]}}"
+if [ "$FAKE_MODE" = "fail" ]; then
+  echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom","usage":{"input_tokens":1,"output_tokens":1}}'
+  echo "fatal: simulated" >&2
+  exit 1
+fi
+echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"echo: $prompt\",\"session_id\":\"$sid\",\"total_cost_usd\":0.01,\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}"

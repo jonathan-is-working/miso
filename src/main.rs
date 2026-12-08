@@ -1,0 +1,960 @@
+mod adapters;
+mod catalog;
+mod chat;
+mod context;
+mod dashboard;
+mod interactive;
+mod limits;
+mod quotas;
+mod theme;
+mod registry;
+mod selector;
+mod sessions;
+mod supervisor;
+
+use clap::{Parser, Subcommand};
+use registry::{AgentKind, Config};
+use selector::{Decision, ManualChoice, Source};
+use sessions::{DecisionRecord, RunRecord, Status, Store};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use supervisor::Style;
+
+#[derive(Parser)]
+#[command(
+    name = "miso",
+    version,
+    about = "Miso — picks and supervises claude / codex / agy",
+    long_about = "Miso — picks and supervises claude / codex / agy.\n\nWithout a sub-command: one conversation over the three subscriptions. Every message is routed (request + remaining quotas) to the fitting agent and model; an agent that missed the latest exchanges gets an excerpt of them. `miso embed` instead opens the chosen native CLI in an embedded terminal."
+)]
+struct Cli {
+    /// Configuration file (else $SR_CONFIG, ./miso.toml, ~/.config/miso/config.toml)
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+    /// Resume a saved conversation (id from `miso sessions`; without a value: the project's most recent)
+    #[arg(short = 'r', long, num_args = 0..=1, default_missing_value = "last")]
+    resume: Option<String>,
+    #[command(subcommand)]
+    cmd: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// New task: pick a configuration, then run the agent
+    Run {
+        /// Explicit profile (no selector call)
+        #[arg(long)]
+        profile: Option<String>,
+        /// Explicit agent: claude | codex | antigravity (agy)
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        /// Show stderr and unrecognized raw events
+        #[arg(short, long)]
+        verbose: bool,
+        /// Request ("-" to read stdin)
+        #[arg(required = true, num_args = 1.., trailing_var_arg = true)]
+        prompt: Vec<String>,
+    },
+    /// Continue the current task: native resume, same configuration, no LLM call
+    Continue {
+        #[arg(short, long)]
+        verbose: bool,
+        #[arg(required = true, num_args = 1.., trailing_var_arg = true)]
+        prompt: Vec<String>,
+    },
+    /// Native models of each CLI and the reasoning efforts they accept (cached 24 h)
+    Models {
+        /// Ask the CLIs again instead of using the cache
+        #[arg(long)]
+        refresh: bool,
+    },
+    /// Saved `miso` conversations (resume: miso --resume <id>)
+    Sessions {
+        /// All projects
+        #[arg(long)]
+        all: bool,
+        /// Plain list (default when not in a terminal)
+        #[arg(long)]
+        list: bool,
+    },
+    /// Embedded terminal: route the first request, then open the chosen native TUI (Ctrl-]: menu)
+    Embed,
+    /// Internal: MCP server answering Claude's permission prompts through the running `miso`
+    #[command(name = "__approve", hide = true)]
+    Approve { socket: std::path::PathBuf },
+    /// Show the configuration the router would pick (quotas + selector), without running an agent
+    Route {
+        #[arg(required = true, num_args = 1.., trailing_var_arg = true)]
+        prompt: Vec<String>,
+    },
+    /// State of the project's current task
+    Status,
+    /// Latest tasks of the project
+    History {
+        #[arg(short, default_value_t = 10)]
+        n: usize,
+    },
+    /// Profile catalogue and admissibility
+    Profiles,
+    /// Check installed CLIs, listable models and the selector
+    Doctor,
+    /// TUI dashboard (vim keys): claude/codex/agy quotas, usage per model, routing, history
+    Dash {
+        /// Do not query `claude -p /usage` or `agy -p /quota` (last known values only)
+        #[arg(long)]
+        no_live: bool,
+        /// Print a text snapshot instead of the interactive UI
+        #[arg(long)]
+        once: bool,
+        /// With --once: the whole period instead of 7 days
+        #[arg(long)]
+        all_time: bool,
+        #[arg(long, default_value_t = 140)]
+        width: u16,
+        #[arg(long, default_value_t = 40)]
+        height: u16,
+        /// With --once: view to print (1 overview · 2 quotas · 3 models · 4 runs · 5 routing)
+        #[arg(long, default_value_t = 1)]
+        view: usize,
+    },
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    sessions::migrate_old_dirs();
+    match real_main(cli) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("{} {e}", Style::detect().red("miso: error:"));
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn config_path(explicit: Option<&Path>, project_root: &Path) -> Result<PathBuf, String> {
+    if let Some(p) = explicit {
+        return Ok(p.to_path_buf());
+    }
+    if let Some(p) = std::env::var_os("SR_CONFIG") {
+        return Ok(PathBuf::from(p));
+    }
+    // ./smart-router.toml: the project's former name
+    for name in ["miso.toml", "smart-router.toml"] {
+        let local = project_root.join(name);
+        if local.is_file() {
+            return Ok(local);
+        }
+    }
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .ok_or("HOME is not set")?;
+    let global = base.join("miso/config.toml");
+    if global.is_file() {
+        return Ok(global);
+    }
+    Err(format!(
+        "no configuration found. Copy config.example.toml to {} (or ./miso.toml, or --config)",
+        global.display()
+    ))
+}
+
+fn read_prompt(parts: Vec<String>) -> Result<String, String> {
+    let p = parts.join(" ");
+    let p = if p == "-" {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).map_err(|e| e.to_string())?;
+        s
+    } else {
+        p
+    };
+    if p.trim().is_empty() {
+        return Err("empty request".into());
+    }
+    Ok(p)
+}
+
+fn real_main(cli: Cli) -> Result<ExitCode, String> {
+    let cwd = std::env::current_dir().map_err(|e| format!("cannot read the current directory: {e}"))?;
+    let (root, _) = context::project_root(&cwd);
+    let project = root.display().to_string();
+    let st = Style::detect();
+    let load_cfg = || Config::load(&config_path(cli.config.as_deref(), &root)?);
+    let open_store = || -> Result<Store, String> {
+        let s = Store::open(&sessions::default_dir())?;
+        if let Some(w) = &s.warning {
+            eprintln!("{}", st.yellow(&format!("warning: {w}")));
+        }
+        Ok(s)
+    };
+
+    match cli.cmd {
+        None => {
+            use std::io::IsTerminal;
+            if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+                return Err("interactive mode needs a terminal; use `miso run \"…\"` otherwise (see `miso --help`)".into());
+            }
+            let cfg = load_cfg()?;
+            chat::run(chat::Env { cfg, cwd: cwd.clone(), project, resume: cli.resume.clone() })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Models { refresh }) => {
+            let cfg = load_cfg()?;
+            let cat = catalog::load(&cfg, refresh);
+            for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity] {
+                let ms: Vec<_> = cat.models.iter().filter(|m| m.agent == kind).collect();
+                if ms.is_empty() {
+                    continue;
+                }
+                println!("{}", st.bold(&kind.to_string()));
+                for m in ms {
+                    let efforts = if m.efforts.is_empty() {
+                        "(effort in the model id)".to_string()
+                    } else {
+                        m.efforts.iter().map(|e| if m.default_effort.as_deref() == Some(e.as_str()) { format!("{e}*") } else { e.clone() }).collect::<Vec<_>>().join(" ")
+                    };
+                    println!("  {:<28}{} {efforts}", m.id, if m.default { " ◆" } else { "  " });
+                }
+            }
+            for e in &cat.errors {
+                println!("{}", st.yellow(&format!("! {e}")));
+            }
+            println!("{}", st.dim(&format!("◆ CLI default · * default effort · listed {} · use: miso run --agent <a> --model <m> --effort <e>, or /model a/m/e in miso", sessions::fmt_ts(cat.fetched_at))));
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Sessions { all, list }) => {
+            use std::io::IsTerminal;
+            if list || all || !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+                chat::store::print_list(&project, all);
+                return Ok(ExitCode::SUCCESS);
+            }
+            // the browser; Enter opens the conversation in miso
+            let picked = chat::browse_sessions(&project)?;
+            if let Some(id) = picked {
+                let cfg = load_cfg()?;
+                chat::run(chat::Env { cfg, cwd: cwd.clone(), project, resume: Some(id) })?;
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Approve { socket }) => {
+            chat::approve::mcp_server(&socket)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Embed) => {
+            use std::io::IsTerminal;
+            if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+                return Err("`miso embed` needs a terminal".into());
+            }
+            let cfg = load_cfg()?;
+            interactive::run(interactive::Env { cfg, cwd: cwd.clone(), project })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Run { profile, agent, model, effort, verbose, prompt }) => {
+            let prompt = read_prompt(prompt)?;
+            let cfg = load_cfg()?;
+            let manual = ManualChoice { profile, agent, model, effort };
+            let (decision, _) = decide(&cfg, &cwd, &prompt, &manual, true)?;
+            print_decision(&st, &decision);
+            let mut store = open_store()?;
+            let rec = DecisionRecord {
+                source: decision.source.clone(),
+                reason: decision.reason.clone(),
+                selector_usage: decision.selector_usage.clone(),
+                selector_called: decision.selector_called,
+            };
+            let task_id = store.create_task(&project, decision.profile.clone(), rec);
+            store.save()?;
+            launch(&cfg, store, &task_id, &prompt, None, verbose, &cwd)
+        }
+        Some(Cmd::Continue { verbose, prompt }) => {
+            let prompt = read_prompt(prompt)?;
+            let store = open_store()?;
+            let task = store
+                .latest_for(&project)
+                .ok_or_else(|| format!("no task recorded for {project} — use `miso run`"))?
+                .clone();
+            let Some(session) = task.native_session_id.clone() else {
+                return Err(format!(
+                    "cannot resume: task {} has no native session id (the agent did not provide one). Start a new task with `miso run`.",
+                    task.id
+                ));
+            };
+            let cfg = load_cfg()?;
+            println!(
+                "{} {}  {}",
+                st.bold("↻ Resume:"),
+                task.profile.label(),
+                st.dim(&format!("[{} · session {session} · no selector call]", task.profile.id))
+            );
+            launch(&cfg, store, &task.id, &prompt, Some(session), verbose, &cwd)
+        }
+        Some(Cmd::Route { prompt }) => {
+            let prompt = read_prompt(prompt)?;
+            let cfg = load_cfg()?;
+            let (decision, _) = decide(&cfg, &cwd, &prompt, &ManualChoice::default(), true)?;
+            print_decision(&st, &decision);
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Status) => {
+            let store = open_store()?;
+            match store.latest_for(&project) {
+                None => println!("No task for {project}."),
+                Some(t) => print_status(&st, t, load_cfg().ok().as_ref()),
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::History { n }) => {
+            let store = open_store()?;
+            for t in store.history(&project, n) {
+                let last = t.runs.last();
+                println!(
+                    "{}  {}  {:<11} {}  {}",
+                    t.id,
+                    sessions::fmt_ts(t.created_at),
+                    t.status.to_string(),
+                    t.profile.id,
+                    last.and_then(|r| r.summary.as_deref()).map(|s| adapters::short(s, 60)).unwrap_or_default()
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Profiles) => {
+            let cfg = load_cfg()?;
+            let store = open_store().ok();
+            let exe_ok = |k: AgentKind| registry::resolve_exe(cfg.cli.for_agent(k)).is_some();
+            let adm = registry::filter_admissible(&cfg, &exe_ok);
+            for p in &cfg.profiles {
+                let excluded = adm.excluded.iter().find(|(e, _)| e.id == p.id).map(|(_, w)| w.clone());
+                let mark = if excluded.is_some() { st.red("✗") } else { st.green("✓") };
+                let refm = if p.id == cfg.reference { " (reference)" } else { "" };
+                println!("{mark} {}{refm}  {}", st.bold(&p.id), p.label());
+                if let Some(w) = excluded {
+                    println!("    not admissible: {w}");
+                }
+                println!(
+                    "    declared: {}{}",
+                    if p.strengths.is_empty() { "unknown".into() } else { p.strengths.join(", ") },
+                    p.notes.as_deref().map(|n| format!(" — {n}")).unwrap_or_default()
+                );
+                println!("    cost estimate: {}", p.cost_tier.as_deref().unwrap_or("unknown"));
+                let obs = store.as_ref().map(|s| s.observations(&p.id)).unwrap_or_default();
+                println!(
+                    "    observed locally (technical ends): {} finished, {} failed, {} interrupted",
+                    obs.0, obs.1, obs.2
+                );
+                println!("    model availability: not checked (see `miso doctor`)");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Dash { no_live, once, all_time, width, height, view }) => {
+            // works without a configuration (default CLI names, no unused profiles listed)
+            let (profiles, cli_paths) = load_cfg().map(|c| (c.profiles, c.cli)).unwrap_or_default();
+            if once || !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+                print!("{}", dashboard::snapshot(project, profiles, cli_paths, !no_live, width, height, all_time, view));
+            } else {
+                dashboard::run(project, profiles, cli_paths, !no_live)?;
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Doctor) => {
+            let cfg = load_cfg()?;
+            doctor(&st, &cfg);
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+/// Choose the configuration: explicit choice as is; otherwise deterministic filter
+/// (executable present, quota not exhausted), then one call to the selector, which sees
+/// each candidate's remaining quota. Returns the decision and notes to display.
+pub(crate) fn decide(
+    cfg: &Config,
+    cwd: &Path,
+    prompt: &str,
+    manual: &ManualChoice,
+    announce: bool,
+) -> Result<(Decision, Vec<String>), String> {
+    decide_with(cfg, cwd, prompt, manual, announce, None)
+}
+
+/// The terminal behind stdin is gone (window closed, hung up): a TUI loop must quit.
+/// SIGHUP does not always reach us, and a hung-up terminal makes `event::poll` return
+/// at once, so a loop that keeps going spins a core at 100 %.
+pub(crate) fn term_gone() -> bool {
+    if TTY_HUNG_UP.load(std::sync::atomic::Ordering::SeqCst) {
+        return true;
+    }
+    let mut t = std::mem::MaybeUninit::<libc::termios>::uninit();
+    // SAFETY: tcgetattr only writes the termios it is given.
+    unsafe { libc::tcgetattr(libc::STDIN_FILENO, t.as_mut_ptr()) != 0 }
+}
+
+/// Set once `poll_input` saw the terminal hang up.
+static TTY_HUNG_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `event::poll` for the TUI loops, safe against a terminal that goes away.
+///
+/// crossterm (0.28 and 0.29) must never be left waiting on a hung-up tty: its read loop
+/// only stops on `WouldBlock`, so the EOF / EIO of a closed terminal makes `event::poll`
+/// spin a core at 100 % without ever returning, and the loop's `term_gone` check (and the
+/// SIGHUP / SIGTERM flag set by `ctrlc`) is never looked at again. So the waiting is done
+/// here with poll(2) on stdin (the fd crossterm reads when stdin is a tty) and crossterm is
+/// only asked with a zero timeout, once stdin is known to be alive. On hang-up this sleeps
+/// `timeout`, returns `false` and `term_gone` reports it.
+pub(crate) fn poll_input(timeout: std::time::Duration) -> std::io::Result<bool> {
+    use ratatui::crossterm::event;
+    use std::time::Duration;
+    use std::sync::atomic::Ordering;
+    start_tty_watchdog();
+    let hung = |p: &libc::pollfd| p.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0;
+    let mut p = libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
+    let mut gone = TTY_HUNG_UP.load(Ordering::SeqCst);
+    if !gone {
+        // SAFETY: poll(2) on one pollfd we own.
+        let r = unsafe { libc::poll(&mut p, 1, 0) };
+        gone = r > 0 && (hung(&p) || term_gone());
+    }
+    if !gone {
+        // events crossterm already parsed, or input already there
+        if event::poll(Duration::ZERO)? {
+            return Ok(true);
+        }
+        if timeout.is_zero() {
+            return Ok(false);
+        }
+        p.revents = 0;
+        let ms = timeout.as_millis().min(i32::MAX as u128) as i32;
+        // SAFETY: as above.
+        let r = unsafe { libc::poll(&mut p, 1, ms) };
+        gone = r > 0 && (hung(&p) || term_gone());
+        if !gone {
+            // input, a timeout, or a signal (resize): crossterm sorts it out without waiting
+            return event::poll(Duration::ZERO);
+        }
+    }
+    TTY_HUNG_UP.store(true, Ordering::SeqCst);
+    std::thread::sleep(timeout);
+    Ok(false)
+}
+
+/// Last resort if the main thread is nevertheless stuck (hang-up landing between the
+/// poll(2) above and crossterm's read): once the terminal has been gone for 10 s and we are
+/// still alive, leave. Agents run in their own process group and lose their pipes with us.
+fn start_tty_watchdog() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        use std::time::Duration;
+        let _ = std::thread::Builder::new().name("tty-watchdog".into()).spawn(|| {
+            let mut since: Option<std::time::Instant> = None;
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                if term_gone() {
+                    if since.get_or_insert_with(std::time::Instant::now).elapsed() > Duration::from_secs(10) {
+                        // SAFETY: immediate exit; nothing left to draw on, the main thread is stuck.
+                        unsafe { libc::_exit(129) };
+                    }
+                } else {
+                    since = None;
+                }
+            }
+        });
+    });
+}
+
+/// The agent holding the conversation, for `decide_with`.
+#[derive(Clone)]
+pub(crate) struct Prefer {
+    pub agent: AgentKind,
+    /// keep exactly this configuration (a continuation such as "ok", "continue")
+    pub keep: Option<registry::Profile>,
+    /// stay only while the agent has at least this share of quota left (0..1)
+    pub min_left: f64,
+    /// `/lock`: only this model family of `agent` (None = the CLI's default model), whatever
+    /// its quota; the selector still picks the reasoning effort
+    pub lock: Option<Option<String>>,
+}
+
+/// `decide`, staying on the agent that holds the conversation when it can: switching agent
+/// loses its native memory (the next one only gets an excerpt), so the selector then only
+/// chooses among that agent's models and efforts.
+pub(crate) fn decide_with(
+    cfg: &Config,
+    cwd: &Path,
+    prompt: &str,
+    manual: &ManualChoice,
+    announce: bool,
+    prefer: Option<&Prefer>,
+) -> Result<(Decision, Vec<String>), String> {
+    let exe_ok = |k: AgentKind| registry::resolve_exe(cfg.cli.for_agent(k)).is_some();
+    if manual.is_set() {
+        return Ok((selector::resolve_manual(cfg, manual, &exe_ok)?, vec![]));
+    }
+    let say = |m: &str| {
+        if announce {
+            eprintln!("{}", Style::detect().dim(m));
+        }
+    };
+    // every native model is a candidate, with the efforts it accepts (cached catalogue)
+    let mut full = cfg.clone();
+    let cat = catalog::load(cfg, false);
+    catalog::augment(&mut full, &cat);
+    // locked on an older model (not routed to otherwise): it gets its profile now
+    if let Some((agent, Some(m))) = prefer.and_then(|pr| pr.lock.as_ref().map(|m| (pr.agent, m))) {
+        if let Some(info) = cat.find(agent, Some(m)) {
+            catalog::add_model(&mut full, &info.clone());
+        }
+    }
+    let cfg = &full;
+    let ctx = context::inspect(cwd);
+    let adm = registry::filter_admissible(cfg, &exe_ok);
+    let mut notes: Vec<String> =
+        adm.excluded.iter().filter(|(p, _)| p.enabled).map(|(p, why)| format!("excluded: {} — {why}", p.id)).collect();
+    let mut candidates = adm.admissible.clone();
+    let mut cfg = cfg.clone();
+
+    // quotas: only worth reading when there is a choice to make
+    let mut quotas = vec![];
+    if candidates.len() > 1 {
+        let mut agents: Vec<AgentKind> = candidates.iter().map(|p| p.agent).collect();
+        if let Some(s) = cfg.selector.as_ref().filter(|s| s.provider == "cli") {
+            agents.extend(s.chain.iter().map(|a| a.agent));
+        }
+        agents.sort_by_key(|a| *a as u8);
+        agents.dedup();
+        say("  reading quotas (claude /usage, agy /quota, codex journal)…");
+        quotas = limits::gather(&cfg, &agents);
+        let threshold = cfg.min_remaining_pct / 100.0;
+        let low = |p: &registry::Profile| limits::for_profile(p, &quotas).filter(|q| q.min_remaining < threshold);
+        let (exhausted, rest): (Vec<&registry::Profile>, Vec<&registry::Profile>) = candidates.iter().copied().partition(|p| low(p).is_some());
+        if !exhausted.is_empty() && !rest.is_empty() {
+            // one note per agent window, not one per profile (an agent may have many models)
+            let mut grouped: Vec<(String, Vec<&str>)> = vec![];
+            for p in &exhausted {
+                let why = low(p).map(|q| q.text).unwrap_or_default();
+                match grouped.iter_mut().find(|g| g.0 == why) {
+                    Some(g) => g.1.push(p.id.as_str()),
+                    None => grouped.push((why, vec![p.id.as_str()])),
+                }
+            }
+            for (why, ids) in grouped {
+                let who = if ids.len() > 3 { format!("{}, {} and {} more", ids[0], ids[1], ids.len() - 2) } else { ids.join(", ") };
+                notes.push(format!("excluded: {who} — quota almost exhausted ({why})"));
+            }
+            candidates = rest;
+            if !candidates.iter().any(|p| p.id == cfg.reference) {
+                // reference exhausted: the candidate with the most quota left replaces it
+                let best = candidates
+                    .iter()
+                    .max_by(|a, b| {
+                        let r = |p: &registry::Profile| limits::for_profile(p, &quotas).map_or(0.5, |q| q.min_remaining);
+                        r(a).total_cmp(&r(b))
+                    })
+                    .expect("non-empty");
+                notes.push(format!("reference {} exhausted → replaced by {} for this routing", cfg.reference, best.id));
+                cfg.reference = best.id.clone();
+            }
+        }
+    }
+
+    let locked = prefer.and_then(|pr| pr.lock.as_ref().map(|m| (pr, m)));
+    if let Some((pr, model)) = locked {
+        let label = format!("{}/{}", if pr.agent == AgentKind::Antigravity { "agy".to_string() } else { pr.agent.to_string() }, model.as_deref().unwrap_or("default"));
+        let mine: Vec<&registry::Profile> = candidates.iter().copied().filter(|p| p.agent == pr.agent && &p.model == model).collect();
+        if mine.is_empty() {
+            notes.push(format!("lock on {label} ignored: that model is not available now (quota exhausted or disabled)"));
+        } else {
+            if let Some(k) = pr.keep.as_ref().filter(|k| k.agent == pr.agent && &k.model == model) {
+                notes.push(format!("kept {}: a continuation of the previous message (locked on {label})", k.id));
+                let d = Decision { profile: k.clone(), source: Source::Continue, reason: "continuation of the previous message".into(), selector_usage: None, selector_called: false };
+                return Ok((d, notes));
+            }
+            notes.push(format!("locked on {label}: the selector only picks the effort"));
+            candidates = mine;
+            if !candidates.iter().any(|p| p.id == cfg.reference) {
+                cfg.reference = candidates[0].id.clone();
+            }
+        }
+    } else if let Some(pr) = prefer {
+        let mine: Vec<&registry::Profile> = candidates.iter().copied().filter(|p| p.agent == pr.agent).collect();
+        let left = mine.first().and_then(|p| limits::for_profile(p, &quotas)).map(|q| q.min_remaining);
+        let name = |k: AgentKind| if k == AgentKind::Antigravity { "agy".to_string() } else { k.to_string() };
+        if !mine.is_empty() && left.is_none_or(|l| l >= pr.min_left) {
+            let pct = left.map(|l| format!(", {:.0} % quota left", l * 100.0)).unwrap_or_default();
+            if let Some(k) = pr.keep.as_ref().filter(|k| mine.iter().any(|p| p.id == k.id)) {
+                notes.push(format!("kept {}: a continuation of the previous message{pct}", k.id));
+                if let Some(q) = limits::for_profile(k, &quotas) {
+                    notes.push(format!("quota {}: {}", k.agent, q.text));
+                }
+                let d = Decision { profile: k.clone(), source: Source::Continue, reason: "continuation of the previous message".into(), selector_usage: None, selector_called: false };
+                return Ok((d, notes));
+            }
+            if mine.len() < candidates.len() {
+                notes.push(format!("stayed on {}: its session holds the conversation{pct}", name(pr.agent)));
+            }
+            candidates = mine;
+            if !candidates.iter().any(|p| p.id == cfg.reference) {
+                let r = pr.keep.as_ref().map(|k| k.id.clone()).filter(|id| candidates.iter().any(|p| &p.id == id)).unwrap_or_else(|| candidates[0].id.clone());
+                cfg.reference = r;
+            }
+        } else if !mine.is_empty() {
+            notes.push(format!(
+                "left {}: under {:.0} % quota left ({:.0} %), another agent takes over with an excerpt",
+                name(pr.agent),
+                pr.min_left * 100.0,
+                left.unwrap_or(0.0) * 100.0
+            ));
+        }
+    }
+
+    let quota_text = |p: &registry::Profile| limits::for_profile(p, &quotas).map(|q| q.text);
+    let used_selector = std::cell::RefCell::new(None::<String>);
+    let sel = cfg.selector.clone();
+    let key = sel.as_ref().filter(|s| s.provider != "cli").and_then(|s| std::env::var(&s.api_key_env).ok()).filter(|k| !k.is_empty());
+    let api_impl = |sys: &str, user: &str| {
+        let s = sel.as_ref().unwrap();
+        *used_selector.borrow_mut() = Some(format!("API {} / {}", s.provider, s.model));
+        selector::call_llm(s, key.as_deref().unwrap(), sys, user)
+    };
+    // CLI selectors whose executable exists and whose own quota is not exhausted
+    let chain: Vec<(registry::SelectorAgent, PathBuf)> = sel
+        .as_ref()
+        .filter(|s| s.provider == "cli")
+        .map(|s| {
+            s.chain
+                .iter()
+                .filter_map(|a| registry::resolve_exe(cfg.cli.for_agent(a.agent)).map(|e| (a.clone(), e)))
+                .filter(|(a, _)| {
+                    limits::for_agent_model(a.agent, a.model.as_deref(), &quotas)
+                        .is_none_or(|q| q.min_remaining >= cfg.min_remaining_pct / 100.0)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let timeout = sel.as_ref().map_or(20, |s| s.timeout_secs);
+    let cli_impl = |sys: &str, user: &str| {
+        let mut errs = vec![];
+        for (a, exe) in &chain {
+            let t = std::time::Instant::now();
+            match selector::call_cli(exe, a, timeout, sys, user) {
+                Ok(r) => {
+                    *used_selector.borrow_mut() = Some(format!("{} ({:.1} s)", a.label(), t.elapsed().as_secs_f64()));
+                    return Ok(r);
+                }
+                Err(e) => errs.push(format!("{}: {e}", a.label())),
+            }
+        }
+        Err(errs.join("; "))
+    };
+    let llm: Option<selector::LlmFn> = if !chain.is_empty() {
+        Some(&cli_impl)
+    } else if key.is_some() {
+        Some(&api_impl)
+    } else {
+        None
+    };
+    if candidates.len() > 1 && llm.is_some() {
+        say("  selecting (1 selector call)…");
+    }
+    let d = selector::select_auto(&cfg, &candidates, prompt, &ctx.summary(), llm, &quota_text)?;
+    if let Some(s) = used_selector.into_inner() {
+        notes.push(format!("selector: {s}"));
+    } else if candidates.len() > 1 && sel.as_ref().is_some_and(|s| s.provider == "cli") && chain.is_empty() {
+        notes.push("no selector CLI available (missing or quota exhausted)".into());
+    }
+    if let Some(q) = limits::for_profile(&d.profile, &quotas) {
+        notes.push(format!("quota {}: {}", d.profile.agent, q.text));
+    }
+    if announce {
+        for n in &notes {
+            eprintln!("{}", Style::detect().dim(&format!("  {n}")));
+        }
+    }
+    Ok((d, notes))
+}
+
+fn print_decision(st: &Style, d: &Decision) {
+    println!("{} {}  {}", st.bold("▶ Configuration:"), d.profile.label(), st.dim(&format!("[{}]", d.profile.id)));
+    println!("  Reason: {}", d.reason);
+    let src = d.source.describe();
+    println!("  Source: {}", if matches!(d.source, Source::Fallback(_)) { st.yellow(&src) } else { src });
+    if let Some(u) = &d.selector_usage {
+        println!(
+            "  Selector: {} tokens in / {} out, {}",
+            u.input_tokens,
+            u.output_tokens,
+            u.cost_usd.map(|c| format!("{c:.5} USD")).unwrap_or("cost unknown".into())
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn launch(
+    cfg: &Config,
+    store: Store,
+    task_id: &str,
+    prompt: &str,
+    resume: Option<String>,
+    verbose: bool,
+    cwd: &Path,
+) -> Result<ExitCode, String> {
+    let st = Style::detect();
+    let interrupted = Arc::new(AtomicBool::new(false));
+    {
+        let flag = interrupted.clone();
+        let _ = ctrlc::set_handler(move || {
+            if flag.swap(true, Ordering::SeqCst) {
+                // second Ctrl-C: leave immediately
+                std::process::exit(130);
+            }
+        });
+    }
+    let store = RefCell::new(store);
+    let profile = store.borrow_mut().task_mut(task_id).ok_or("task not found")?.profile.clone();
+    let adapter = adapters::for_agent(profile.agent);
+    let exe = cfg.cli.for_agent(profile.agent).to_string();
+    let launch = adapters::Launch { exe: &exe, profile: &profile, prompt, resume: resume.as_deref() };
+    let kind = if resume.is_some() { "continue" } else { "run" };
+    let started_at = sessions::now();
+    let mut on_session = |id: &str| {
+        let mut s = store.borrow_mut();
+        if let Some(t) = s.task_mut(task_id) {
+            if t.native_session_id.as_deref() != Some(id) {
+                if t.native_session_id.is_some() {
+                    eprintln!("  (the agent returned a new session {id})");
+                }
+                t.native_session_id = Some(id.to_string());
+            }
+        }
+        let _ = s.save();
+    };
+    let mut on_running = || {
+        let mut s = store.borrow_mut();
+        if let Some(t) = s.task_mut(task_id) {
+            t.status = Status::Running;
+            t.updated_at = sessions::now();
+        }
+        let _ = s.save();
+    };
+    println!("{}", st.dim(&format!("── {} started ({kind}) ──", profile.agent)));
+    let out = supervisor::execute(adapter.as_ref(), &launch, cwd, verbose, &interrupted, &mut on_session, &mut on_running);
+
+    let mut s = store.into_inner();
+    let t = s.task_mut(task_id).ok_or("task not found")?;
+    t.status = out.status;
+    t.updated_at = sessions::now();
+    t.runs.push(RunRecord {
+        kind: kind.into(),
+        started_at,
+        duration_ms: out.duration_ms,
+        status: out.status,
+        exit_code: out.exit_code,
+        usage: out.usage.clone(),
+        summary: out.summary.clone(),
+        blockers: out.blockers.clone(),
+        error: out.error.clone(),
+        model: out.model.clone(),
+    });
+    let agent_name = t.profile.agent.to_string();
+    let session = t.native_session_id.clone();
+    s.record_limits(&agent_name, &out.limits);
+    s.save()?;
+
+    let head = format!(
+        "── Technical end: {} (code {}, {:.1} s)",
+        out.status,
+        out.exit_code.map(|c| c.to_string()).unwrap_or("—".into()),
+        out.duration_ms as f64 / 1000.0
+    );
+    println!(
+        "{}",
+        match out.status {
+            Status::Finished => st.green(&head),
+            Status::Interrupted => st.yellow(&head),
+            _ => st.red(&head),
+        }
+    );
+    println!("   {}", st.dim("End of the process only: this does not certify that the task was done correctly."));
+    if let Some(e) = &out.error {
+        println!("   {}", st.yellow(&format!("Detail: {e}")));
+    }
+    println!("   Usage: {}", out.usage.describe());
+    match &session {
+        Some(id) => {
+            println!("   Session: {id}  →  miso continue \"…\"");
+            if !out.blockers.is_empty() || out.status == Status::Interrupted {
+                println!(
+                    "   {}",
+                    st.yellow(&format!(
+                        "Interactive follow-up possible: {}",
+                        adapter.interactive_resume_hint(&exe, id)
+                    ))
+                );
+            }
+        }
+        None => println!("   Session: no native session received — `miso continue` will not be possible"),
+    }
+    Ok(match out.status {
+        Status::Finished => ExitCode::SUCCESS,
+        Status::Interrupted => ExitCode::from(130),
+        _ => ExitCode::from(1),
+    })
+}
+
+fn print_status(st: &Style, t: &sessions::Task, cfg: Option<&Config>) {
+    println!("Project   : {}", t.project);
+    println!("Task      : {}  (created {}, updated {})", t.id, sessions::fmt_ts(t.created_at), sessions::fmt_ts(t.updated_at));
+    println!("Agent     : {}", t.profile.agent);
+    println!("Config    : {}  [{}]", t.profile.label(), t.profile.id);
+    println!("Choice    : {} — {}", t.decision.source.describe(), t.decision.reason);
+    println!("Session   : {}", t.native_session_id.as_deref().unwrap_or("(none)"));
+    let status = t.status.to_string();
+    let note = if matches!(t.status, Status::Running | Status::Starting) {
+        " (if no `miso` is running, the process was killed abruptly)"
+    } else {
+        ""
+    };
+    println!("Status    : {}{note}", st.bold(&status));
+    match t.runs.last() {
+        None => println!("Last result: none"),
+        Some(r) => {
+            println!(
+                "Last result: {} {} — {} (code {}, {:.1} s) — {}",
+                r.kind,
+                sessions::fmt_ts(r.started_at),
+                r.status,
+                r.exit_code.map(|c| c.to_string()).unwrap_or("—".into()),
+                r.duration_ms as f64 / 1000.0,
+                r.usage.describe()
+            );
+            if let Some(e) = &r.error {
+                println!("  Detail: {e}");
+            }
+            for b in &r.blockers {
+                println!("  ✗ {b}");
+            }
+            if let Some(s) = &r.summary {
+                println!("  Last message: {s}");
+            }
+        }
+    }
+    if let (Some(cfg), Some(id)) = (cfg, &t.native_session_id) {
+        let exe = cfg.cli.for_agent(t.profile.agent);
+        println!("Interactive resume: {}", adapters::for_agent(t.profile.agent).interactive_resume_hint(exe, id));
+    }
+}
+
+/// Run a short diagnostic command with a timeout; returns (success, stdout).
+fn probe(exe: &Path, args: &[&str], secs: u64) -> Option<(bool, String)> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed().as_secs() < secs => std::thread::sleep(std::time::Duration::from_millis(100)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let o = child.wait_with_output().ok()?;
+    Some((o.status.success(), String::from_utf8_lossy(&o.stdout).to_string()))
+}
+
+fn doctor(st: &Style, cfg: &Config) {
+    println!("{}", st.bold("Executables"));
+    let mut agy_models: Option<Vec<String>> = None;
+    for k in [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity] {
+        let name = cfg.cli.for_agent(k);
+        match registry::resolve_exe(name) {
+            None => println!("  {} {k}: \"{name}\" not found", st.red("✗")),
+            Some(path) => {
+                let version = if k == AgentKind::Antigravity {
+                    // `agy` has no --version flag; `agy models` checks it starts and is logged in.
+                    let r = probe(&path, &["models"], 30);
+                    if let Some((true, out)) = &r {
+                        agy_models = Some(
+                            out.lines().filter_map(|l| l.split_whitespace().next()).filter(|w| !w.ends_with("...")).map(String::from).collect(),
+                        );
+                    }
+                    match r {
+                        Some((true, _)) => "`agy models` OK".to_string(),
+                        Some((false, _)) => "`agy models` failed (login?)".to_string(),
+                        None => "`agy models` did not answer".to_string(),
+                    }
+                } else {
+                    match probe(&path, &["--version"], 10) {
+                        Some((true, out)) => out.lines().next().unwrap_or("").trim().to_string(),
+                        _ => "--version failed".to_string(),
+                    }
+                };
+                println!("  {} {k}: {} — {version}", st.green("✓"), path.display());
+            }
+        }
+    }
+    println!("{}", st.bold("Profile models"));
+    for p in &cfg.profiles {
+        let m = p.model.as_deref().unwrap_or("(CLI default)");
+        let verdict = match (p.agent, &agy_models, &p.model) {
+            (_, _, None) => "CLI default".to_string(),
+            (AgentKind::Antigravity, Some(list), Some(m)) => {
+                if list.iter().any(|x| x == m) {
+                    st.green("checked (listed by `agy models`)")
+                } else {
+                    st.red("missing from `agy models`")
+                }
+            }
+            _ => "availability not checked (the CLI does not list its models) — any error shows at launch".into(),
+        };
+        println!("  {} ({} / {m}): {verdict}", p.id, p.agent);
+    }
+    println!("{}", st.bold("Selector"));
+    match &cfg.selector {
+        None => println!("  not configured → several candidates = reference configuration \"{}\"", cfg.reference),
+        Some(s) if s.provider == "cli" => {
+            for (i, a) in s.chain.iter().enumerate() {
+                let ok = registry::resolve_exe(cfg.cli.for_agent(a.agent)).is_some();
+                println!(
+                    "  {}. CLI {} {}",
+                    i + 1,
+                    a.label(),
+                    if ok { st.green("available") } else { st.red("executable not found") }
+                );
+            }
+            println!("  quotas read at every routing; profile excluded under {} % left", cfg.min_remaining_pct);
+        }
+        Some(s) => {
+            let has_key = std::env::var(&s.api_key_env).map(|v| !v.is_empty()).unwrap_or(false);
+            println!(
+                "  {} / {} — key ${} {}",
+                s.provider,
+                s.model,
+                s.api_key_env,
+                if has_key { st.green("present") } else { st.yellow("missing → reference used") }
+            );
+        }
+    }
+    println!("{}", st.bold("State"));
+    println!("  {}", sessions::default_dir().join("tasks.json").display());
+}
+
+/// `ratatui::restore` without its `eprintln!` on failure: on a closed terminal that print
+/// panics, ratatui's panic hook restores (and prints) again, and the process aborts.
+pub(crate) fn restore_term() {
+    let _ = ratatui::try_restore();
+}

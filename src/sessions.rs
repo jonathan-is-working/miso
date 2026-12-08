@@ -1,0 +1,334 @@
+//! Local persistence of tasks and runs in a single JSON file.
+
+use crate::registry::Profile;
+use crate::selector::{LlmUsage, Source};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Starting,
+    Running,
+    Finished,
+    Failed,
+    Interrupted,
+}
+
+impl std::fmt::Display for Status {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Status::Starting => "starting",
+            Status::Running => "running",
+            Status::Finished => "finished",
+            Status::Failed => "failed",
+            Status::Interrupted => "interrupted",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Usage {
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub cost_usd: Option<f64>,
+}
+
+impl Usage {
+    pub fn describe(&self) -> String {
+        let tok = match (self.input_tokens, self.output_tokens) {
+            (None, None) => "tokens unknown".to_string(),
+            (i, o) => format!(
+                "{} tokens in / {} out",
+                i.map(|v| v.to_string()).unwrap_or("?".into()),
+                o.map(|v| v.to_string()).unwrap_or("?".into())
+            ),
+        };
+        let cost = self.cost_usd.map(|c| format!("{c:.4} USD")).unwrap_or("cost unknown".into());
+        format!("{tok}, {cost}")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DecisionRecord {
+    pub source: Source,
+    pub reason: String,
+    pub selector_usage: Option<LlmUsage>,
+    #[serde(default)]
+    pub selector_called: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunRecord {
+    /// "run" or "continue"
+    pub kind: String,
+    pub started_at: u64,
+    pub duration_ms: u64,
+    pub status: Status,
+    pub exit_code: Option<i32>,
+    pub usage: Usage,
+    /// Last agent message (truncated) — informative, not a validation.
+    pub summary: Option<String>,
+    /// Blocking issues needing user intervention (permission denials, errors).
+    #[serde(default)]
+    pub blockers: Vec<String>,
+    pub error: Option<String>,
+    /// Model actually used as reported by the CLI (e.g. alias resolved).
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Task {
+    pub id: String,
+    pub project: String,
+    pub created_at: u64,
+    pub updated_at: u64,
+    /// Snapshot of the configuration: kept for every continuation.
+    pub profile: Profile,
+    pub decision: DecisionRecord,
+    pub native_session_id: Option<String>,
+    pub status: Status,
+    #[serde(default)]
+    pub runs: Vec<RunRecord>,
+}
+
+/// Last known state of a quota window, as reported by an agent CLI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LimitSnapshot {
+    pub agent: String,
+    #[serde(flatten)]
+    pub window: crate::adapters::LimitWindow,
+    pub observed_at: u64,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Data {
+    version: u32,
+    tasks: Vec<Task>,
+    #[serde(default)]
+    limits: Vec<LimitSnapshot>,
+}
+
+pub struct Store {
+    path: PathBuf,
+    data: Data,
+    pub warning: Option<String>,
+}
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+pub fn default_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("SR_STATE_DIR") {
+        return PathBuf::from(d);
+    }
+    state_base().join("miso")
+}
+
+fn state_base() -> PathBuf {
+    if let Some(d) = std::env::var_os("XDG_STATE_HOME") {
+        return PathBuf::from(d);
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    home.join(".local/state")
+}
+
+fn config_base() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+}
+
+/// The project was called Smart Router: its folders (`~/.config/smart-router`,
+/// `~/.local/state/smart-router`) are moved to the `miso` ones once, when those do not exist yet.
+/// Not when the folders are chosen with `SR_STATE_DIR` / `SR_CONFIG` (tests, isolated runs).
+pub fn migrate_old_dirs() {
+    if std::env::var_os("SR_STATE_DIR").is_some() || std::env::var_os("SR_CONFIG").is_some() {
+        return;
+    }
+    let mut pairs = vec![(state_base().join("smart-router"), state_base().join("miso"))];
+    if let Some(b) = config_base() {
+        pairs.push((b.join("smart-router"), b.join("miso")));
+    }
+    for (old, new) in pairs {
+        // an empty new folder (created before the move) does not block it
+        if new.is_dir() && std::fs::read_dir(&new).is_ok_and(|mut d| d.next().is_none()) {
+            let _ = std::fs::remove_dir(&new);
+        }
+        if old.is_dir() && !new.exists() && std::fs::rename(&old, &new).is_ok() {
+            eprintln!("moved {} to {}", old.display(), new.display());
+        }
+    }
+}
+
+impl Store {
+    pub fn open(dir: &Path) -> Result<Store, String> {
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        let path = dir.join("tasks.json");
+        let mut warning = None;
+        let data = match std::fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str::<Data>(&text) {
+                Ok(d) => d,
+                Err(e) => {
+                    // Do not crash on a corrupted file: keep a copy and start fresh.
+                    let backup = dir.join(format!("tasks.json.corrupt-{}", now()));
+                    let _ = std::fs::rename(&path, &backup);
+                    warning = Some(format!(
+                        "unreadable sessions file ({e}); backed up to {} and reset",
+                        backup.display()
+                    ));
+                    Data::default()
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data::default(),
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        };
+        Ok(Store { path, data, warning })
+    }
+
+    /// Atomic write (temp file + rename).
+    pub fn save(&mut self) -> Result<(), String> {
+        self.data.version = 1;
+        let tmp = self.path.with_extension("json.tmp");
+        let text = serde_json::to_string_pretty(&self.data).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &self.path).map_err(|e| format!("cannot write {}: {e}", self.path.display()))
+    }
+
+    pub fn create_task(&mut self, project: &str, profile: Profile, decision: DecisionRecord) -> String {
+        let millis = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let id = format!("t{millis:x}");
+        let t = now();
+        self.data.tasks.push(Task {
+            id: id.clone(),
+            project: project.to_string(),
+            created_at: t,
+            updated_at: t,
+            profile,
+            decision,
+            native_session_id: None,
+            status: Status::Starting,
+            runs: vec![],
+        });
+        id
+    }
+
+    pub fn task_mut(&mut self, id: &str) -> Option<&mut Task> {
+        self.data.tasks.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Current task of a project = most recently created one.
+    pub fn latest_for(&self, project: &str) -> Option<&Task> {
+        self.data.tasks.iter().filter(|t| t.project == project).max_by_key(|t| (t.created_at, t.id.clone()))
+    }
+
+    pub fn history(&self, project: &str, n: usize) -> Vec<&Task> {
+        let mut v: Vec<&Task> = self.data.tasks.iter().filter(|t| t.project == project).collect();
+        v.sort_by_key(|t| std::cmp::Reverse((t.created_at, t.id.clone())));
+        v.truncate(n);
+        v
+    }
+
+    pub fn tasks(&self) -> &[Task] {
+        &self.data.tasks
+    }
+
+    pub fn limits(&self) -> &[LimitSnapshot] {
+        &self.data.limits
+    }
+
+    /// Keep only the latest snapshot per (agent, window).
+    pub fn record_limits(&mut self, agent: &str, windows: &[crate::adapters::LimitWindow]) {
+        let t = now();
+        for w in windows {
+            self.data.limits.retain(|s| !(s.agent == agent && s.window.window == w.window));
+            self.data.limits.push(LimitSnapshot { agent: agent.to_string(), window: w.clone(), observed_at: t });
+        }
+    }
+
+    /// Local observations per profile id: (finished, failed, interrupted) technical ends.
+    pub fn observations(&self, profile_id: &str) -> (usize, usize, usize) {
+        let mut o = (0, 0, 0);
+        for r in self.data.tasks.iter().filter(|t| t.profile.id == profile_id).flat_map(|t| &t.runs) {
+            match r.status {
+                Status::Finished => o.0 += 1,
+                Status::Failed => o.1 += 1,
+                Status::Interrupted => o.2 += 1,
+                _ => {}
+            }
+        }
+        o
+    }
+}
+
+/// "YYYY-MM-DD HH:MM:SS UTC" without extra dependencies.
+pub fn fmt_ts(secs: u64) -> String {
+    let days = (secs / 86400) as i64;
+    let rem = secs % 86400;
+    // civil_from_days (H. Hinnant)
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} UTC", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::tests::SAMPLE;
+    use crate::registry::Config;
+
+    fn tmpdir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("sr-store-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn task_survives_reopen() {
+        let dir = tmpdir("persist");
+        let cfg = Config::parse(SAMPLE).unwrap();
+        let rec = DecisionRecord { source: Source::Llm, reason: "r".into(), selector_usage: None, selector_called: true };
+        let id;
+        {
+            let mut s = Store::open(&dir).unwrap();
+            id = s.create_task("/p", cfg.profiles[1].clone(), rec.clone());
+            let t = s.task_mut(&id).unwrap();
+            t.native_session_id = Some("sess-1".into());
+            t.status = Status::Finished;
+            s.save().unwrap();
+        }
+        let s = Store::open(&dir).unwrap();
+        let t = s.latest_for("/p").unwrap();
+        assert_eq!(t.id, id);
+        assert_eq!(t.native_session_id.as_deref(), Some("sess-1"));
+        assert_eq!(t.profile.id, "codex-fast");
+        assert_eq!(t.decision, rec);
+        assert!(s.latest_for("/other").is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn corrupted_file_is_backed_up_not_fatal() {
+        let dir = tmpdir("corrupt");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tasks.json"), "{not json").unwrap();
+        let s = Store::open(&dir).unwrap();
+        assert!(s.warning.is_some());
+        assert!(s.latest_for("/p").is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn formats_timestamps() {
+        assert_eq!(fmt_ts(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(fmt_ts(1794840600), "2026-11-16 14:50:00 UTC");
+    }
+}
