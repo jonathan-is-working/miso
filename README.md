@@ -42,17 +42,11 @@ _A local-first Rust router and terminal UI that picks, runs, and supervises your
 
 ## ✨ Features
 
-| Mode | Workflow |
-| :--- | :--- |
-| **`miso`** | One unified inline conversation across all three subscriptions; every message is routed by task and remaining quota while each agent keeps its own native session. |
-| **`miso embed`** | Routes on the first prompt, then hosts the chosen native CLI inside an embedded PTY with full native permissions, commands, and shortcuts (`Ctrl-]` menu). |
-| **`miso run` / `continue`** | Headless single-shot execution and native session resumption for scripts and automation. |
-
-- **Quota-aware routing**: Checks live remaining quotas (`claude`, `codex`, `agy`), filters out exhausted or unavailable profiles, and picks `(agent, model, effort)` with at most one small selector call (falling back deterministically to a configured reference profile).
-- **Sticky sessions & clean handoff**: Stays on the active agent while quota headroom holds; when switching agents, passes a compact task state (`.sr/state/`), git-diffed changed files, and recent exchanges so the next agent picks up cleanly.
-- **Rich inline TUI**: Streaming Markdown tables and code blocks, colored edit diffs, live approval prompts (Claude MCP hook and Codex app-server), `/undo` & `/redo` git snapshots, `/review` second opinions by a different agent, `/model` & `/lock`, modal vim input keys, and the animated **Miso** companion (Kitty graphics protocol or Unicode blocks).
-- **Keyboard-driven dashboard (`miso dash`)**: 5 vim-navigated views (`overview`, `quotas`, `models`, `runs`, `routing`) with live quota gauges, command palette (`:`), search (`/`), and switchable color themes (`T`).
-- **Zero credential handling**: Invokes your already-logged-in local `claude`, `codex`, and `agy` executables directly via `argv` — never reads, copies, or touches tokens, cookies, or auth files.
+- **Three workflows** — Unified inline chat (`miso`), embedded native PTY (`miso embed`), and headless scripting (`miso run`).
+- **Quota-aware routing** — Picks `(agent, model, effort)` from the prompt and live remaining quotas across all three CLIs.
+- **Sticky sessions & handoffs** — Keeps the active agent's session, or passes compact state and diffs when switching.
+- **Native-grade inline TUI** — Streaming Markdown, colored diffs, live approvals, `/undo` snapshots, vim keys, and the Miso companion.
+- **Live dashboard & local privacy** — Vim-driven quota dashboard (`miso dash`) that runs your local CLIs without touching credentials.
 
 ---
 
