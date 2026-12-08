@@ -1,0 +1,114 @@
+<div align="center">
+
+# 🌱 Miso
+
+**Route every coding prompt to the right CLI agent — Claude Code, Codex, or Antigravity.**
+_A local-first Rust router and terminal UI that picks, runs, and supervises your native coding-agent subscriptions._
+
+[![CI](https://img.shields.io/github/actions/workflow/status/jonathan-is-working/miso/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI)](https://github.com/jonathan-is-working/miso/actions/workflows/ci.yml)
+[![Rust](https://img.shields.io/badge/Rust-1.88%2B-dea584?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![License](https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-blue?style=for-the-badge)](#-license)
+[![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-555?style=for-the-badge&logo=linux&logoColor=white)](#-quick-start)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=for-the-badge)](CONTRIBUTING.md)
+
+<p align="center">
+  <a href="#-preview">Preview</a> •
+  <a href="#-features">Features</a> •
+  <a href="#-quick-start">Quick Start</a> •
+  <a href="#%EF%B8%8F-commands">Commands</a> •
+  <a href="#-contributing">Contributing</a> •
+  <a href="#-license">License</a>
+</p>
+
+</div>
+
+---
+
+## 🖼️ Preview
+
+<div align="center">
+
+![Miso unified conversation UI](assets/screenshots/chat.png)
+<sub>Unified inline chat with the Miso pixel-art companion, multi-agent routing, second-opinion <code>/review</code>, and slash completion.</sub>
+
+<br /><br />
+
+![Miso terminal dashboard](assets/screenshots/dash.png)
+<sub><code>miso dash</code> — live quota gauges across Claude, Codex, and Antigravity, model usage, runs, and routing stats.</sub>
+
+</div>
+
+---
+
+## ✨ Features
+
+| Mode | Workflow |
+| :--- | :--- |
+| **`miso`** | One unified inline conversation across all three subscriptions; every message is routed by task and remaining quota while each agent keeps its own native session. |
+| **`miso embed`** | Routes on the first prompt, then hosts the chosen native CLI inside an embedded PTY with full native permissions, commands, and shortcuts (`Ctrl-]` menu). |
+| **`miso run` / `continue`** | Headless single-shot execution and native session resumption for scripts and automation. |
+
+- **Quota-aware routing**: Checks live remaining quotas (`claude`, `codex`, `agy`), filters out exhausted or unavailable profiles, and picks `(agent, model, effort)` with at most one small selector call (falling back deterministically to a configured reference profile).
+- **Sticky sessions & clean handoff**: Stays on the active agent while quota headroom holds; when switching agents, passes a compact task state (`.sr/state/`), git-diffed changed files, and recent exchanges so the next agent picks up cleanly.
+- **Rich inline TUI**: Streaming Markdown tables and code blocks, colored edit diffs, live approval prompts (Claude MCP hook and Codex app-server), `/undo` & `/redo` git snapshots, `/review` second opinions by a different agent, `/model` & `/lock`, modal vim input keys, and the animated **Miso** companion (Kitty graphics protocol or Unicode blocks).
+- **Keyboard-driven dashboard (`miso dash`)**: 5 vim-navigated views (`overview`, `quotas`, `models`, `runs`, `routing`) with live quota gauges, command palette (`:`), search (`/`), and switchable color themes (`T`).
+- **Zero credential handling**: Invokes your already-logged-in local `claude`, `codex`, and `agy` executables directly via `argv` — never reads, copies, or touches tokens, cookies, or auth files.
+
+---
+
+## 🚀 Quick Start
+
+**Prerequisites:** Rust ≥ 1.88, Linux or macOS, and at least one logged-in CLI (`claude`, `codex`, or `agy`).
+
+```sh
+git clone https://github.com/jonathan-is-working/miso.git
+cd miso
+cargo install --path . --locked
+
+mkdir -p ~/.config/miso
+cp config.example.toml ~/.config/miso/config.toml   # edit models & profiles
+miso doctor                                         # verify CLIs, models, selector
+miso                                                # start unified chat in any repo
+```
+
+Configuration lookup order: `--config <file>` → `$SR_CONFIG` → `./miso.toml` → `~/.config/miso/config.toml`. See [`config.example.toml`](config.example.toml) for profiles, permissions, sticky routing, and selector setup (CLI subscription or Anthropic/OpenAI-compatible API).
+
+---
+
+## ⌨️ Commands
+
+| Command | Description |
+| :--- | :--- |
+| `miso` | Start a unified multi-agent conversation in the current directory |
+| `miso --resume [id]` | Resume the latest (or specified) saved conversation and native sessions |
+| `miso sessions [--all \| --list]` | Browse or list saved conversations across projects |
+| `miso embed` | Route once, then run the selected native CLI inside an embedded terminal |
+| `miso dash [--once] [--no-live]` | Open the interactive TUI dashboard (or print a text snapshot with `--once`) |
+| `miso run "<prompt>"` | Headless run with automatic routing (`--profile` or `--agent/--model/--effort` to override) |
+| `miso continue "<prompt>"` | Continue the current project's task natively with zero selector calls |
+| `miso route "<prompt>"` | Preview routing decision and quota checks without launching an agent |
+| `miso models [--refresh]` | List native models and supported reasoning efforts across all CLIs |
+| `miso profiles` · `miso doctor` | Inspect configured profiles and verify installed CLIs and selector |
+| `miso status` · `miso history` | Inspect the current project's task state and recent runs |
+
+Inside `miso`, type `/help` for slash commands (`/model`, `/lock`, `/usage`, `/review`, `/undo`, `/context`, `/compact`, `/theme`, `/companion`, `/vim`), `@` for fuzzy file completion, `$` for skills, `!` for inline shell commands, `Shift-Tab` to cycle permission modes, `Ctrl-S` for sessions, `Ctrl-D` for the dashboard, and `Ctrl-O` to jump into the active agent's native TUI.
+
+---
+
+## 🤝 Contributing
+
+Issues and pull requests are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for local verification checks and architectural guidelines.
+
+---
+
+## 📜 License
+
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+
+| Component | License | Reference |
+| :--- | :--- | :--- |
+| PTY key encoding & `vt100` color mapping (adapted from [Agentdeck](https://github.com/alexander-matthew/agentdeck)) | MIT | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
+
+<div align="center">
+  <sub>Built with Rust and Ratatui. Pick the right agent, keep your flow.</sub>
+</div>
