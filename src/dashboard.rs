@@ -326,8 +326,8 @@ pub fn summarize(tasks: &[Task], configured: &[Profile], project: Option<&str>, 
         }
     }
     s.rows.sort_by(|a, b| b.runs.cmp(&a.runs).then(b.last_at.cmp(&a.last_at)).then(a.profile.cmp(&b.profile)));
-    s.recent.sort_by(|a, b| b.at.cmp(&a.at));
-    s.decisions.sort_by(|a, b| b.at.cmp(&a.at));
+    s.recent.sort_by_key(|a| std::cmp::Reverse(a.at));
+    s.decisions.sort_by_key(|a| std::cmp::Reverse(a.at));
     s
 }
 
@@ -335,8 +335,8 @@ fn sort_rows(rows: &mut [ModelRow], key: SortKey) {
     match key {
         SortKey::Runs => {}
         SortKey::Cost => rows.sort_by(|a, b| b.cost.unwrap_or(-1.0).total_cmp(&a.cost.unwrap_or(-1.0))),
-        SortKey::Tokens => rows.sort_by(|a, b| (b.in_tok + b.out_tok).cmp(&(a.in_tok + a.out_tok))),
-        SortKey::Recent => rows.sort_by(|a, b| b.last_at.cmp(&a.last_at)),
+        SortKey::Tokens => rows.sort_by_key(|a| std::cmp::Reverse(a.in_tok + a.out_tok)),
+        SortKey::Recent => rows.sort_by_key(|a| std::cmp::Reverse(a.last_at)),
     }
 }
 

@@ -432,7 +432,7 @@ fn codex_session(cwd: &Path, since: u64) -> Option<String> {
     crate::quotas::rollouts(&crate::quotas::codex_home().join("sessions"), &mut files, 0);
     let since = std::time::UNIX_EPOCH + Duration::from_secs(since.saturating_sub(2));
     files.retain(|(m, _)| *m >= since);
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (_, path) in files {
         let Ok(f) = std::fs::File::open(&path) else { continue };
         let mut first = String::new();

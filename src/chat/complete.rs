@@ -271,7 +271,7 @@ pub fn score(q: &str, cand: &str) -> Option<i64> {
 pub fn best<'a, T>(q: &str, items: &'a [T], key: impl Fn(&T) -> &str, n: usize) -> Vec<&'a T> {
     let mut v: Vec<(i64, &T)> = items.iter().filter_map(|it| score(q, key(it)).map(|s| (s, it))).collect();
     // what was typed in full comes first (`/state` before `/statusline`)
-    v.sort_by(|a, b| (key(b.1).eq_ignore_ascii_case(q), b.0).cmp(&(key(a.1).eq_ignore_ascii_case(q), a.0)));
+    v.sort_by_key(|a| std::cmp::Reverse((key(a.1).eq_ignore_ascii_case(q), a.0)));
     v.into_iter().take(n).map(|(_, it)| it).collect()
 }
 

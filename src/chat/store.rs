@@ -165,7 +165,7 @@ fn list_in(d: &std::path::Path, project: Option<&str>) -> Vec<SavedChat> {
         .filter_map(|t| serde_json::from_str::<SavedChat>(&t).ok())
         .filter(|c| project.is_none_or(|p| c.project == p))
         .collect();
-    v.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    v.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
     v
 }
 

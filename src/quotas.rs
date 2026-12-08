@@ -331,7 +331,7 @@ fn tail(path: &Path, bytes: u64) -> Option<String> {
 pub fn codex_journal(home: &Path) -> AgentQuota {
     let mut files = vec![];
     rollouts(&home.join("sessions"), &mut files, 0);
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|a| std::cmp::Reverse(a.0));
     let texts: Vec<String> = files.iter().take(8).filter_map(|(_, p)| tail(p, 512 * 1024)).collect();
     let mut q = codex_from_lines(texts.iter().flat_map(|t| t.lines()));
     if q.rows.is_empty() && q.error.is_none() {
