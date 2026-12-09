@@ -12,7 +12,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-All unit and end-to-end tests (`tests/e2e.rs`) use local fakes (`tests/fake/claude`) and an in-process mock server—no live accounts, API keys, or network access are required.
+All unit and end-to-end tests (`tests/e2e.rs`) use local fakes (`tests/fake/claude`) and an in-process mock server - no live accounts, API keys, or network access are required.
 
 ## Architectural Guidelines
 

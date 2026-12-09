@@ -2,7 +2,7 @@
 
 # 🌱 Miso
 
-**Route every coding prompt to the right CLI agent — Claude Code, Codex, or Antigravity.**
+**Route every coding prompt to the right CLI agent: Claude Code, Codex, or Antigravity.**
 _A local-first Rust router and terminal UI that picks, runs, and supervises your native coding-agent subscriptions._
 
 [![CI](https://img.shields.io/github/actions/workflow/status/jonathan-is-working/miso/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI)](https://github.com/jonathan-is-working/miso/actions/workflows/ci.yml)
@@ -34,7 +34,7 @@ _A local-first Rust router and terminal UI that picks, runs, and supervises your
 <br /><br />
 
 ![Miso terminal dashboard](assets/screenshots/dash.png)
-<sub><code>miso dash</code> — live quota gauges across Claude, Codex, and Antigravity, model usage, runs, and routing stats.</sub>
+<sub><code>miso dash</code> - live quota gauges across Claude, Codex, and Antigravity, model usage, runs, and routing stats.</sub>
 
 </div>
 
@@ -42,11 +42,11 @@ _A local-first Rust router and terminal UI that picks, runs, and supervises your
 
 ## ✨ Features
 
-- **Three workflows** — Unified inline chat (`miso`), embedded native PTY (`miso embed`), and headless scripting (`miso run`).
-- **Quota-aware routing** — Picks `(agent, model, effort)` from the prompt and live remaining quotas across all three CLIs.
-- **Sticky sessions & handoffs** — Keeps the active agent's session, or passes compact state and diffs when switching.
-- **Native-grade inline TUI** — Streaming Markdown, colored diffs, live approvals, `/undo` snapshots, vim keys, and the Miso companion.
-- **Live dashboard & local privacy** — Vim-driven quota dashboard (`miso dash`) that runs your local CLIs without touching credentials.
+- **Three ways to work** - Use one unified chat (`miso`), jump into an agent's native terminal UI (`miso embed`), or run one-shot scripts (`miso run`).
+- **Automatic model routing** - Picks the right agent and model for each prompt based on your live remaining quotas.
+- **Seamless handoffs** - Keeps your active session going and carries context over whenever you switch agents.
+- **Rich terminal chat** - Live Markdown, colored diffs, approval prompts, `/undo` snapshots, and vim keybindings.
+- **Live quota dashboard** - Track usage across Claude, Codex, and Antigravity locally without sharing credentials.
 
 ---
 
@@ -104,5 +104,5 @@ Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your 
 | PTY key encoding & `vt100` color mapping (adapted from [Agentdeck](https://github.com/alexander-matthew/agentdeck)) | MIT | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
 
 <div align="center">
-  <sub>Built with Rust and Ratatui. Pick the right agent, keep your flow.</sub>
+  <sub>Runs locally on Linux and macOS with your existing CLI subscriptions.</sub>
 </div>
