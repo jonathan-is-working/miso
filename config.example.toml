@@ -16,6 +16,16 @@ reference = "claude-sonnet-medium"
 # in one of its quota windows (5 h, week…).
 min_remaining_pct = 3
 
+# Local routing, before any selector call. When exactly one admissible agent still has at least
+# avoid_below_pct % left in every quota window, it is chosen without asking the selector.
+avoid_below_pct = 20
+
+# Rules, checked in order: the first one whose profile is admissible and whose `contains` text
+# (any of them, case-insensitive substring) appears in the request wins, with no selector call.
+# [[rule]]
+# contains = ["review", "relis"]
+# profile = "codex-high"
+
 # Unified conversation (`miso`): agents run headless, nobody can answer their approval
 # prompts. This level says what they may do on their own:
 #   "read"  : read-only (claude: your settings; codex read-only; agy --mode=plan)
