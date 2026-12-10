@@ -191,6 +191,7 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
         hist_pos: None,
         profile: None,
         triplet: None,
+        acp: None,
         catalog: std::sync::Arc::new(std::sync::Mutex::new(None)),
         permissions: env.cfg.chat.permissions.clone(),
         flash: None,

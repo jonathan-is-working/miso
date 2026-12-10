@@ -29,6 +29,9 @@ pub struct ModelInfo {
     /// An older model: offered under "More models", never routed to automatically.
     #[serde(default)]
     pub legacy: bool,
+    /// ACP agents: the `[[acp]]` name (rows built for the model menu, never cached).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -71,6 +74,7 @@ fn claude_models() -> Vec<ModelInfo> {
         description: d.to_string(),
         default: false,
         legacy: *legacy,
+        acp: None,
     })
     .collect()
 }
@@ -101,6 +105,7 @@ pub fn parse_codex_models(r: &serde_json::Value) -> Vec<ModelInfo> {
                 description: m["description"].as_str().unwrap_or("").to_string(),
                 default: m["isDefault"] == true,
                 legacy: false,
+                acp: None,
                 id,
             })
         })
@@ -136,6 +141,7 @@ pub fn parse_agy_models(text: &str) -> Vec<ModelInfo> {
                 description: label.trim().to_string(),
                 default: false,
                 legacy: false,
+                acp: None,
             })
         })
         .collect()

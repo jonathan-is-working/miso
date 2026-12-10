@@ -4,7 +4,23 @@ impl Chat {
     /// Open the agent panel: Auto and the installed agents, on the project's last choice.
     pub(super) fn open_agent_picker(&mut self, env: &Env) {
         let last = agentpick::load_last(&env.project);
-        self.agent_pick = Some(agentpick::build(|a| registry::resolve_exe(env.cfg.cli.for_agent(a)).is_some(), last));
+        let acp: Vec<agentpick::AcpRow> = env
+            .cfg
+            .acp
+            .iter()
+            .map(|a| {
+                let l = adapters::acp::learned(&a.name);
+                let detail = if l.models.is_empty() && l.modes.is_empty() {
+                    "models not known yet (miso models)".to_string()
+                } else {
+                    let n = l.models.len();
+                    let modes = if l.modes.is_empty() { String::new() } else { format!(" · modes {}", l.modes.join(", ")) };
+                    format!("{n} model{}{modes}", if n == 1 { "" } else { "s" })
+                };
+                agentpick::AcpRow { name: a.name.clone(), installed: registry::resolve_exe(&a.command[0]).is_some(), detail }
+            })
+            .collect();
+        self.agent_pick = Some(agentpick::build(|a| registry::resolve_exe(env.cfg.cli.for_agent(a)).is_some(), &acp, last));
         let known = self.quotas.lock().map(|g| g.is_some()).unwrap_or(true);
         if !known {
             // remaining quotas arrive later and show on the next redraw
@@ -20,17 +36,48 @@ impl Chat {
 
     /// Keep the choice as this project's default for the next conversation.
     pub(super) fn remember(&mut self, env: &Env, choice: Option<(AgentKind, Option<String>, Option<String>)>) {
-        let last = choice.map(|(a, model, effort)| agentpick::Last { agent: a.to_string(), model, effort });
+        let last = choice.map(|(a, model, effort)| agentpick::Last { agent: a.to_string(), model, effort, acp: None });
         agentpick::save_last(&env.project, last.as_ref());
+    }
+
+    /// Same for an ACP agent, kept with its name.
+    pub(super) fn remember_acp(&mut self, env: &Env, name: &str, model: Option<String>) {
+        agentpick::save_last(&env.project, Some(&agentpick::Last { agent: "acp".into(), model, effort: None, acp: Some(name.to_string()) }));
+    }
+
+    /// The model catalogue plus one group of rows per installed ACP agent (its default, then the
+    /// models it advertised the last time miso asked).
+    pub(super) fn catalog_with_acp(&self, env: &Env) -> Option<crate::catalog::Catalog> {
+        let mut cat = self.catalog()?;
+        for a in env.cfg.acp.iter().filter(|a| registry::resolve_exe(&a.command[0]).is_some()) {
+            let info = |id: &str, label: &str, default: bool| crate::catalog::ModelInfo {
+                agent: AgentKind::Acp,
+                id: id.into(),
+                label: label.into(),
+                efforts: vec![],
+                default_effort: None,
+                description: if default { "the agent's own default model".into() } else { String::new() },
+                default,
+                legacy: false,
+                acp: Some(a.name.clone()),
+            };
+            cat.models.push(info("", "Agent default", true));
+            cat.models.extend(adapters::acp::learned(&a.name).models.iter().map(|(id, name)| info(id, name, false)));
+        }
+        Some(cat)
     }
 
     pub(super) fn agent_pick_key(&mut self, k: &KeyEvent, env: &Env) {
         let Some(done) = self.agent_pick.as_mut().and_then(|ap| ap.key(k)) else { return };
-        if let agentpick::Outcome::Models(a) = &done {
-            let a = *a;
-            let last = self.agent_pick.as_ref().and_then(|ap| ap.last.clone()).filter(|l| l.agent() == Some(a));
-            let cur = modelpick::Current { agent: a, model: last.as_ref().and_then(|l| l.model.clone()), effort: last.and_then(|l| l.effort) };
-            match self.catalog() {
+        let menu = match &done {
+            agentpick::Outcome::Models(a) => Some((*a, None)),
+            agentpick::Outcome::AcpModels(n) => Some((AgentKind::Acp, Some(n.clone()))),
+            _ => None,
+        };
+        if let Some((a, acp)) = menu {
+            let last = self.agent_pick.as_ref().and_then(|ap| ap.last.clone()).filter(|l| l.agent() == Some(a) && l.acp == acp);
+            let cur = modelpick::Current { agent: a, acp, model: last.as_ref().and_then(|l| l.model.clone()), effort: last.and_then(|l| l.effort) };
+            match self.catalog_with_acp(env) {
                 Some(cat) => {
                     self.agent_pick = None;
                     self.picker_flow = true;
@@ -43,11 +90,12 @@ impl Chat {
         self.agent_pick = None;
         match &done {
             agentpick::Outcome::Use(a, m, e) => self.remember(env, Some((*a, Some(m.clone()), e.clone()))),
+            agentpick::Outcome::Acp(n, m) => self.remember_acp(env, n, m.clone()),
             _ => self.remember(env, None),
         }
         if let Some(sw) = done.switch() {
             // Auto only needs saying when something was forced or locked before
-            if matches!(sw, Switch::Auto) && self.profile.is_none() && self.triplet.is_none() && self.lock.is_none() {
+            if matches!(sw, Switch::Auto) && self.profile.is_none() && self.triplet.is_none() && self.acp.is_none() && self.lock.is_none() {
                 return;
             }
             self.lock = None;
@@ -68,6 +116,14 @@ impl Chat {
         };
         if agent == "auto" {
             return;
+        }
+        if let Some(n) = agent.strip_prefix("acp:") {
+            let Some(def) = env.cfg.acp_agent(n) else { return fail(self, format!("--agent {agent}: no [[acp]] named \"{n}\"")) };
+            if registry::resolve_exe(&def.command[0]).is_none() {
+                return fail(self, format!("--agent {agent}: \"{}\" is not installed", def.command[0]));
+            }
+            self.remember_acp(env, n, model.clone());
+            return self.apply_switch(env, Switch::Acp(n.to_string(), model));
         }
         let Some(a) = AgentKind::parse(agent) else { return fail(self, format!("--agent {agent}: unknown agent (claude | codex | agy)")) };
         if registry::resolve_exe(env.cfg.cli.for_agent(a)).is_none() {
@@ -329,6 +385,7 @@ impl Chat {
             Switch::Auto => None,
             Switch::Profile(i) => Some((env.cfg.profiles[*i].agent, env.cfg.profiles[*i].model.clone())),
             Switch::Triplet(a, m, ..) => Some((*a, Some(m.clone()))),
+            Switch::Acp(_, m) => Some((AgentKind::Acp, m.clone())),
             Switch::Lock(a, m) => Some((*a, m.clone())),
         }
     }
@@ -339,24 +396,34 @@ impl Chat {
             Switch::Auto => {
                 self.profile = None;
                 self.triplet = None;
+                self.acp = None;
                 let still = self.lock.as_ref().map(|(a, m)| format!(" · still locked on {} (/lock off)", family_label(*a, m.as_deref()))).unwrap_or_default();
                 self.info(vec![Line::styled(format!("  automatic routing{still}"), ok)]);
             }
             Switch::Profile(i) => {
                 self.profile = Some(i);
                 self.triplet = None;
+                self.acp = None;
                 let p = &env.cfg.profiles[i];
                 self.info(vec![Line::styled(format!("  forced profile: {} ({})", p.id, p.label()), ok)]);
             }
             Switch::Triplet(a, m, e, note) => {
                 self.triplet = Some((a, m, e));
                 self.profile = None;
+                self.acp = None;
                 self.info(vec![Line::styled(format!("  forced model: {}{note}", self.forced_label(env).unwrap_or_default()), ok)]);
+            }
+            Switch::Acp(n, m) => {
+                self.acp = Some((n, m));
+                self.profile = None;
+                self.triplet = None;
+                self.info(vec![Line::styled(format!("  forced agent: {}", self.forced_label(env).unwrap_or_default()), ok)]);
             }
             Switch::Lock(a, m) => {
                 // a forced model would override the lock: the lock replaces it
                 self.profile = None;
                 self.triplet = None;
+                self.acp = None;
                 self.info(vec![Line::styled(
                     format!("  locked on {}: every message stays on it, the router only picks the reasoning effort · /lock off to unlock", family_label(a, m.as_deref())),
                     ok,

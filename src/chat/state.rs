@@ -287,6 +287,8 @@ pub(super) struct Chat {
     pub(super) profile: Option<usize>,
     /// Or a free native choice from `/model agent/model[/effort]` (any model × effort the CLI offers).
     pub(super) triplet: Option<(AgentKind, String, Option<String>)>,
+    /// Or an ACP agent chosen by name, with its model (the same override as `--agent acp:<name>`).
+    pub(super) acp: Option<(String, Option<String>)>,
     /// Native model catalogue (loaded in the background at start).
     pub(super) catalog: std::sync::Arc<std::sync::Mutex<Option<crate::catalog::Catalog>>>,
     pub(super) permissions: String,
@@ -407,6 +409,8 @@ pub(super) enum Switch {
     Auto,
     Profile(usize),
     Triplet(AgentKind, String, Option<String>, String),
+    /// an ACP agent by `[[acp]]` name, with a model (None: its default)
+    Acp(String, Option<String>),
     Lock(AgentKind, Option<String>),
 }
 
