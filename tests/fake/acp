@@ -2,7 +2,7 @@
 """Fake ACP agent for tests: JSON-RPC 2.0 over stdio, one scripted prompt turn.
 
 Records every message it receives in $FAKE_LOG. FAKE_MODE=cancel makes the turn wait for
-session/cancel; FAKE_MODE=noload hides loadSession; FAKE_MODE=autherr fails session/new.
+session/cancel; FAKE_MODE=modefail refuses session/set_mode; FAKE_MODE=slowmode delays it; FAKE_MODE=noload hides loadSession; FAKE_MODE=autherr fails session/new.
 """
 import json, os, sys
 
@@ -52,6 +52,12 @@ while True:
         update(sid, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "OLD HISTORY"}})
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
     elif meth in ("session/set_mode", "session/set_model"):
+        if MODE == "slowmode":
+            import time
+            time.sleep(0.6)
+        if MODE == "modefail" and meth == "session/set_mode":
+            send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "no such mode"}})
+            continue
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
     elif meth == "session/prompt":
         sid = m["params"]["sessionId"]

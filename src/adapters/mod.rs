@@ -144,6 +144,17 @@ pub fn profile_fit(cfg: &Config, p: &Profile, level: &str) -> Fit {
     resolve_level(for_profile(cfg, p).capabilities().permission_levels, level)
 }
 
+/// The session mode of an ACP profile that enforces `level`: the level is resolved first (a
+/// level the agent lacks runs as the nearest one it has), then looked up in the `[[acp]]`
+/// `modes`. None when the level that runs has no mode (`all`).
+pub fn acp_level_mode(cfg: &Config, p: &Profile, level: &str) -> Option<String> {
+    let run = match profile_fit(cfg, p, level) {
+        Fit::Native => level,
+        Fit::Stricter(l) | Fit::Looser(l) => l,
+    };
+    cfg.acp_agent(p.acp.as_deref()?)?.modes.get(run).cloned()
+}
+
 /// Visible warning when the profile's agent would run looser than `level`.
 pub fn profile_permission_warning(cfg: &Config, p: &Profile, level: &str) -> Option<String> {
     match profile_fit(cfg, p, level) {
@@ -393,6 +404,11 @@ agent = "acp:bare"
         .unwrap();
         let (a, b) = (cfg.profile("a").unwrap(), cfg.profile("b").unwrap());
         assert_eq!(for_profile(&cfg, a).capabilities().permission_levels, ["read", "edits", "all"]);
+        // the mode that runs is the one of the resolved level: auto runs as edits
+        assert_eq!(acp_level_mode(&cfg, a, "read").as_deref(), Some("plan"));
+        assert_eq!(acp_level_mode(&cfg, a, "auto").as_deref(), Some("accept-edits"));
+        assert_eq!(acp_level_mode(&cfg, a, "all"), None);
+        assert_eq!(acp_level_mode(&cfg, cfg.profile("b").unwrap(), "read"), None);
         assert_eq!(profile_fit(&cfg, a, "auto"), Fit::Stricter("edits"));
         // without modes only `all` is claimed: asking for less warns instead of pretending
         assert_eq!(for_profile(&cfg, b).capabilities().permission_levels, ["all"]);

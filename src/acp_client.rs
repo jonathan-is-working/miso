@@ -78,7 +78,8 @@ pub fn level_allows(level: &str, kind: &str) -> bool {
     match level {
         "all" => true,
         "read" => matches!(kind, "read" | "search" | "think"),
-        "edits" | "auto" => matches!(kind, "read" | "search" | "think" | "edit" | "move"),
+        // delete and move are never granted by the edit levels
+        "edits" | "auto" => matches!(kind, "read" | "search" | "think" | "edit"),
         _ => false,
     }
 }
@@ -105,9 +106,15 @@ fn describe(p: &Value) -> (String, Value) {
     let raw = &t["rawInput"];
     match t["kind"].as_str().unwrap_or("other") {
         "execute" => ("Bash".into(), json!({"command": raw["command"].as_str().unwrap_or(&title), "description": title})),
-        "edit" | "delete" | "move" => {
+        k @ ("edit" | "delete" | "move") => {
             let file = t["locations"][0]["path"].as_str().or_else(|| raw["path"].as_str()).unwrap_or(&title).to_string();
-            ("Edit".into(), json!({"file_path": file, "description": title}))
+            // each its own tool: a "don't ask again" on Edit never covers a delete or a move
+            let tool = match k {
+                "delete" => "Delete",
+                "move" => "Move",
+                _ => "Edit",
+            };
+            (tool.into(), json!({"file_path": file, "description": title}))
         }
         _ => (title, raw.clone()),
     }
@@ -166,6 +173,9 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
         let mut loading = false;
         let mut sid = String::new();
         let mut pending = 0;
+        // the permission level's mode must be in force before the prompt: else the turn is refused
+        let mut mode_required = false;
+        let mut aborted = false;
         let mut rd = BufReader::new(stdout);
         let mut buf = String::new();
         let new_session = |send: &dyn Fn(Value)| send(json!({"jsonrpc": "2.0", "id": SESSION, "method": "session/new", "params": {"cwd": cwd, "mcpServers": []}}));
@@ -243,10 +253,17 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
                         });
                         let current_model = r["models"]["currentModelId"].as_str().map(String::from);
                         let current_mode = r["modes"]["currentModeId"].as_str().map(String::from);
-                        if let Some(mo) = p.mode.as_ref().or(p.level_mode.as_ref()).filter(|x| Some(*x) != current_mode.as_ref()) {
+                        // the level's mode wins; `mode` of the profile is only used when there is none
+                        if let Some(mo) = p.level_mode.as_ref().or(p.mode.as_ref()).filter(|x| Some(*x) != current_mode.as_ref()) {
                             if modes.as_ref().is_none_or(|l| l.contains(mo)) {
                                 send(json!({"jsonrpc": "2.0", "id": SET_MODE, "method": "session/set_mode", "params": {"sessionId": sid, "modeId": mo}}));
                                 pending += 1;
+                                mode_required = p.level_mode.is_some();
+                            } else if p.level_mode.is_some() {
+                                out(json!({"sr": "error", "message": format!("permission level \"{}\" needs the agent's mode \"{mo}\", which it does not advertise: turn refused", p.permissions)}));
+                                aborted = true;
+                                close(&stdin);
+                                continue;
                             } else {
                                 warn(format!("mode \"{mo}\" is not advertised by the agent (available: {})", modes.iter().flatten().cloned().collect::<Vec<_>>().join(", ")));
                             }
@@ -262,6 +279,12 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
                         start_prompt = pending == 0;
                     }
                     SET_MODE | SET_MODEL => {
+                        if failed && id == SET_MODE && mode_required {
+                            out(json!({"sr": "error", "message": format!("the agent refused the mode of permission level \"{}\" ({}): turn refused", p.permissions, m["error"]["message"].as_str().unwrap_or("error"))}));
+                            aborted = true;
+                            close(&stdin);
+                            continue;
+                        }
                         if failed {
                             warn(format!("{}: {}", if id == SET_MODE { "session/set_mode" } else { "session/set_model" }, m["error"]["message"].as_str().unwrap_or("refused")));
                         }
@@ -275,7 +298,11 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
                     }
                     _ => {}
                 }
-                if start_prompt {
+                if start_prompt && ctl.cancelled.load(Ordering::SeqCst) && !aborted {
+                    // interrupted while the session was being set up: nothing to cancel any more
+                    out(json!({"sr": "error", "message": "interrupted"}));
+                    close(&stdin);
+                } else if start_prompt && !aborted {
                     let mut content = vec![json!({"type": "text", "text": p.prompt})];
                     if learned.image {
                         for img in &p.images {
@@ -426,7 +453,7 @@ mod tests {
     #[test]
     fn levels_grant_by_kind() {
         assert!(level_allows("read", "read") && !level_allows("read", "edit") && !level_allows("read", "execute"));
-        assert!(level_allows("edits", "edit") && level_allows("auto", "move") && !level_allows("edits", "execute") && !level_allows("edits", "delete"));
+        assert!(level_allows("edits", "edit") && level_allows("auto", "edit") && !level_allows("edits", "execute") && !level_allows("edits", "delete") && !level_allows("auto", "move"));
         assert!(level_allows("all", "execute"));
         assert!(!level_allows("bogus", "read"));
     }
@@ -616,5 +643,80 @@ mod tests {
         }
         assert!(log.contains("session/cancel"));
         assert!(matches!(ev.last(), Some(Event::Result { ok: false, detail: Some(d), .. }) if d == "interrupted"), "{ev:?}");
+    }
+
+    #[test]
+    fn a_level_mode_the_agent_does_not_advertise_refuses_the_turn() {
+        let mut p = params("read", None);
+        p.level_mode = Some("nope".into());
+        let (ev, _, log) = turn("", p, None);
+        if log.is_empty() {
+            return;
+        }
+        assert!(!log.contains("session/prompt"), "no prompt without the mode in force: {log}");
+        assert!(matches!(ev.last(), Some(Event::Result { ok: false, detail: Some(d), .. }) if d.contains("turn refused")), "{ev:?}");
+    }
+
+    #[test]
+    fn a_refused_set_mode_for_the_level_refuses_the_turn_but_a_profile_mode_only_warns() {
+        let (ev, _, log) = turn("modefail", params("read", None), None);
+        if log.is_empty() {
+            return;
+        }
+        assert!(!log.contains("session/prompt"), "{log}");
+        assert!(matches!(ev.last(), Some(Event::Result { ok: false, detail: Some(d), .. }) if d.contains("refused the mode")), "{ev:?}");
+        // the profile's own mode is a preference, not an enforcement
+        let mut p = params("edits", None);
+        p.level_mode = None;
+        p.mode = Some("plan".into());
+        let (ev, _, log) = turn("modefail", p, Some("accept"));
+        assert!(log.contains("session/prompt"));
+        assert!(ev.iter().any(|e| matches!(e, Event::Warning(w) if w.contains("set_mode"))));
+    }
+
+    #[test]
+    fn the_level_mode_wins_over_the_profile_mode() {
+        let mut p = params("read", None);
+        p.mode = Some("default".into());
+        let (_, _, log) = turn("", p, None);
+        if log.is_empty() {
+            return;
+        }
+        assert!(log.contains(r#""modeId":"plan""#) && !log.contains(r#""modeId":"default""#), "{log}");
+    }
+
+    #[test]
+    fn an_interrupt_before_the_prompt_is_not_lost() {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1000);
+        let log = std::env::temp_dir().join(format!("miso-fake-acp-{}-{}.log", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let Some(cmd) = fake_cmd("slowmode", &log) else { return };
+        let (tx, rx) = channel::<String>();
+        let hooks = Hooks { out: Box::new(move |l| drop(tx.send(l))), approve: None, eof: Box::new(|| {}) };
+        let (mut child, ctl) = spawn(cmd, params("read", None), hooks).unwrap();
+        // the session exists, set_mode is still pending: interrupt now
+        loop {
+            let l = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            if l.contains("fake-acp-1") {
+                break;
+            }
+        }
+        assert!(ctl.interrupt());
+        let _ = child.wait();
+        let ev: Vec<Event> = rx.try_iter().flat_map(|l| parse_line(&l)).collect();
+        let sent = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(sent.contains("session/cancel") && !sent.contains("session/prompt"), "{sent}");
+        assert!(matches!(ev.last(), Some(Event::Result { ok: false, detail: Some(d), .. }) if d == "interrupted"), "{ev:?}");
+    }
+
+    #[test]
+    fn delete_and_move_are_their_own_tools_never_covered_by_an_edit_rule() {
+        let req = |kind: &str| json!({"toolCall": {"title": "x", "kind": kind, "locations": [{"path": "/p/a"}]}});
+        assert_eq!(describe(&req("edit")).0, "Edit");
+        assert_eq!(describe(&req("delete")).0, "Delete");
+        assert_eq!(describe(&req("move")).0, "Move");
+        let rules = vec![crate::chat::approve::rule_for("Edit", &json!({}))];
+        let (tool, input) = describe(&req("delete"));
+        assert!(!crate::chat::approve::covered(&rules, &tool, &input));
+        assert!(crate::chat::approve::covered(&rules, &describe(&req("edit")).0, &input));
     }
 }

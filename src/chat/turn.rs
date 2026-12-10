@@ -284,7 +284,7 @@ impl Chat {
         let mut acp_ctl = None;
         let spawned = if acp {
             let (tx, tx2, tx3, gen) = (self.tx.clone(), self.tx.clone(), self.tx.clone(), self.gen);
-            let level_mode = d.profile.acp.as_deref().and_then(|n| env.cfg.acp_agent(n)).and_then(|a| a.modes.get(&permissions).cloned());
+            let level_mode = adapters::acp_level_mode(&env.cfg, &d.profile, &permissions);
             crate::acp_client::spawn(
                 cmd,
                 crate::acp_client::Params {

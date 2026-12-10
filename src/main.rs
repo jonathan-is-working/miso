@@ -733,7 +733,6 @@ fn launch(
     let exe = cfg.exe_for(&profile);
     let acp = (profile.agent == AgentKind::Acp).then(|| {
         let level = cfg.chat.permissions.clone();
-        let def = profile.acp.as_deref().and_then(|n| cfg.acp_agent(n));
         if level == "all" {
             println!("{}", st.dim("  (permissions = all: this ACP agent's permission requests are approved)"));
         }
@@ -744,7 +743,7 @@ fn launch(
             images: vec![],
             model: profile.model.clone(),
             mode: profile.mode.clone(),
-            level_mode: def.and_then(|d| d.modes.get(&level).cloned()),
+            level_mode: adapters::acp_level_mode(cfg, &profile, &level),
             resume: resume.clone(),
             permissions: level,
         }
