@@ -87,6 +87,7 @@ fn agent_name(a: AgentKind) -> &'static str {
         AgentKind::Claude => "claude",
         AgentKind::Codex => "codex",
         AgentKind::Antigravity => "agy",
+        AgentKind::Acp => "acp",
     }
 }
 

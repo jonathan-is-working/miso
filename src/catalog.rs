@@ -227,6 +227,7 @@ pub fn add_model(cfg: &mut Config, m: &ModelInfo) {
         AgentKind::Antigravity => "agy",
         AgentKind::Claude => "claude",
         AgentKind::Codex => "codex",
+        AgentKind::Acp => "acp",
     };
     let id = if m.id.starts_with(&format!("{short}-")) { m.id.clone() } else { format!("{short}-{}", m.id) };
     if cfg.profiles.iter().any(|p| p.id == id) {
@@ -238,6 +239,8 @@ pub fn add_model(cfg: &mut Config, m: &ModelInfo) {
     cfg.profiles.push(Profile {
         id,
         agent: m.agent,
+        acp: None,
+        mode: None,
         model: Some(m.id.clone()),
         effort: None,
         enabled: true,

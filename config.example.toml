@@ -182,3 +182,26 @@ agent = "antigravity"
 model = "gpt-oss-120b-medium"        # check with `agy models`
 strengths = ["simple tasks", "scripts"]
 cost_tier = "low"
+
+# ACP agents (Agent Client Protocol, JSON-RPC over the agent's stdio): any agent that speaks it
+# can be added here, no parser needed. A profile selects one with agent = "acp:<name>".
+#  command : argv of the agent (executable first), never a shell string
+#  env     : extra environment variables (no secret in this file: the agent has its own login)
+#  modes   : Miso permission level -> id of the agent's session mode that enforces it. A level
+#            without an entry is not enforced by the agent (`miso doctor` shows it as looser).
+#            `miso models` lists the modes and models each agent advertises.
+# [[acp]]
+# name = "agy"
+# command = ["agy", "acp"]
+# modes = { read = "plan", edits = "accept-edits", auto = "auto" }
+#
+# [[acp]]
+# name = "gemini"
+# command = ["gemini", "--acp"]       # gemini 0.67: refused for personal Google accounts
+#
+# [[profile]]
+# id = "agy-acp"
+# agent = "acp:agy"
+# model = "gemini-4-neon-high"        # optional, an id from `miso models`
+# mode = "plan"                       # optional, a session mode the agent advertises
+# strengths = ["agy through ACP: streamed tools and plan"]

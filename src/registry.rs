@@ -12,6 +12,9 @@ pub enum AgentKind {
     Codex,
     #[serde(alias = "agy")]
     Antigravity,
+    /// Any agent speaking the Agent Client Protocol, declared by an `[[acp]]` entry; the
+    /// profile's `acp` field names it (`agent = "acp:<name>"`).
+    Acp,
 }
 
 impl AgentKind {
@@ -20,6 +23,7 @@ impl AgentKind {
             "claude" | "claude-code" => Some(AgentKind::Claude),
             "codex" => Some(AgentKind::Codex),
             "antigravity" | "agy" => Some(AgentKind::Antigravity),
+            "acp" => Some(AgentKind::Acp),
             _ => None,
         }
     }
@@ -33,7 +37,7 @@ impl AgentKind {
             AgentKind::Claude | AgentKind::Antigravity => {
                 Some(&["low", "medium", "high", "xhigh", "max"])
             }
-            AgentKind::Codex => None,
+            AgentKind::Codex | AgentKind::Acp => None,
         }
     }
 }
@@ -44,6 +48,7 @@ impl fmt::Display for AgentKind {
             AgentKind::Claude => "claude",
             AgentKind::Codex => "codex",
             AgentKind::Antigravity => "antigravity",
+            AgentKind::Acp => "acp",
         })
     }
 }
@@ -77,6 +82,8 @@ impl CliPaths {
             AgentKind::Claude => &self.claude,
             AgentKind::Codex => &self.codex,
             AgentKind::Antigravity => &self.antigravity,
+            // the command of an ACP agent is in its `[[acp]]` entry
+            AgentKind::Acp => "",
         }
     }
 }
@@ -128,9 +135,16 @@ fn d_max_tokens() -> u32 {
 
 /// One candidate configuration: (agent, model, effort).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(try_from = "RawProfile")]
 pub struct Profile {
     pub id: String,
     pub agent: AgentKind,
+    /// `agent = "acp:<name>"`: the `[[acp]]` entry this profile runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acp: Option<String>,
+    /// ACP agents: session mode id to start in (one the agent advertises).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     /// None = let the CLI use its own default model.
     #[serde(default)]
     pub model: Option<String>,
@@ -154,11 +168,78 @@ fn d_true() -> bool {
     true
 }
 
+/// Profile as written in the file: `agent` may be `acp:<name>`.
+#[derive(Deserialize)]
+struct RawProfile {
+    id: String,
+    agent: String,
+    #[serde(default)]
+    acp: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+    #[serde(default = "d_true")]
+    enabled: bool,
+    #[serde(default)]
+    strengths: Vec<String>,
+    #[serde(default)]
+    notes: Option<String>,
+    #[serde(default)]
+    cost_tier: Option<String>,
+    #[serde(default)]
+    extra_args: Vec<String>,
+}
+
+impl TryFrom<RawProfile> for Profile {
+    type Error = String;
+    fn try_from(r: RawProfile) -> Result<Profile, String> {
+        let (agent, acp) = match r.agent.strip_prefix("acp:") {
+            Some(n) if !n.trim().is_empty() => (AgentKind::Acp, Some(n.to_string())),
+            Some(_) => return Err(format!("profile {}: agent \"acp:\" needs a name", r.id)),
+            None => {
+                let k = AgentKind::parse(&r.agent).ok_or_else(|| format!("profile {}: unknown agent \"{}\" (claude | codex | agy | acp:<name>)", r.id, r.agent))?;
+                (k, r.acp)
+            }
+        };
+        if agent == AgentKind::Acp && acp.is_none() {
+            return Err(format!("profile {}: use agent = \"acp:<name>\"", r.id));
+        }
+        if agent != AgentKind::Acp && (acp.is_some() || r.mode.is_some()) {
+            return Err(format!("profile {}: `mode` and `acp` only apply to agent = \"acp:<name>\"", r.id));
+        }
+        Ok(Profile { id: r.id, agent, acp, mode: r.mode, model: r.model, effort: r.effort, enabled: r.enabled, strengths: r.strengths, notes: r.notes, cost_tier: r.cost_tier, extra_args: r.extra_args })
+    }
+}
+
+/// `[[acp]]`: an agent that speaks the Agent Client Protocol over stdio.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct AcpAgent {
+    pub name: String,
+    /// argv, never a shell string: executable first.
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
+    /// Miso permission level (read | edits | auto) -> id of the agent's session mode that
+    /// enforces it. A level without an entry is not enforced by the agent.
+    #[serde(default)]
+    pub modes: std::collections::BTreeMap<String, String>,
+}
+
 impl Profile {
+    /// Name shown for the agent: `claude`, `codex`, `agy`, `acp:<name>`.
+    pub fn agent_name(&self) -> String {
+        match &self.acp {
+            Some(n) => format!("acp:{n}"),
+            None => self.agent.to_string(),
+        }
+    }
     pub fn label(&self) -> String {
         format!(
             "{} / {} / {}",
-            self.agent,
+            self.agent_name(),
             self.model.as_deref().unwrap_or("(CLI default model)"),
             self.effort.as_deref().unwrap_or("(default effort)")
         )
@@ -191,6 +272,8 @@ pub struct Config {
     pub efforts: std::collections::HashMap<String, Vec<String>>,
     #[serde(default, rename = "profile")]
     pub profiles: Vec<Profile>,
+    #[serde(default, rename = "acp")]
+    pub acp: Vec<AcpAgent>,
 }
 
 fn d_min_remaining() -> f64 {
@@ -355,8 +438,31 @@ impl Config {
         if self.profiles.is_empty() {
             return Err("no [[profile]] defined".into());
         }
+        let mut names = std::collections::HashSet::new();
+        for a in &self.acp {
+            if a.name.trim().is_empty() || a.name.contains(':') || a.name.contains(char::is_whitespace) {
+                return Err(format!("acp \"{}\": the name must be a word without \":\" or spaces", a.name));
+            }
+            if !names.insert(a.name.as_str()) {
+                return Err(format!("duplicate acp name: {}", a.name));
+            }
+            if a.command.first().is_none_or(|c| c.trim().is_empty()) {
+                return Err(format!("acp {}: `command` is an argv array, executable first", a.name));
+            }
+            check_extra_args(&a.command).map_err(|e| format!("acp {}: {e}", a.name))?;
+            for l in a.modes.keys() {
+                if !matches!(l.as_str(), "read" | "edits" | "auto") {
+                    return Err(format!("acp {}: modes key \"{l}\": expected read | edits | auto", a.name));
+                }
+            }
+        }
         let mut seen = std::collections::HashSet::new();
         for p in &self.profiles {
+            if let Some(n) = &p.acp {
+                if !self.acp.iter().any(|a| &a.name == n) {
+                    return Err(format!("profile {}: no [[acp]] named \"{n}\"", p.id));
+                }
+            }
             if p.id.trim().is_empty() {
                 return Err("profile without id".into());
             }
@@ -404,6 +510,9 @@ impl Config {
                         return Err("selector.chain is empty: give at least one { agent, model }".into());
                     }
                     for a in &s.chain {
+                        if a.agent == AgentKind::Acp {
+                            return Err("selector.chain: an ACP agent cannot be the selector".into());
+                        }
                         if a.model.as_deref().is_some_and(|m| m.trim().is_empty() || m.starts_with('-')) {
                             return Err("selector.chain: invalid model".into());
                         }
@@ -425,6 +534,18 @@ impl Config {
 
     pub fn profile(&self, id: &str) -> Option<&Profile> {
         self.profiles.iter().find(|p| p.id == id)
+    }
+
+    pub fn acp_agent(&self, name: &str) -> Option<&AcpAgent> {
+        self.acp.iter().find(|a| a.name == name)
+    }
+
+    /// Executable of a profile's agent (the first word of the command for ACP agents).
+    pub fn exe_for(&self, p: &Profile) -> String {
+        match &p.acp {
+            Some(n) => self.acp_agent(n).and_then(|a| a.command.first().cloned()).unwrap_or_default(),
+            None => self.cli.for_agent(p.agent).to_string(),
+        }
     }
 }
 
@@ -452,27 +573,29 @@ pub fn filter_admissible<'a>(
     cfg: &'a Config,
     exe_available: &dyn Fn(AgentKind) -> bool,
 ) -> Admissibility<'a> {
-    filter_admissible_with(cfg, exe_available, &crate::adapters::permission_fit)
+    filter_admissible_with(cfg, exe_available, &crate::adapters::profile_fit)
 }
 
 pub fn filter_admissible_with<'a>(
     cfg: &'a Config,
     exe_available: &dyn Fn(AgentKind) -> bool,
-    fit: &dyn Fn(AgentKind, &str) -> crate::adapters::Fit,
+    fit: &dyn Fn(&Config, &Profile, &str) -> crate::adapters::Fit,
 ) -> Admissibility<'a> {
     let mut out = Admissibility { admissible: vec![], excluded: vec![] };
     for p in &cfg.profiles {
         if !p.enabled {
             out.excluded.push((p, "disabled in the configuration".into()));
-        } else if !exe_available(p.agent) {
+        } else if p.agent == AgentKind::Acp && cfg.acp_agent(p.acp.as_deref().unwrap_or("")).is_none_or(|a| resolve_exe(&a.command[0]).is_none()) {
+            out.excluded.push((p, format!("acp agent executable \"{}\" not found", cfg.exe_for(p))));
+        } else if p.agent != AgentKind::Acp && !exe_available(p.agent) {
             out.excluded.push((
                 p,
                 format!("executable \"{}\" not found", cfg.cli.for_agent(p.agent)),
             ));
-        } else if let (true, crate::adapters::Fit::Looser(to)) = (cfg.chat.strict_permissions, fit(p.agent, &cfg.chat.permissions)) {
+        } else if let (true, crate::adapters::Fit::Looser(to)) = (cfg.chat.strict_permissions, fit(cfg, p, &cfg.chat.permissions)) {
             out.excluded.push((
                 p,
-                format!("strict_permissions: {} has no \"{}\" level and would run as \"{to}\" (more than asked)", p.agent, cfg.chat.permissions),
+                format!("strict_permissions: {} has no \"{}\" level and would run as \"{to}\" (more than asked)", p.agent_name(), cfg.chat.permissions),
             ));
         } else {
             out.admissible.push(p);
@@ -514,7 +637,7 @@ enabled = false
         use crate::adapters::Fit;
         let mut c = Config::parse(SAMPLE).unwrap();
         c.chat.permissions = "edits".into();
-        let fit = |k: AgentKind, _: &str| if k == AgentKind::Claude { Fit::Looser("all") } else { Fit::Native };
+        let fit = |_: &Config, p: &Profile, _: &str| if p.agent == AgentKind::Claude { Fit::Looser("all") } else { Fit::Native };
         let exe = |_: AgentKind| true;
         assert!(filter_admissible_with(&c, &exe, &fit).excluded.iter().all(|(p, _)| !p.enabled), "off by default: a warning, not a refusal");
         c.chat.strict_permissions = true;
@@ -539,6 +662,46 @@ enabled = false
         assert!(Config::parse(&SAMPLE.replace("effort = \"high\"", "effort = \"turbo\"")).is_err());
         let bypass = format!("{SAMPLE}extra_args = [\"--dangerously-skip-permissions\"]\n");
         assert!(Config::parse(&bypass).unwrap_err().contains("refused"));
+    }
+
+    const ACP: &str = r#"
+reference = "g"
+[[acp]]
+name = "gem"
+command = ["/nonexistent/gem", "--acp"]
+env = { A = "1" }
+modes = { read = "plan" }
+[[profile]]
+id = "g"
+agent = "acp:gem"
+model = "m1"
+mode = "plan"
+[[profile]]
+id = "c"
+agent = "claude"
+"#;
+
+    #[test]
+    fn acp_profiles_name_their_agent_and_are_checked() {
+        let c = Config::parse(ACP).unwrap();
+        let p = c.profile("g").unwrap();
+        assert_eq!((p.agent, p.acp.as_deref(), p.mode.as_deref()), (AgentKind::Acp, Some("gem"), Some("plan")));
+        assert_eq!(p.agent_name(), "acp:gem");
+        assert_eq!(c.exe_for(p), "/nonexistent/gem");
+        assert_eq!(c.acp_agent("gem").unwrap().env["A"], "1");
+        // round trip through the saved form of a conversation
+        let back: Profile = serde_json::from_str(&serde_json::to_string(p).unwrap()).unwrap();
+        assert_eq!(&back, p);
+        // missing exe: not admissible, like the other agents
+        let a = filter_admissible(&c, &|_| true);
+        assert!(a.excluded.iter().any(|(p, why)| p.id == "g" && why.contains("/nonexistent/gem")));
+        assert!(a.admissible.iter().any(|p| p.id == "c"));
+        // errors
+        assert!(Config::parse(&ACP.replace("acp:gem", "acp:other")).unwrap_err().contains("no [[acp]] named"));
+        assert!(Config::parse(&ACP.replace("agent = \"claude\"", "agent = \"claude\"\nmode = \"plan\"")).unwrap_err().contains("only apply"));
+        assert!(Config::parse(&ACP.replace("command = [\"/nonexistent/gem\", \"--acp\"]", "command = []")).unwrap_err().contains("argv"));
+        assert!(Config::parse(&ACP.replace("read = \"plan\"", "all = \"x\"")).unwrap_err().contains("modes key"));
+        assert!(Config::parse(&ACP.replace("\"--acp\"", "\"--yolo\"")).unwrap_err().contains("refused"));
     }
 
     #[test]

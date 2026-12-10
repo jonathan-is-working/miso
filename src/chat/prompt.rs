@@ -311,6 +311,8 @@ mod tests {
             profile: Profile {
                 id: id.into(),
                 agent,
+                acp: None,
+                mode: None,
                 model: Some("m".into()),
                 effort: None,
                 enabled: true,

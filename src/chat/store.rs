@@ -93,7 +93,7 @@ impl SavedChat {
             if let SavedEntry::Turn { decision: Some(d), .. } = e {
                 let a = match d.profile.agent {
                     AgentKind::Antigravity => "agy".to_string(),
-                    k => k.to_string(),
+                    _ => d.profile.agent_name(),
                 };
                 if !v.contains(&a) {
                     v.push(a);

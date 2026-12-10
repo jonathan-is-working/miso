@@ -180,7 +180,7 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
     let buddy = crate::dashboard::load_companion_setting();
     let mut c = Chat {
         entries: vec![],
-        sessions: [None, None, None],
+        sessions: [None, None, None, None],
         phase: Phase::Idle,
         gen: 0,
         tx,
@@ -240,8 +240,8 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
         tools_full: crate::dashboard::load_tools_setting(),
         wipe: false,
         clip_focus: std::sync::Arc::new(AtomicBool::new(true)),
-        dirs_untold: [true; 3],
-        perm_warned: [false; 3],
+        dirs_untold: [true; 4],
+        perm_warned: [false; 4],
         lock: None,
         switch_ask: None,
         after_compact: None,

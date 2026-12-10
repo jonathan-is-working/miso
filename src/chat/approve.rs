@@ -22,7 +22,7 @@ pub const TOOL: &str = "mcp__sr_router__approve";
 pub enum Asker {
     /// Claude's permission-prompt tool: `{behavior: allow|deny, …}`
     Claude,
-    /// codex app-server: `{decision: accept|decline|cancel}`
+    /// codex app-server and ACP agents: `{decision: accept|decline|cancel}`
     Codex,
 }
 

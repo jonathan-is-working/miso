@@ -275,6 +275,8 @@ mod tests {
         let p = crate::registry::Profile {
             id: "c".into(),
             agent: AgentKind::Claude,
+            acp: None,
+            mode: None,
             model: Some("opus".into()),
             effort: Some("high".into()),
             enabled: true,

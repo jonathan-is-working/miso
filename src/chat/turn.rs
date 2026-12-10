@@ -162,7 +162,7 @@ impl Chat {
         let permissions = if reply.read_only { "read".to_string() } else { self.permissions.clone() };
         let kind = d.profile.agent;
         // a side question starts a fresh session (its answer stays out of the agent's own)
-        let sess = if aside { None } else { self.sessions[kind as usize].as_ref().map(|s| (s.id.clone(), s.seen, s.ctx)) };
+        let sess = if aside { None } else { self.sessions[kind as usize].as_ref().filter(|s| s.profile.acp == d.profile.acp).map(|s| (s.id.clone(), s.seen, s.ctx)) };
         let from = sess.as_ref().map_or(0, |s| s.1).min(entry);
         let (user, skill) = (user.clone(), skill.clone());
         let read_only = reply.read_only;
@@ -205,7 +205,8 @@ impl Chat {
             self.dirs_untold[kind as usize] = false;
         }
         // images: codex and claude get the pictures, the others their paths
-        let caps = adapters::for_agent(kind).capabilities();
+        let caps = adapters::for_profile(&env.cfg, &d.profile).capabilities();
+        let acp = kind == AgentKind::Acp;
         let pictures = !images.is_empty() && caps.images;
         if !images.is_empty() && !pictures {
             let list: Vec<String> = images.iter().map(|p| p.display().to_string()).collect();
@@ -219,7 +220,7 @@ impl Chat {
         if !app {
             profile.extra_args.extend(adapters::headless_permission_args(kind, &permissions));
             if !self.perm_warned[kind as usize] {
-                if let Some(w) = adapters::permission_warning(kind, &permissions) {
+                if let Some(w) = adapters::profile_permission_warning(&env.cfg, &d.profile, &permissions) {
                     self.perm_warned[kind as usize] = true;
                     self.info(vec![Line::styled(format!("  ⚠ {w}"), Style::default().fg(th::warn()))]);
                 }
@@ -233,6 +234,8 @@ impl Chat {
                         profile.extra_args.extend(["--add-dir".to_string(), d.display().to_string()]);
                     }
                 }
+                // ACP: the session starts in the project folder
+                AgentKind::Acp => {}
                 AgentKind::Codex => {
                     let roots: Vec<String> = self.add_dirs.iter().map(|d| format!("{:?}", d.display().to_string())).collect();
                     profile.extra_args.extend(["-c".to_string(), format!("sandbox_workspace_write.writable_roots=[{}]", roots.join(","))]);
@@ -243,8 +246,8 @@ impl Chat {
             profile.extra_args.extend(["-c".to_string(), "sandbox_workspace_write.network_access=true".to_string()]);
         }
         // Claude's permission prompts come to miso (approval panel) instead of being denied
-        let asked = ((caps.live_approvals && !caps.app_server && self.approve_sock.is_some()) || app) && !matches!(permissions.as_str(), "read" | "all");
-        if asked {
+        let asked = ((caps.live_approvals && !caps.app_server && (self.approve_sock.is_some() || acp)) || app) && !matches!(permissions.as_str(), "read" | "all");
+        if asked && !acp {
             if let Some(sock) = &self.approve_sock {
                 profile.extra_args.extend(approve::claude_args(sock));
             }
@@ -261,11 +264,11 @@ impl Chat {
             prompt.clone()
         };
         let work_cwd = self.cwd(env);
-        let exe = env.cfg.cli.for_agent(kind).to_string();
-        let adapter = adapters::for_agent(kind);
+        let exe = env.cfg.exe_for(&d.profile);
+        let adapter = adapters::for_profile(&env.cfg, &d.profile);
         let launch = adapters::Launch { exe: &exe, profile: &profile, prompt: &prompt, resume: resume.as_deref() };
         let mut cmd = adapter.command(&launch);
-        if asked {
+        if asked && !acp {
             // the user may take a while to answer
             cmd.env("MCP_TOOL_TIMEOUT", "86400000");
         }
@@ -278,7 +281,40 @@ impl Chat {
 
         let task_id = record_start(env, &d, resume.clone());
         let mut ctl = None;
-        let spawned = if app {
+        let mut acp_ctl = None;
+        let spawned = if acp {
+            let (tx, tx2, tx3, gen) = (self.tx.clone(), self.tx.clone(), self.tx.clone(), self.gen);
+            let level_mode = d.profile.acp.as_deref().and_then(|n| env.cfg.acp_agent(n)).and_then(|a| a.modes.get(&permissions).cloned());
+            crate::acp_client::spawn(
+                cmd,
+                crate::acp_client::Params {
+                    name: d.profile.acp.clone().unwrap_or_default(),
+                    cwd: work_cwd.clone(),
+                    prompt: prompt.clone(),
+                    images: if pictures { images } else { vec![] },
+                    model: profile.model.clone(),
+                    mode: profile.mode.clone(),
+                    level_mode,
+                    resume: resume.clone(),
+                    permissions: permissions.clone(),
+                },
+                crate::acp_client::Hooks {
+                    out: Box::new(move |l| {
+                        let _ = tx.send(Msg::Out(gen, l));
+                    }),
+                    approve: Some(Box::new(move |tool, input, reply| {
+                        let _ = tx2.send(Msg::Approval(approve::Request { tool, input, reply, asker: approve::Asker::Codex }));
+                    })),
+                    eof: Box::new(move || {
+                        let _ = tx3.send(Msg::Eof(gen));
+                    }),
+                },
+            )
+            .map(|(child, c)| {
+                acp_ctl = Some(c);
+                child
+            })
+        } else if app {
             codex_app::spawn(
                 codex_app::Launch {
                     exe: &exe,
@@ -331,7 +367,7 @@ impl Chat {
         }
         let gen = self.gen;
         // app-server: its driver reads stdout and ends with Eof
-        let mut open = u8::from(app);
+        let mut open = u8::from(app || acp);
         if let Some(out) = child.stdout.take() {
             pipe(out, gen, self.tx.clone(), false);
             open += 1;
@@ -356,6 +392,7 @@ impl Chat {
             declined: false,
             app,
             ctl,
+            acp_ctl,
             last_event: Instant::now(),
             stall_warned: false,
         }));
@@ -569,7 +606,7 @@ impl Chat {
                 if job.interrupt.is_none() {
                     job.interrupt = Some(Instant::now());
                     // codex stops its turn cleanly when asked; the others get SIGINT
-                    if !job.ctl.as_ref().is_some_and(|c| c.interrupt()) {
+                    if !(job.ctl.as_ref().is_some_and(|c| c.interrupt()) || job.acp_ctl.as_ref().is_some_and(|c| c.interrupt())) {
                         signal_group(&job.child, libc::SIGINT);
                     }
                 }
