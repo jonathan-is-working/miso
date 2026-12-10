@@ -390,7 +390,7 @@ impl Chat {
             text.push(format!("The conversation fills {} tokens of {cur}'s window.", tokens(u)));
         }
         let mut opts = vec![];
-        if ha == ta && ha != AgentKind::Antigravity {
+        if ha == ta && adapters::for_agent(ha).capabilities().compact {
             let must = used.is_some_and(|u| u > tw * 9 / 10);
             text.push(if must {
                 format!("It no longer fits in {target}'s window: the session must be compacted first (summarized by {}).", agents_text(&[ha]))

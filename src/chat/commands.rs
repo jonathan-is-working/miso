@@ -857,8 +857,8 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
         let exe = env.cfg.cli.for_agent(kind).to_string();
         let (cwd, focus) = (env.cwd.clone(), focus.to_string());
         let codex_cfg = codex_app::config_pairs(&profile.extra_args);
-        if kind == AgentKind::Antigravity {
-            self.info(vec![Line::styled("  agy cannot compact a session in headless mode", dim())]);
+        if !adapters::for_agent(kind).capabilities().compact {
+            self.info(vec![Line::styled(format!("  {kind} cannot compact a session in headless mode"), dim())]);
             return;
         }
         self.gen += 1;

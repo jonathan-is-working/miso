@@ -303,6 +303,9 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             let cfg = load_cfg()?;
             let (decision, _) = decide(&cfg, &cwd, &prompt, &ManualChoice::default(), true)?;
             print_decision(&st, &decision);
+            if let Some(w) = adapters::permission_warning(decision.profile.agent, &cfg.chat.permissions) {
+                println!("  {}", st.yellow(&format!("Permissions: {w}")));
+            }
             Ok(ExitCode::SUCCESS)
         }
         Some(Cmd::Status) => {
@@ -910,6 +913,22 @@ fn doctor(st: &Style, cfg: &Config) {
                 println!("  {} {k}: {} — {version}", st.green("✓"), path.display());
             }
         }
+    }
+    println!("{}", st.bold(&format!("Permission levels (chat.permissions = \"{}\")", cfg.chat.permissions)));
+    println!("  {:<12}{}", "", adapters::LEVELS.iter().map(|l| format!("{l:<18}")).collect::<String>());
+    for k in [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity] {
+        let row: String = adapters::LEVELS
+            .iter()
+            .map(|l| {
+                let cell = match adapters::permission_fit(k, l) {
+                    adapters::Fit::Native => "native".to_string(),
+                    adapters::Fit::Stricter(to) => format!("stricter ({to})"),
+                    adapters::Fit::Looser(to) => format!("looser ({to})"),
+                };
+                format!("{cell:<18}")
+            })
+            .collect();
+        println!("  {:<12}{row}", k.to_string());
     }
     println!("{}", st.bold("Profile models"));
     for p in &cfg.profiles {

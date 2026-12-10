@@ -235,6 +235,7 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
         wipe: false,
         clip_focus: std::sync::Arc::new(AtomicBool::new(true)),
         dirs_untold: [true; 3],
+        perm_warned: [false; 3],
         lock: None,
         switch_ask: None,
         after_compact: None,

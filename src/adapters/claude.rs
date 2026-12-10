@@ -2,13 +2,29 @@
 //! resume with `--resume <session_id>`. Permission mode is left to the user's
 //! Claude settings; denials are reported (system/permission_denied, result.permission_denials).
 
-use super::{short, Adapter, Event, Launch, LimitWindow};
+use super::{Capabilities, short, Adapter, Event, Launch, LimitWindow};
 use serde_json::Value;
 use std::process::Command;
 
 pub struct Claude;
 
 impl Adapter for Claude {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            permission_levels: &["read", "edits", "auto", "all"],
+            live_approvals: true,
+            app_server: false,
+            steer: false,
+            interrupt: false,
+            resume: true,
+            choose_session_id: true,
+            efforts: true,
+            reports_limits_in_stream: true,
+            images: true,
+            compact: true,
+        }
+    }
+
     fn command(&self, l: &Launch) -> Command {
         let mut c = Command::new(l.exe);
         c.args(["-p", "--output-format", "stream-json", "--verbose"]);
@@ -188,9 +204,6 @@ impl Adapter for Claude {
         // `--` keeps a prompt starting with '-' from being read as an option.
         a.extend(["--".into(), l.prompt.to_string()]);
         a
-    }
-    fn adopts_session_id(&self) -> bool {
-        true
     }
 }
 

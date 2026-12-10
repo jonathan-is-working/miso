@@ -371,6 +371,8 @@ pub(super) struct Chat {
     pub(super) clip_focus: std::sync::Arc<AtomicBool>,
     /// Agents that have not been told about the extra directories yet (`/add-dir`).
     pub(super) dirs_untold: [bool; 3],
+    /// Agents whose permission-level warning was already shown in this conversation.
+    pub(super) perm_warned: [bool; 3],
     /// `/lock`: the router keeps this model family (agent, model; None = the CLI default).
     pub(super) lock: Option<(AgentKind, Option<String>)>,
     /// A model change to confirm: the context windows differ.
