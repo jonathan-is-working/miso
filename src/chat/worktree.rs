@@ -90,6 +90,11 @@ pub fn create(cwd: &Path, base: &Path, id: &str) -> Result<Wt, String> {
     Ok(Wt { root, dir, branch, main: top, base: head })
 }
 
+/// Where the unmerged work of a worktree is, when it has any.
+pub fn changes_note(w: &Wt) -> Option<String> {
+    has_changes(w).then(|| format!("miso: this conversation's changes are in the worktree {} (branch {}); /worktree merge, or git merge {} in {}", w.dir.display(), w.branch, w.branch, w.main.display()))
+}
+
 /// The worktree miso made at `dir` (None for any other folder).
 pub fn open(dir: &Path) -> Option<Wt> {
     let canon = dir.canonicalize().ok()?;
@@ -114,13 +119,44 @@ pub enum Reopen {
     Missing(PathBuf),
 }
 
+/// `p` with its symlinks resolved as far as it exists (a removed worktree has no path to resolve:
+/// its nearest existing parent is, the rest is kept as written).
+fn resolved(p: &Path) -> PathBuf {
+    resolved_in(p, 0)
+}
+
+fn resolved_in(p: &Path, depth: u32) -> PathBuf {
+    let mut rest = vec![];
+    let mut cur = p;
+    loop {
+        if let Ok(c) = cur.canonicalize() {
+            return rest.iter().rev().fold(c, |acc, part| acc.join(part));
+        }
+        // a symlink whose target is gone: follow it by hand
+        if let (Ok(t), true) = (std::fs::read_link(cur), depth < 8) {
+            let t = if t.is_absolute() { t } else { cur.parent().unwrap_or(Path::new("/")).join(t) };
+            return rest.iter().rev().fold(resolved_in(&t, depth + 1), |acc, part| acc.join(part));
+        }
+        match (cur.parent(), cur.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_os_string());
+                cur = parent;
+            }
+            _ => return p.to_path_buf(),
+        }
+    }
+}
+
 pub fn reopen(saved_cwd: &str, here: &Path, worktrees: &Path) -> Reopen {
     let s = Path::new(saved_cwd);
-    if s == here || !s.starts_with(worktrees) {
+    // `open` records canonical paths: compare canonical paths, whatever the state folder's symlinks
+    let (rs, rh, rw) = (resolved(s), resolved(here), resolved(worktrees));
+    if s == here || rs == rh || !(s.starts_with(worktrees) || rs.starts_with(&rw)) {
         Reopen::Here
     } else if s.is_dir() && open(s).is_some() {
-        Reopen::Worktree(s.to_path_buf())
+        Reopen::Worktree(rs)
     } else {
+        // it was a miso worktree path, gone or no longer a worktree: never the main tree silently
         Reopen::Missing(s.to_path_buf())
     }
 }
@@ -352,11 +388,17 @@ impl Chat {
 
     /// On quit: tell where unmerged work is.
     pub(super) fn record_quit_note(&self) {
-        let Some(w) = &self.work else { return };
-        if has_changes(w) {
+        if let Some(n) = self.work.as_ref().and_then(changes_note) {
             if let Ok(mut g) = QUIT_NOTE.lock() {
-                *g = Some(format!("miso: this conversation's changes are in the worktree {} (branch {}); /worktree merge, or git merge {} in {}", w.dir.display(), w.branch, w.branch, w.main.display()));
+                *g = Some(n);
             }
+        }
+    }
+
+    /// Leaving the worktree behind (`/new`): same note, shown in the conversation.
+    pub(super) fn note_changes_left(&mut self) {
+        if let Some(n) = self.work.as_ref().and_then(changes_note) {
+            self.note(n.replacen("miso: this", "the previous", 1), false);
         }
     }
 }
@@ -413,6 +455,38 @@ mod tests {
     fn not_a_repository_is_reported() {
         let d = tmp("norepo");
         assert_eq!(create(&d, &d.join("w"), "c1").unwrap_err(), "not a git repository");
+    }
+
+    #[test]
+    fn a_worktree_with_changes_says_where_they_are() {
+        let (r, wts) = repo("note");
+        let w = create(&r, &wts, "c1cccc").unwrap();
+        assert_eq!(changes_note(&w), None);
+        std::fs::write(w.root.join("new.txt"), "x").unwrap();
+        let n = changes_note(&w).unwrap();
+        assert!(n.contains(&w.dir.display().to_string()) && n.contains(&w.branch), "{n}");
+    }
+
+    #[test]
+    fn resume_finds_the_worktree_through_a_symlinked_state_folder() {
+        let (r, real) = repo("symlink");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = real.parent().unwrap().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        // the worktree is made through the link, the conversation saves the canonical folder
+        let w = create(&r, &link, "c1bbbb").unwrap();
+        let saved = open(&w.root).unwrap().dir.display().to_string();
+        assert!(!saved.contains("/link/"), "{saved}");
+        assert_eq!(reopen(&saved, &r, &link), Reopen::Worktree(PathBuf::from(&saved)));
+        // a worktree that is gone, in a state folder that is still there or not: Missing, never Here
+        remove(&w, false).unwrap();
+        assert_eq!(reopen(&saved, &r, &link), Reopen::Missing(PathBuf::from(&saved)));
+        std::fs::remove_dir_all(&real).unwrap();
+        assert_eq!(reopen(&saved, &r, &link), Reopen::Missing(PathBuf::from(&saved)));
+        // the launch folder through a symlink is still "here"
+        let here = link.parent().unwrap().join("proj-link");
+        std::os::unix::fs::symlink(&r, &here).unwrap();
+        assert_eq!(reopen(&r.display().to_string(), &here, &link), Reopen::Here);
     }
 
     #[test]
