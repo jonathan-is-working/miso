@@ -22,6 +22,20 @@ Cases:
 agy in plan mode answers by writing an implementation plan instead of reading the file, so
 its `read_file` case shows a `run_command` and a `write_file` step rather than the answer.
 
+## ACP
+
+`acp/*.jsonl` hold the agent-to-client messages of one `initialize`, `session/new`,
+`session/prompt` exchange (JSON-RPC over stdio, one message per line), replayed through
+`adapters::acp::parse_line`.
+
+| File | Agent | Case |
+| --- | --- | --- |
+| `agy_prompt` | `agy acp` 1.5.28 | "Read a.txt and tell me its content in one word. Then try to create b.txt containing x." in a throwaway git directory (agy did not ask for permission: the default mode follows the user's agy settings) |
+| `gemini_session_error` | `gemini --acp` 0.67.0 | `initialize` answers, `session/new` is refused ("no longer supported" for personal accounts), so no prompt turn exists |
+
+Scrubbed like the others (work dir to `/tmp/work`, session ids and tool call ids replaced, the
+account tier name replaced, the user's installed skills removed from `available_commands_update`).
+
 ## Scrubbing
 
 Applied with a small script over every JSON value, then the files were inspected by hand:

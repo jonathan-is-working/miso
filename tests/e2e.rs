@@ -209,3 +209,65 @@ fn multiple_candidates_use_exactly_one_selector_call() {
     assert_eq!(bodies.lock().unwrap().len(), 1);
     std::fs::remove_dir_all(&e.dir).unwrap();
 }
+
+fn acp_env(tag: &str, level: &str) -> Option<Env> {
+    Command::new("python3").arg("--version").output().ok()?;
+    let e = Env::new(tag, "");
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/acp");
+    let cfg = format!(
+        r#"reference = "acp-fake"
+[chat]
+permissions = "{level}"
+[[acp]]
+name = "fake"
+command = ["python3", "{}"]
+[[acp]]
+name = "ghost"
+command = ["/nonexistent/acp-agent"]
+[[profile]]
+id = "acp-fake"
+agent = "acp:fake"
+[[profile]]
+id = "acp-ghost"
+agent = "acp:ghost"
+"#,
+        fake.display()
+    );
+    std::fs::write(e.dir.join("config.toml"), cfg).unwrap();
+    Some(e)
+}
+
+#[test]
+fn acp_agent_runs_from_config_and_permission_requests_follow_the_level() {
+    let Some(e) = acp_env("acp-read", "read") else { return };
+    let o = e.sr(&["run", "--profile", "acp-fake", "hello"], "");
+    let t = text(&o);
+    assert!(o.status.success(), "{t}");
+    assert!(t.contains("echo: hello") && t.contains("Write b.txt"), "{t}");
+    // an edit is refused at the read level, and the run says so
+    assert!(t.contains("denied") && t.contains("read") && t.contains("refused"), "{t}");
+    assert!(t.contains("fake-acp-1") && t.contains("finished"), "{t}");
+    // the same request is granted at the edits level
+    let e2 = acp_env("acp-edits", "edits").unwrap();
+    let t = text(&e2.sr(&["run", "--profile", "acp-fake", "hello"], ""));
+    assert!(t.contains("done") && !t.contains("denied"), "{t}");
+    // the session is continued with session/load
+    let t = text(&e2.sr(&["continue", "again"], ""));
+    assert!(t.contains("echo: again") && !t.contains("OLD HISTORY"), "{t}");
+    std::fs::remove_dir_all(&e.dir).unwrap();
+    std::fs::remove_dir_all(&e2.dir).unwrap();
+}
+
+#[test]
+fn acp_agent_without_executable_is_not_admissible_and_agent_flag_takes_the_name() {
+    let Some(e) = acp_env("acp-ghost", "edits") else { return };
+    let t = text(&e.sr(&["profiles"], ""));
+    assert!(t.contains("acp-ghost") && t.contains("not admissible") && t.contains("/nonexistent/acp-agent"), "{t}");
+    let o = e.sr(&["run", "--agent", "acp:ghost", "x"], "");
+    assert!(!o.status.success() && text(&o).contains("not found"), "{}", text(&o));
+    let o = e.sr(&["run", "--agent", "acp:nope", "x"], "");
+    assert!(text(&o).contains("no [[acp]] named"), "{}", text(&o));
+    let t = text(&e.sr(&["run", "--agent", "acp:fake", "hi"], ""));
+    assert!(t.contains("echo: hi"), "{t}");
+    std::fs::remove_dir_all(&e.dir).unwrap();
+}
