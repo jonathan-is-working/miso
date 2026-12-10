@@ -245,15 +245,19 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
                             close(&stdin);
                             continue;
                         }
+                        if !loading {
+                            sid = r["sessionId"].as_str().unwrap_or("").to_string();
+                        }
+                        // stored before the id is announced, so an interrupt sent as soon as it is
+                        // seen finds the session
+                        if let Ok(mut g) = ctl.session.lock() {
+                            *g = sid.clone();
+                        }
                         if loading {
                             loading = false;
                             out(json!({"sr": "session", "id": sid}));
                         } else {
-                            sid = r["sessionId"].as_str().unwrap_or("").to_string();
                             (hooks.out)(line.clone());
-                        }
-                        if let Ok(mut g) = ctl.session.lock() {
-                            *g = sid.clone();
                         }
                         let modes: Option<Vec<String>> = r["modes"]["availableModes"]
                             .as_array()
