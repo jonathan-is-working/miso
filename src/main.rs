@@ -40,6 +40,9 @@ struct Cli {
     /// Start the conversation on an agent, `agent` or `agent/model[/effort]`, without the picker
     #[arg(long)]
     agent: Option<String>,
+    /// Run this conversation in its own git worktree (branch miso/<id>), whatever chat.worktree says
+    #[arg(long)]
+    worktree: bool,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -205,7 +208,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
                 return Err("interactive mode needs a terminal; use `miso run \"…\"` otherwise (see `miso --help`)".into());
             }
             let cfg = load_cfg()?;
-            chat::run(chat::Env { cfg, cwd: cwd.clone(), project, resume: cli.resume.clone(), agent: cli.agent.clone() })?;
+            chat::run(chat::Env { cfg, cwd: cwd.clone(), project, resume: cli.resume.clone(), agent: cli.agent.clone(), worktree: cli.worktree })?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Cmd::Models { refresh }) => {
@@ -242,7 +245,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             let picked = chat::browse_sessions(&project)?;
             if let Some(id) = picked {
                 let cfg = load_cfg()?;
-                chat::run(chat::Env { cfg, cwd: cwd.clone(), project, resume: Some(id), agent: None })?;
+                chat::run(chat::Env { cfg, cwd: cwd.clone(), project, resume: Some(id), agent: None, worktree: false })?;
             }
             Ok(ExitCode::SUCCESS)
         }

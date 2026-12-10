@@ -28,7 +28,7 @@ impl Chat {
             }
             Event::Paste(s) => {
                 // a dropped or pasted image file is attached, not typed
-                if let Some(p) = extras::image_path(&s, &env.cwd) {
+                if let Some(p) = extras::image_path(&s, &self.cwd(env)) {
                     self.attach(p);
                     return Act::None;
                 }
@@ -75,6 +75,10 @@ impl Chat {
         }
         if self.trust_ask.is_some() && !ctrl_c {
             self.trust_key(&k, env);
+            return Act::None;
+        }
+        if self.wt_ask.is_some() && !ctrl_c {
+            self.wt_key(&k, env);
             return Act::None;
         }
         if self.switch_ask.is_some() && !ctrl_c {

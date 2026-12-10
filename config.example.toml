@@ -68,6 +68,11 @@ state_file = true
 # one installed agent and its model. The last choice is preselected; /agent reopens the panel,
 # `miso --agent codex` skips it. false = always start in Auto.
 picker = true
+# Run each new conversation in its own git worktree (branch miso/<id>, under the state folder)
+# so the project tree stays untouched: "off", "ask" (a yes/no at start) or "always".
+# `miso --worktree` forces it for one conversation. /worktree shows, merges or removes it.
+# Nothing is deleted automatically. Only inside a git repository.
+worktree = "off"
 
 # Executables: a name resolved through PATH, or an absolute path.
 [cli]

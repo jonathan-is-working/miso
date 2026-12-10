@@ -18,6 +18,7 @@ pub struct Command {
 pub const COMMANDS: &[Command] = &[
     Command { name: "help", args: "", help: "commands, prefixes and shortcuts" },
     Command { name: "agent", args: "", help: "choose the agent to use (or Auto) from the start panel" },
+    Command { name: "worktree", args: "[merge [--commit]|remove [--force]|path]", help: "this conversation's git worktree: status, merge into the main tree, remove" },
     Command { name: "model", args: "[profile|agent/model/effort|auto]", help: "pick a model from the list (or type one), or go back to automatic routing" },
     Command { name: "lock", args: "[agent/model|off]", help: "keep the current model (any effort) for the rest of the conversation" },
     Command { name: "models", args: "[refresh]", help: "every native model of claude, codex and agy with the efforts it accepts" },
