@@ -34,9 +34,7 @@ impl AgentKind {
     /// accepted values are not listed by `--help`: not validated here.
     pub fn known_efforts(self) -> Option<&'static [&'static str]> {
         match self {
-            AgentKind::Claude | AgentKind::Antigravity => {
-                Some(&["low", "medium", "high", "xhigh", "max"])
-            }
+            AgentKind::Claude | AgentKind::Antigravity => Some(&["low", "medium", "high", "xhigh", "max"]),
             AgentKind::Codex | AgentKind::Acp => None,
         }
     }
@@ -200,7 +198,8 @@ impl TryFrom<RawProfile> for Profile {
             Some(n) if !n.trim().is_empty() => (AgentKind::Acp, Some(n.to_string())),
             Some(_) => return Err(format!("profile {}: agent \"acp:\" needs a name", r.id)),
             None => {
-                let k = AgentKind::parse(&r.agent).ok_or_else(|| format!("profile {}: unknown agent \"{}\" (claude | codex | agy | acp:<name>)", r.id, r.agent))?;
+                let k = AgentKind::parse(&r.agent)
+                    .ok_or_else(|| format!("profile {}: unknown agent \"{}\" (claude | codex | agy | acp:<name>)", r.id, r.agent))?;
                 (k, r.acp)
             }
         };
@@ -210,7 +209,19 @@ impl TryFrom<RawProfile> for Profile {
         if agent != AgentKind::Acp && (acp.is_some() || r.mode.is_some()) {
             return Err(format!("profile {}: `mode` and `acp` only apply to agent = \"acp:<name>\"", r.id));
         }
-        Ok(Profile { id: r.id, agent, acp, mode: r.mode, model: r.model, effort: r.effort, enabled: r.enabled, strengths: r.strengths, notes: r.notes, cost_tier: r.cost_tier, extra_args: r.extra_args })
+        Ok(Profile {
+            id: r.id,
+            agent,
+            acp,
+            mode: r.mode,
+            model: r.model,
+            effort: r.effort,
+            enabled: r.enabled,
+            strengths: r.strengths,
+            notes: r.notes,
+            cost_tier: r.cost_tier,
+            extra_args: r.extra_args,
+        })
     }
 }
 
@@ -398,9 +409,7 @@ const FORBIDDEN_ARGS: &[&str] = &[
 pub fn check_extra_args(args: &[String]) -> Result<(), String> {
     for a in args {
         if FORBIDDEN_ARGS.iter().any(|f| a.contains(f)) {
-            return Err(format!(
-                "argument refused \"{a}\": the router does not disable the agents' native safeguards"
-            ));
+            return Err(format!("argument refused \"{a}\": the router does not disable the agents' native safeguards"));
         }
     }
     Ok(())
@@ -412,10 +421,7 @@ pub fn validate_effort(agent: AgentKind, effort: &str) -> Result<(), String> {
     }
     if let Some(known) = agent.known_efforts() {
         if !known.contains(&effort) {
-            return Err(format!(
-                "effort \"{effort}\" not supported by {agent} (values: {})",
-                known.join(", ")
-            ));
+            return Err(format!("effort \"{effort}\" not supported by {agent} (values: {})", known.join(", ")));
         }
     }
     Ok(())
@@ -429,8 +435,7 @@ impl Config {
     }
 
     pub fn load(path: &Path) -> Result<Config, String> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         Config::parse(&text).map_err(|e| format!("{} : {e}", path.display()))
     }
 
@@ -464,7 +469,10 @@ impl Config {
                 };
                 // the permission level's mode must not be overridden by a profile's mode
                 if p.mode.is_some() && !def.modes.is_empty() {
-                    return Err(format!("profile {}: `mode` conflicts with the `modes` of [[acp]] {n} (the permission level sets the mode): remove one", p.id));
+                    return Err(format!(
+                        "profile {}: `mode` conflicts with the `modes` of [[acp]] {n} (the permission level sets the mode): remove one",
+                        p.id
+                    ));
                 }
             }
             if p.id.trim().is_empty() {
@@ -556,9 +564,7 @@ impl Config {
 /// Locate a CLI executable: absolute/relative path or lookup in PATH.
 pub fn resolve_exe(name: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
-    let is_exec = |p: &Path| {
-        p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
-    };
+    let is_exec = |p: &Path| p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false);
     if name.contains('/') {
         let p = PathBuf::from(name);
         return is_exec(&p).then_some(p);
@@ -573,10 +579,7 @@ pub struct Admissibility<'a> {
     pub excluded: Vec<(&'a Profile, String)>,
 }
 
-pub fn filter_admissible<'a>(
-    cfg: &'a Config,
-    exe_available: &dyn Fn(AgentKind) -> bool,
-) -> Admissibility<'a> {
+pub fn filter_admissible<'a>(cfg: &'a Config, exe_available: &dyn Fn(AgentKind) -> bool) -> Admissibility<'a> {
     filter_admissible_with(cfg, exe_available, &crate::adapters::profile_fit)
 }
 
@@ -589,17 +592,20 @@ pub fn filter_admissible_with<'a>(
     for p in &cfg.profiles {
         if !p.enabled {
             out.excluded.push((p, "disabled in the configuration".into()));
-        } else if p.agent == AgentKind::Acp && cfg.acp_agent(p.acp.as_deref().unwrap_or("")).is_none_or(|a| resolve_exe(&a.command[0]).is_none()) {
+        } else if p.agent == AgentKind::Acp
+            && cfg.acp_agent(p.acp.as_deref().unwrap_or("")).is_none_or(|a| resolve_exe(&a.command[0]).is_none())
+        {
             out.excluded.push((p, format!("acp agent executable \"{}\" not found", cfg.exe_for(p))));
         } else if p.agent != AgentKind::Acp && !exe_available(p.agent) {
-            out.excluded.push((
-                p,
-                format!("executable \"{}\" not found", cfg.cli.for_agent(p.agent)),
-            ));
+            out.excluded.push((p, format!("executable \"{}\" not found", cfg.cli.for_agent(p.agent))));
         } else if let (true, crate::adapters::Fit::Looser(to)) = (cfg.chat.strict_permissions, fit(cfg, p, &cfg.chat.permissions)) {
             out.excluded.push((
                 p,
-                format!("strict_permissions: {} has no \"{}\" level and would run as \"{to}\" (more than asked)", p.agent_name(), cfg.chat.permissions),
+                format!(
+                    "strict_permissions: {} has no \"{}\" level and would run as \"{to}\" (more than asked)",
+                    p.agent_name(),
+                    cfg.chat.permissions
+                ),
             ));
         } else {
             out.admissible.push(p);
@@ -643,10 +649,16 @@ enabled = false
         c.chat.permissions = "edits".into();
         let fit = |_: &Config, p: &Profile, _: &str| if p.agent == AgentKind::Claude { Fit::Looser("all") } else { Fit::Native };
         let exe = |_: AgentKind| true;
-        assert!(filter_admissible_with(&c, &exe, &fit).excluded.iter().all(|(p, _)| !p.enabled), "off by default: a warning, not a refusal");
+        assert!(
+            filter_admissible_with(&c, &exe, &fit).excluded.iter().all(|(p, _)| !p.enabled),
+            "off by default: a warning, not a refusal"
+        );
         c.chat.strict_permissions = true;
         let a = filter_admissible_with(&c, &exe, &fit);
-        assert!(a.excluded.iter().any(|(p, why)| p.agent == AgentKind::Claude && why.contains("strict_permissions") && why.contains("\"all\"")));
+        assert!(a
+            .excluded
+            .iter()
+            .any(|(p, why)| p.agent == AgentKind::Claude && why.contains("strict_permissions") && why.contains("\"all\"")));
         assert!(a.admissible.iter().all(|p| p.agent != AgentKind::Claude));
         // with the real declarations no agent is looser, so nothing is lost
         assert!(filter_admissible(&c, &exe).excluded.iter().all(|(p, _)| !p.enabled));
@@ -701,7 +713,9 @@ agent = "claude"
         assert!(a.admissible.iter().any(|p| p.id == "c"));
         // errors
         assert!(Config::parse(&ACP.replace("acp:gem", "acp:other")).unwrap_err().contains("no [[acp]] named"));
-        assert!(Config::parse(&ACP.replace("agent = \"claude\"", "agent = \"claude\"\nmode = \"plan\"")).unwrap_err().contains("only apply"));
+        assert!(Config::parse(&ACP.replace("agent = \"claude\"", "agent = \"claude\"\nmode = \"plan\""))
+            .unwrap_err()
+            .contains("only apply"));
         assert!(Config::parse(&ACP.replace("command = [\"/nonexistent/gem\", \"--acp\"]", "command = []")).unwrap_err().contains("argv"));
         assert!(Config::parse(&ACP.replace("env = { A = \"1\" }", "modes = { all = \"x\" }")).unwrap_err().contains("modes key"));
         // a profile's mode would override the permission level's mode: refused

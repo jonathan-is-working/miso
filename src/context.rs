@@ -88,14 +88,8 @@ fn push_unique(v: &mut Vec<String>, s: &str) {
 
 pub fn inspect(cwd: &Path) -> ProjectContext {
     let (root, is_git) = project_root(cwd);
-    let mut ctx = ProjectContext {
-        root: root.clone(),
-        cwd: cwd.to_path_buf(),
-        is_git,
-        languages: vec![],
-        frameworks: vec![],
-        markers: vec![],
-    };
+    let mut ctx =
+        ProjectContext { root: root.clone(), cwd: cwd.to_path_buf(), is_git, languages: vec![], frameworks: vec![], markers: vec![] };
     let mut dirs = vec![root.clone()];
     if cwd != root {
         dirs.push(cwd.to_path_buf());

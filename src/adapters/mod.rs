@@ -30,24 +30,43 @@ pub enum Event {
     /// Tool call / action performed by the agent (short description).
     Tool(String),
     /// Tool call with an id, so that its result can be attached to it.
-    ToolCall { id: String, title: String, input: serde_json::Value },
+    ToolCall {
+        id: String,
+        title: String,
+        input: serde_json::Value,
+    },
     /// Result of the tool call `id`: success and its output (or error message).
-    ToolResult { id: String, ok: bool, output: String },
+    ToolResult {
+        id: String,
+        ok: bool,
+        output: String,
+    },
     /// Number of tool calls denied because nobody could approve them.
     Denials(usize),
     /// Non-fatal problem reported by the agent (failed tool, warning).
     Warning(String),
     /// Something requiring user intervention (e.g. permission denied).
     Blocked(String),
-    Usage { input_tokens: Option<u64>, output_tokens: Option<u64>, cost_usd: Option<f64> },
+    Usage {
+        input_tokens: Option<u64>,
+        output_tokens: Option<u64>,
+        cost_usd: Option<f64>,
+    },
     /// The agent's plan / to-do list, replaced as a whole at each update: (status, step), status
     /// being pending | in_progress | completed.
     Plan(Vec<(String, String)>),
     /// Context window: tokens in the context after the latest model call, and the window size
     /// when the CLI reports it.
-    Context { used: Option<u64>, window: Option<u64> },
+    Context {
+        used: Option<u64>,
+        window: Option<u64>,
+    },
     /// End of turn as reported by the agent. `ok=false` → technical failure.
-    Result { ok: bool, detail: Option<String>, final_text: Option<String> },
+    Result {
+        ok: bool,
+        detail: Option<String>,
+        final_text: Option<String>,
+    },
 }
 
 /// One quota window as reported in the CLI's own event stream.
@@ -158,7 +177,10 @@ pub fn acp_level_mode(cfg: &Config, p: &Profile, level: &str) -> Option<String> 
 /// Visible warning when the profile's agent would run looser than `level`.
 pub fn profile_permission_warning(cfg: &Config, p: &Profile, level: &str) -> Option<String> {
     match profile_fit(cfg, p, level) {
-        Fit::Looser(to) => Some(format!("{} has no '{level}' mode: it runs as '{to}' and may do more than asked (for instance run commands)", p.agent_name())),
+        Fit::Looser(to) => Some(format!(
+            "{} has no '{level}' mode: it runs as '{to}' and may do more than asked (for instance run commands)",
+            p.agent_name()
+        )),
         _ => None,
     }
 }
@@ -185,9 +207,14 @@ pub fn resolve_level(native: &[&'static str], level: &str) -> Fit {
         return Fit::Native;
     }
     let pick = |below: bool| {
-        let mut c: Vec<(usize, &'static str)> = native.iter().filter_map(|l| rank(l).map(|r| (r, *l))).filter(|(r, _)| (*r < want) == below).collect();
+        let mut c: Vec<(usize, &'static str)> =
+            native.iter().filter_map(|l| rank(l).map(|r| (r, *l))).filter(|(r, _)| (*r < want) == below).collect();
         c.sort();
-        if below { c.last().copied() } else { c.first().copied() }
+        if below {
+            c.last().copied()
+        } else {
+            c.first().copied()
+        }
     };
     match (pick(true), pick(false)) {
         (Some((_, l)), _) => Fit::Stricter(l),
@@ -205,7 +232,9 @@ pub fn permission_fit(kind: AgentKind, level: &str) -> Fit {
 pub fn permission_warning(kind: AgentKind, level: &str) -> Option<String> {
     let name = if kind == AgentKind::Antigravity { "agy".to_string() } else { kind.to_string() };
     match permission_fit(kind, level) {
-        Fit::Looser(to) => Some(format!("{name} has no '{level}' mode: it runs as '{to}' and may do more than asked (for instance run commands)")),
+        Fit::Looser(to) => {
+            Some(format!("{name} has no '{level}' mode: it runs as '{to}' and may do more than asked (for instance run commands)"))
+        }
         _ => None,
     }
 }
@@ -330,7 +359,10 @@ mod interactive_tests {
             args(AgentKind::Codex, "-p task", None),
             ["-m", "m1", "-c", "model_reasoning_effort=\"high\"", "--extra", "--", "-p task"]
         );
-        assert_eq!(args(AgentKind::Codex, "t", Some("s1")), ["resume", "-m", "m1", "-c", "model_reasoning_effort=\"high\"", "--extra", "--", "s1", "t"]);
+        assert_eq!(
+            args(AgentKind::Codex, "t", Some("s1")),
+            ["resume", "-m", "m1", "-c", "model_reasoning_effort=\"high\"", "--extra", "--", "s1", "t"]
+        );
         assert_eq!(
             args(AgentKind::Antigravity, "-p task", None),
             ["--prompt-interactive=-p task", "--model=m1", "--effort=high", "--extra"]

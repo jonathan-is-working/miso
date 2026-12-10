@@ -14,30 +14,30 @@ mod agentpick;
 pub mod approve;
 mod browser;
 mod codex_app;
+mod commands;
 mod companion;
-mod diff;
-mod kitty;
-mod pets;
 mod complete;
+mod diff;
+mod draw;
 mod extras;
 mod history;
+mod input;
+mod kitty;
+mod lines;
 mod markdown;
 mod modelpick;
-mod snapshot;
-pub mod store;
-mod vim;
-mod worktree;
-mod commands;
-mod draw;
-mod input;
-mod lines;
 mod output;
 mod panels;
+mod pets;
 mod prompt;
 mod render;
 mod session;
+mod snapshot;
 mod state;
+pub mod store;
 mod turn;
+mod vim;
+mod worktree;
 
 use crate::adapters::{self, Event as AgentEvent, LimitWindow};
 use crate::registry::{self, AgentKind, Config, Profile};
@@ -48,17 +48,19 @@ use complete::{FileIndex, Skill};
 use draw::*;
 use lines::*;
 use prompt::*;
-use render::*;
-use state::*;
-use turn::*;
-use ratatui::crossterm::event::{self, DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::crossterm::cursor::SetCursorStyle;
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers,
+};
 use ratatui::crossterm::execute;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Widget};
 use ratatui::{DefaultTerminal, Frame, TerminalOptions, Viewport};
+use render::*;
+use state::*;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
@@ -67,6 +69,7 @@ use std::process::{Child, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
+use turn::*;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 static TERMINATE: AtomicBool = AtomicBool::new(false);
@@ -255,7 +258,10 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
         quotas: std::sync::Arc::new(std::sync::Mutex::new(None)),
         hist: None,
         display_once: None,
-        verb_seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() as u64 ^ d.as_secs()).unwrap_or(0),
+        verb_seed: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos() as u64 ^ d.as_secs())
+            .unwrap_or(0),
     };
     c.history = extras::load_history(&env.project);
     // directories given in the configuration (`[chat] add_dirs`, e.g. "~")
@@ -405,7 +411,13 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
             dirty = true;
         }
         let busy = !matches!(c.phase, Phase::Idle);
-        let every = if busy { 100 } else if (c.buddy_on && c.header.is_some()) || c.agent_pick.is_some() { 200 } else { u64::MAX };
+        let every = if busy {
+            100
+        } else if (c.buddy_on && c.header.is_some()) || c.agent_pick.is_some() {
+            200
+        } else {
+            u64::MAX
+        };
         if alt.is_none() && (dirty || tick.elapsed() > Duration::from_millis(every)) {
             c.paint_header(terminal, env);
             terminal.draw(|f| draw(f, &c, env)).map_err(|e| e.to_string())?;
@@ -518,7 +530,11 @@ mod tests {
 
     #[test]
     fn plan_images_and_modes() {
-        let plan = vec![("completed".to_string(), "read the code".to_string()), ("in_progress".to_string(), "fix it".to_string()), ("pending".to_string(), "test".to_string())];
+        let plan = vec![
+            ("completed".to_string(), "read the code".to_string()),
+            ("in_progress".to_string(), "fix it".to_string()),
+            ("pending".to_string(), "test".to_string()),
+        ];
         let text: Vec<String> = render_plan(&plan, 60).iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
         assert!(text[1].contains("Plan") && text[1].contains("1/3"), "{text:?}");
         assert!(text[2].contains("✔ read the code") && text[3].contains("◐ fix it") && text[4].contains("□ test"), "{text:?}");
@@ -544,7 +560,8 @@ mod tests {
         assert_eq!(context_budget(24000, Some((Some(170_000), Some(200_000)))), 12000);
         let (h, n) = handover(Some("# State: refactor"), &[('M', "src/a.rs".into()), ('A', "b.rs".into())], "### User\nhi\n", 1);
         assert_eq!(n, 3);
-        let (st, fi, ex) = (h.find("### Task state").unwrap(), h.find("### Files changed").unwrap(), h.find("### Latest exchanges").unwrap());
+        let (st, fi, ex) =
+            (h.find("### Task state").unwrap(), h.find("### Files changed").unwrap(), h.find("### Latest exchanges").unwrap());
         assert!(st < fi && fi < ex, "{h}");
         assert!(h.contains("- src/a.rs (modified)") && h.contains("- b.rs (added)"));
         assert_eq!(handover(None, &[], "", 0), (String::new(), 0));

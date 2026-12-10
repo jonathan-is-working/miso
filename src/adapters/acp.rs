@@ -154,7 +154,9 @@ pub fn parse_line(line: &str) -> Vec<Event> {
         Some("session") => return vec![Event::Session(v["id"].as_str().unwrap_or("").into())],
         Some("warning") => return vec![Event::Warning(v["message"].as_str().unwrap_or("").into())],
         Some("blocked") => return vec![Event::Blocked(v["message"].as_str().unwrap_or("").into())],
-        Some("error") => return vec![Event::Result { ok: false, detail: Some(v["message"].as_str().unwrap_or("ACP error").into()), final_text: None }],
+        Some("error") => {
+            return vec![Event::Result { ok: false, detail: Some(v["message"].as_str().unwrap_or("ACP error").into()), final_text: None }]
+        }
         _ => {}
     }
     if v["method"] == "session/update" {
@@ -167,7 +169,11 @@ pub fn parse_line(line: &str) -> Vec<Event> {
             }
             Some("tool_call") => {
                 let id = u["toolCallId"].as_str().unwrap_or("").to_string();
-                let input = if u["rawInput"].is_null() { serde_json::json!({"kind": u["kind"], "locations": u["locations"]}) } else { u["rawInput"].clone() };
+                let input = if u["rawInput"].is_null() {
+                    serde_json::json!({"kind": u["kind"], "locations": u["locations"]})
+                } else {
+                    u["rawInput"].clone()
+                };
                 ev.push(Event::ToolCall { id: id.clone(), title: tool_title(u), input });
                 match u["status"].as_str() {
                     Some("completed") => ev.push(Event::ToolResult { id, ok: true, output: tool_output(u) }),

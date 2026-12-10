@@ -99,7 +99,8 @@ pub(super) fn handoff(entries: &[Entry], budget: usize) -> (String, usize) {
                     b.push_str(&truncate_chars(&text, 4000));
                     b.push('\n');
                 }
-                let tools: Vec<&String> = reply.parts.iter().filter_map(|p| if let Part::Tool(t) = p { Some(&t.title) } else { None }).collect();
+                let tools: Vec<&String> =
+                    reply.parts.iter().filter_map(|p| if let Part::Tool(t) = p { Some(&t.title) } else { None }).collect();
                 if !tools.is_empty() {
                     b.push_str("Actions:\n");
                     for t in tools.iter().take(15) {
@@ -110,7 +111,9 @@ pub(super) fn handoff(entries: &[Entry], budget: usize) -> (String, usize) {
                     }
                 }
                 match reply.state {
-                    State::Failed if text.is_empty() => b.push_str(&format!("(no reply: {})\n", reply.error.as_deref().unwrap_or("failed"))),
+                    State::Failed if text.is_empty() => {
+                        b.push_str(&format!("(no reply: {})\n", reply.error.as_deref().unwrap_or("failed")))
+                    }
                     State::Interrupted => b.push_str("(reply interrupted by the user)\n"),
                     _ => {}
                 }
@@ -234,9 +237,36 @@ pub(super) fn handover(state: Option<&str>, files: &[(char, String)], excerpt: &
 pub(super) fn is_continuation(msg: &str) -> bool {
     let m: String = msg.trim().trim_end_matches(['.', '!', '…']).to_lowercase();
     const WORDS: [&str; 30] = [
-        "continue", "go", "go on", "keep going", "ok", "okay", "yes", "y", "do it", "proceed", "next", "carry on", "sure", "yep",
-        "oui", "ouais", "vas-y", "vas y", "go go", "continue stp", "fais-le", "fais le", "ok go", "d'accord", "dac", "parfait", "suite",
-        "on continue", "lance", "c'est bon",
+        "continue",
+        "go",
+        "go on",
+        "keep going",
+        "ok",
+        "okay",
+        "yes",
+        "y",
+        "do it",
+        "proceed",
+        "next",
+        "carry on",
+        "sure",
+        "yep",
+        "oui",
+        "ouais",
+        "vas-y",
+        "vas y",
+        "go go",
+        "continue stp",
+        "fais-le",
+        "fais le",
+        "ok go",
+        "d'accord",
+        "dac",
+        "parfait",
+        "suite",
+        "on continue",
+        "lance",
+        "c'est bon",
     ];
     WORDS.contains(&m.as_str())
 }
@@ -382,7 +412,8 @@ mod tests {
     #[test]
     fn restrict_keeps_skill_agents() {
         let mut cfg =
-            Config::parse("reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"claude\"\n[[profile]]\nid = \"b\"\nagent = \"codex\"\n").unwrap();
+            Config::parse("reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"claude\"\n[[profile]]\nid = \"b\"\nagent = \"codex\"\n")
+                .unwrap();
         restrict(&mut cfg, &[AgentKind::Codex]);
         assert_eq!(cfg.reference, "b");
         assert!(!cfg.profiles[0].enabled);

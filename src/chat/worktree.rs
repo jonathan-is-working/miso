@@ -39,9 +39,17 @@ fn run_as(dir: &Path, args: &[&str], ident: bool) -> Result<String, String> {
     let mut c = Command::new("git");
     c.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0");
     if ident {
-        let set = Command::new("git").args(["config", "user.email"]).current_dir(dir).output().map(|o| o.status.success() && !o.stdout.trim_ascii().is_empty()).unwrap_or(false);
+        let set = Command::new("git")
+            .args(["config", "user.email"])
+            .current_dir(dir)
+            .output()
+            .map(|o| o.status.success() && !o.stdout.trim_ascii().is_empty())
+            .unwrap_or(false);
         if !set {
-            c.env("GIT_AUTHOR_NAME", "miso").env("GIT_AUTHOR_EMAIL", "miso@localhost").env("GIT_COMMITTER_NAME", "miso").env("GIT_COMMITTER_EMAIL", "miso@localhost");
+            c.env("GIT_AUTHOR_NAME", "miso")
+                .env("GIT_AUTHOR_EMAIL", "miso@localhost")
+                .env("GIT_COMMITTER_NAME", "miso")
+                .env("GIT_COMMITTER_EMAIL", "miso@localhost");
         }
     }
     let o = c.output().map_err(|e| e.to_string())?;
@@ -59,7 +67,13 @@ pub fn worktrees_dir() -> PathBuf {
 
 /// Short, stable folder name of a project: its name plus a hash of its path.
 fn project_slug(top: &Path) -> String {
-    let name: String = top.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
+    let name: String = top
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect();
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in top.to_string_lossy().bytes() {
         h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
@@ -92,7 +106,15 @@ pub fn create(cwd: &Path, base: &Path, id: &str) -> Result<Wt, String> {
 
 /// Where the unmerged work of a worktree is, when it has any.
 pub fn changes_note(w: &Wt) -> Option<String> {
-    has_changes(w).then(|| format!("miso: this conversation's changes are in the worktree {} (branch {}); /worktree merge, or git merge {} in {}", w.dir.display(), w.branch, w.branch, w.main.display()))
+    has_changes(w).then(|| {
+        format!(
+            "miso: this conversation's changes are in the worktree {} (branch {}); /worktree merge, or git merge {} in {}",
+            w.dir.display(),
+            w.branch,
+            w.branch,
+            w.main.display()
+        )
+    })
 }
 
 /// The worktree miso made at `dir` (None for any other folder).
@@ -105,7 +127,9 @@ pub fn open(dir: &Path) -> Option<Wt> {
     if main == root {
         return None;
     }
-    let base = run(&root, &["config", "--get", &format!("branch.{branch}.misobase")]).or_else(|_| run(&main, &["merge-base", &branch, "HEAD"])).ok()?;
+    let base = run(&root, &["config", "--get", &format!("branch.{branch}.misobase")])
+        .or_else(|_| run(&main, &["merge-base", &branch, "HEAD"]))
+        .ok()?;
     Some(Wt { root, dir: canon, branch, main, base })
 }
 
@@ -199,7 +223,8 @@ pub fn stat(w: &Wt) -> String {
 
 pub fn commit_all(w: &Wt) -> Result<(), String> {
     run(&w.root, &["add", "-A"])?;
-    run_as(&w.root, &["commit", "-q", "-m", &format!("miso: changes of conversation {}", w.branch.trim_start_matches("miso/"))], true).map(|_| ())
+    run_as(&w.root, &["commit", "-q", "-m", &format!("miso: changes of conversation {}", w.branch.trim_start_matches("miso/"))], true)
+        .map(|_| ())
 }
 
 /// `git merge --no-ff` of the branch into the main tree, which must be clean. A conflict is
@@ -223,7 +248,11 @@ pub fn merge(w: &Wt, commit: bool) -> Result<String, String> {
             let files = run(&w.main, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
             let _ = run(&w.main, &["merge", "--abort"]);
             let files = files.lines().collect::<Vec<_>>().join(", ");
-            Err(format!("conflict{}: merge aborted, the main tree is untouched ({})", if files.is_empty() { String::new() } else { format!(" in {files}") }, adapters::short(e.lines().next().unwrap_or(""), 120)))
+            Err(format!(
+                "conflict{}: merge aborted, the main tree is untouched ({})",
+                if files.is_empty() { String::new() } else { format!(" in {files}") },
+                adapters::short(e.lines().next().unwrap_or(""), 120)
+            ))
         }
     }
 }
@@ -247,9 +276,16 @@ pub fn remove(w: &Wt, force: bool) -> Result<String, String> {
 }
 
 pub(super) fn ask_lines(sel: usize, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![Line::styled(truncate_w(" Agents work on a copy of the project on a branch miso/…; your files stay as they are.", w), dim()), Line::raw("")];
+    let mut out = vec![
+        Line::styled(truncate_w(" Agents work on a copy of the project on a branch miso/…; your files stay as they are.", w), dim()),
+        Line::raw(""),
+    ];
     for (k, o) in ["Yes, use a git worktree", "No, work in the project folder"].iter().enumerate() {
-        let (mark, st) = if k == sel { ("›", Style::default().fg(th::accent()).add_modifier(Modifier::BOLD)) } else { (" ", Style::default().fg(th::text())) };
+        let (mark, st) = if k == sel {
+            ("›", Style::default().fg(th::accent()).add_modifier(Modifier::BOLD))
+        } else {
+            (" ", Style::default().fg(th::text()))
+        };
         out.push(Line::styled(format!(" {mark} {}. {o}", k + 1), st));
     }
     out.push(Line::styled(" ↑↓ choose · Enter confirm · y n · Esc no", dim()));
@@ -293,9 +329,13 @@ impl Chat {
         let id = self.chat_id.get_or_insert_with(store::new_id).clone();
         match create(&env.cwd, &worktrees_dir(), &id) {
             Ok(wt) => {
-                let mut l = vec![Line::styled(format!("  worktree {} · branch {}", tilde(&wt.dir), wt.branch), Style::default().fg(th::ok()))];
+                let mut l =
+                    vec![Line::styled(format!("  worktree {} · branch {}", tilde(&wt.dir), wt.branch), Style::default().fg(th::ok()))];
                 if dirty(&wt.main).unwrap_or(false) {
-                    l.push(Line::styled("  the main tree has uncommitted changes: they are not in the worktree", Style::default().fg(th::warn())));
+                    l.push(Line::styled(
+                        "  the main tree has uncommitted changes: they are not in the worktree",
+                        Style::default().fg(th::warn()),
+                    ));
                 }
                 self.set_work(env, Some(wt));
                 self.info(l);
@@ -342,7 +382,12 @@ impl Chat {
         };
         match sub {
             "" => {
-                let mut l = vec![kv("path", &wt.dir.display().to_string()), kv("branch", &wt.branch), kv("base", &wt.base.chars().take(10).collect::<String>()), kv("main tree", &wt.main.display().to_string())];
+                let mut l = vec![
+                    kv("path", &wt.dir.display().to_string()),
+                    kv("branch", &wt.branch),
+                    kv("base", &wt.base.chars().take(10).collect::<String>()),
+                    kv("main tree", &wt.main.display().to_string()),
+                ];
                 let n = ahead(&wt);
                 if n > 0 {
                     l.push(kv("commits", &format!("{n} on the branch")));

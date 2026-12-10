@@ -84,7 +84,11 @@ pub(super) fn render_user(user: &str, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![Line::raw("")];
     for (i, l) in user.split('\n').enumerate() {
         for (j, toks) in markdown::wrap_toks(&[(l.to_string(), st)], w.saturating_sub(4), w.saturating_sub(4)).into_iter().enumerate() {
-            let p = if i == 0 && j == 0 { Span::styled(" › ", band.fg(th::accent()).add_modifier(Modifier::BOLD)) } else { Span::styled("   ", band) };
+            let p = if i == 0 && j == 0 {
+                Span::styled(" › ", band.fg(th::accent()).add_modifier(Modifier::BOLD))
+            } else {
+                Span::styled("   ", band)
+            };
             let used: usize = 3 + toks.iter().map(|(t, _)| t.width()).sum::<usize>();
             let mut spans = vec![p];
             spans.extend(toks.into_iter().map(|(t, s)| Span::styled(t, s)));
@@ -178,7 +182,8 @@ pub(super) fn render_part(p: &Part, w: usize, root: &str) -> Vec<Line<'static>> 
 /// The plan as a checklist: ✔ done, ◐ in progress, □ to do.
 pub(super) fn render_plan(plan: &[(String, String)], w: usize) -> Vec<Line<'static>> {
     let done = plan.iter().filter(|(s, _)| s == "completed").count();
-    let mut out = vec![Line::raw(""), Line::from(vec![Span::styled("  • Plan", bold()), Span::styled(format!("  {done}/{}", plan.len()), dim())])];
+    let mut out =
+        vec![Line::raw(""), Line::from(vec![Span::styled("  • Plan", bold()), Span::styled(format!("  {done}/{}", plan.len()), dim())])];
     for (st, step) in plan {
         let (mark, style) = match st.as_str() {
             "completed" => ("✔", Style::default().fg(th::muted()).add_modifier(Modifier::CROSSED_OUT)),
@@ -341,7 +346,9 @@ pub(super) fn render_segment(seg: &[Part], w: usize, root: &str, full: bool, spi
 /// What a tool does, for the group summary: (verb, one, many).
 pub(super) fn tool_family(name: &str) -> (&'static str, &'static str, &'static str) {
     match name {
-        "Bash" | "Shell" | "BashOutput" | "KillShell" | "run_command" | "exec_command" | "command_status" => ("ran", "shell command", "shell commands"),
+        "Bash" | "Shell" | "BashOutput" | "KillShell" | "run_command" | "exec_command" | "command_status" => {
+            ("ran", "shell command", "shell commands")
+        }
         "Read" | "NotebookRead" | "read_file" | "view_file" | "view_code_item" | "view_file_outline" => ("read", "file", "files"),
         "Grep" | "Glob" | "grep_search" | "find_by_name" | "codebase_search" | "ToolSearch" => ("searched for", "pattern", "patterns"),
         "LS" | "list_dir" | "list_directory" => ("listed", "directory", "directories"),
@@ -369,7 +376,12 @@ pub(super) fn group_summary(tools: &[&Tool]) -> String {
         .iter()
         .enumerate()
         .map(|(i, ((verb, one, many), n))| {
-            let verb = if i == 0 { let mut c = verb.chars(); c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default() } else { verb.to_string() };
+            let verb = if i == 0 {
+                let mut c = verb.chars();
+                c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+            } else {
+                verb.to_string()
+            };
             if one.starts_with("the ") {
                 format!("{verb} {one}")
             } else {
@@ -427,9 +439,19 @@ pub(super) fn render_tool(t: &Tool, w: usize, spin: Option<&str>) -> Vec<Line<'s
     let head = vec![bullet, Span::styled(name.to_string(), Style::default().fg(th::text()).add_modifier(Modifier::BOLD))];
     let used = 4 + name.width() + 1;
     let mut out = vec![];
-    let arg_lines = markdown::wrap_toks(&[(arg.to_string(), Style::default().fg(th::muted()))], w.saturating_sub(used).max(8), w.saturating_sub(6).max(8));
+    let arg_lines = markdown::wrap_toks(
+        &[(arg.to_string(), Style::default().fg(th::muted()))],
+        w.saturating_sub(used).max(8),
+        w.saturating_sub(6).max(8),
+    );
     for (i, toks) in arg_lines.into_iter().enumerate() {
-        let mut spans = if i == 0 { let mut h = head.clone(); h.push(Span::raw(" ")); h } else { vec![Span::raw("      ")] };
+        let mut spans = if i == 0 {
+            let mut h = head.clone();
+            h.push(Span::raw(" "));
+            h
+        } else {
+            vec![Span::raw("      ")]
+        };
         spans.extend(toks.into_iter().map(|(t, s)| Span::styled(t, s)));
         out.push(Line::from(spans));
     }
@@ -446,11 +468,7 @@ pub(super) fn render_tool(t: &Tool, w: usize, spin: Option<&str>) -> Vec<Line<'s
         out.extend(render_diff(&t.diff, w, 16));
         return out;
     }
-    let clean = if !*ok && output.contains("doesn't want to proceed") {
-        "declined by you".to_string()
-    } else {
-        strip_ansi(output)
-    };
+    let clean = if !*ok && output.contains("doesn't want to proceed") { "declined by you".to_string() } else { strip_ansi(output) };
     let lines: Vec<&str> = clean.lines().map(|l| l.trim_end()).filter(|l| !l.trim().is_empty()).collect();
     if lines.is_empty() {
         return out;
@@ -459,7 +477,11 @@ pub(super) fn render_tool(t: &Tool, w: usize, spin: Option<&str>) -> Vec<Line<'s
     let style = if *ok { dim() } else { Style::default().fg(th::due()) };
     let shown: Vec<String> = if *ok && !shell {
         // reads, edits, searches: one line is enough
-        if lines.len() > 1 { vec![format!("{} lines", lines.len())] } else { vec![lines[0].to_string()] }
+        if lines.len() > 1 {
+            vec![format!("{} lines", lines.len())]
+        } else {
+            vec![lines[0].to_string()]
+        }
     } else {
         let max = 4;
         let mut v: Vec<String> = lines.iter().take(max).map(|l| l.to_string()).collect();
@@ -526,7 +548,10 @@ pub(super) fn render_foot(r: &Reply, w: usize) -> Vec<Line<'static>> {
                 }
             }
             out.push(Line::raw(""));
-            out.push(Line::from(vec![Span::styled("  ✓ ", Style::default().fg(th::ok())), Span::styled(format!("{el}{model}{tok}"), dim())]));
+            out.push(Line::from(vec![
+                Span::styled("  ✓ ", Style::default().fg(th::ok())),
+                Span::styled(format!("{el}{model}{tok}"), dim()),
+            ]));
             if r.parts.iter().any(|p| matches!(p, Part::Blocked(_))) {
                 out.extend(prefixed(
                     "some actions were denied for lack of approval: /native (Ctrl-O) to grant them in the native TUI, or /permissions",
@@ -583,7 +608,13 @@ mod tests {
 
     #[test]
     fn tools_are_summed_up_per_group() {
-        let t = |title: &str, ok: Option<bool>| Tool { id: Some("x".into()), title: title.into(), result: ok.map(|o| (o, String::new())), input: serde_json::Value::Null, diff: vec![] };
+        let t = |title: &str, ok: Option<bool>| Tool {
+            id: Some("x".into()),
+            title: title.into(),
+            result: ok.map(|o| (o, String::new())),
+            input: serde_json::Value::Null,
+            diff: vec![],
+        };
         let parts = vec![
             Part::Tool(t("Bash ls src", Some(true))),
             Part::Tool(t("Bash cat nope", Some(false))),

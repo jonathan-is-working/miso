@@ -300,7 +300,8 @@ impl Vim {
                         break;
                     }
                     let ch = b[*cur];
-                    b[*cur] = if ch.is_lowercase() { ch.to_uppercase().next().unwrap_or(ch) } else { ch.to_lowercase().next().unwrap_or(ch) };
+                    b[*cur] =
+                        if ch.is_lowercase() { ch.to_uppercase().next().unwrap_or(ch) } else { ch.to_lowercase().next().unwrap_or(ch) };
                     *cur += 1;
                 }
                 done(true)
@@ -332,7 +333,8 @@ impl Vim {
                 if linewise {
                     let (ls, le) = line_bounds(b, *cur);
                     let at = if c == 'p' { le } else { ls };
-                    let ins: Vec<char> = if c == 'p' { format!("\n{chunk}").chars().collect() } else { format!("{chunk}\n").chars().collect() };
+                    let ins: Vec<char> =
+                        if c == 'p' { format!("\n{chunk}").chars().collect() } else { format!("{chunk}\n").chars().collect() };
                     b.splice(at..at, ins);
                     *cur = if c == 'p' { le + 1 } else { ls };
                 } else {
@@ -440,7 +442,11 @@ impl Vim {
         }
         // `cw` behaves like `ce` (vim)
         let m2 = if op == 'c' && (m == 'w' || m == 'W') && b.get(cur).is_some_and(|c| !c.is_whitespace()) {
-            if m == 'w' { 'e' } else { 'E' }
+            if m == 'w' {
+                'e'
+            } else {
+                'E'
+            }
         } else {
             m
         };

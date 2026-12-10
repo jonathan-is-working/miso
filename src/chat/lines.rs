@@ -25,13 +25,16 @@ pub(super) fn usage_lines(cfg: &Config, qs: &[crate::quotas::AgentQuota], w: usi
         }
         let name = agents_text(&[kind]);
         l.push(Line::raw(""));
-        let mut head = vec![Span::styled(format!("  {name}"), Style::default().fg(th::agent(&kind.to_string())).add_modifier(Modifier::BOLD))];
+        let mut head =
+            vec![Span::styled(format!("  {name}"), Style::default().fg(th::agent(&kind.to_string())).add_modifier(Modifier::BOLD))];
         if let Some(q) = q {
             use crate::quotas::Extra;
             for e in &q.extra {
                 match e {
                     Extra::Plan(p) => head.push(Span::styled(format!("  {p} plan"), dim())),
-                    Extra::LimitReached(_) => head.push(Span::styled("  · limit reached", Style::default().fg(th::due()).add_modifier(Modifier::BOLD))),
+                    Extra::LimitReached(_) => {
+                        head.push(Span::styled("  · limit reached", Style::default().fg(th::due()).add_modifier(Modifier::BOLD)))
+                    }
                     Extra::ResetCredits(n) => head.push(Span::styled(
                         format!("  · {n} full reset credit{} available", if *n > 1 { "s" } else { "" }),
                         Style::default().fg(th::tone()),
@@ -64,7 +67,11 @@ pub(super) fn usage_lines(cfg: &Config, qs: &[crate::quotas::AgentQuota], w: usi
         let per_group = kind == AgentKind::Antigravity;
         let in_group = |p: &Profile, group: &str| {
             let m = p.model.as_deref().unwrap_or("").to_lowercase();
-            if group == "Gemini" { m.contains("gemini") || m.is_empty() } else { !m.contains("gemini") && !m.is_empty() }
+            if group == "Gemini" {
+                m.contains("gemini") || m.is_empty()
+            } else {
+                !m.contains("gemini") && !m.is_empty()
+            }
         };
         let mut groups: Vec<String> = vec![];
         for g in &gauges {
@@ -110,9 +117,13 @@ pub(super) fn skills_lines(skills: &[Skill], w: usize) -> Vec<Line<'static>> {
     l.push(Line::raw(""));
     let nw = skills.iter().map(|s| s.name.width() + 1).max().unwrap_or(8).min(26);
     for s in skills {
-        let mut spans = vec![Span::styled(format!("  {:<nw$}", truncate_w(&format!("${}", s.name), nw)), Style::default().fg(th::accent()).add_modifier(Modifier::BOLD))];
+        let mut spans = vec![Span::styled(
+            format!("  {:<nw$}", truncate_w(&format!("${}", s.name), nw)),
+            Style::default().fg(th::accent()).add_modifier(Modifier::BOLD),
+        )];
         for (kind, tag) in [(AgentKind::Claude, "claude"), (AgentKind::Codex, "codex"), (AgentKind::Antigravity, "agy")] {
-            let st = if s.agents.contains(&kind) { Style::default().fg(th::agent(&kind.to_string())) } else { Style::default().fg(th::faint()) };
+            let st =
+                if s.agents.contains(&kind) { Style::default().fg(th::agent(&kind.to_string())) } else { Style::default().fg(th::faint()) };
             let txt = if s.agents.contains(&kind) { tag.to_string() } else { "·".to_string() };
             spans.push(Span::styled(format!("  {txt:<6}"), st));
         }
@@ -184,7 +195,10 @@ pub(super) fn theme_picker_lines(tp: &ThemePick, height: usize, width: usize) ->
 pub(super) fn models_lines(c: &crate::catalog::Catalog, w: usize) -> Vec<Line<'static>> {
     let mut l = vec![Line::from(vec![
         Span::styled("  Native models", bold()),
-        Span::styled(format!("  · listed {} · /model <agent>/<model>/<effort> to force one · /models refresh", store::ago(c.fetched_at)), dim()),
+        Span::styled(
+            format!("  · listed {} · /model <agent>/<model>/<effort> to force one · /models refresh", store::ago(c.fetched_at)),
+            dim(),
+        ),
     ])];
     for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity] {
         let ms: Vec<&crate::catalog::ModelInfo> = c.models.iter().filter(|m| m.agent == kind).collect();
@@ -192,13 +206,20 @@ pub(super) fn models_lines(c: &crate::catalog::Catalog, w: usize) -> Vec<Line<'s
             continue;
         }
         l.push(Line::raw(""));
-        l.push(Line::styled(format!("  {}", agents_text(&[kind])), Style::default().fg(th::agent(&kind.to_string())).add_modifier(Modifier::BOLD)));
+        l.push(Line::styled(
+            format!("  {}", agents_text(&[kind])),
+            Style::default().fg(th::agent(&kind.to_string())).add_modifier(Modifier::BOLD),
+        ));
         let iw = ms.iter().map(|m| m.id.width()).max().unwrap_or(4);
         for m in ms {
             let efforts = if m.efforts.is_empty() {
                 "effort in the model id".to_string()
             } else {
-                m.efforts.iter().map(|e| if m.default_effort.as_deref() == Some(e.as_str()) { format!("{e}*") } else { e.clone() }).collect::<Vec<_>>().join(" ")
+                m.efforts
+                    .iter()
+                    .map(|e| if m.default_effort.as_deref() == Some(e.as_str()) { format!("{e}*") } else { e.clone() })
+                    .collect::<Vec<_>>()
+                    .join(" ")
             };
             let mut spans = vec![
                 Span::styled(format!("    {:<iw$}{} ", m.id, if m.default { " ◆" } else { "  " }), Style::default().fg(th::text())),
@@ -255,7 +276,10 @@ pub(super) fn switch_lines(ask: &SwitchAsk, w: usize) -> Vec<Line<'static>> {
 
 pub(super) fn trust_lines(env: &Env, sel: usize, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![
-        Line::styled(format!(" {}", truncate_w(&tilde(&env.cwd), w.saturating_sub(1))), Style::default().fg(th::text()).add_modifier(Modifier::BOLD)),
+        Line::styled(
+            format!(" {}", truncate_w(&tilde(&env.cwd), w.saturating_sub(1))),
+            Style::default().fg(th::text()).add_modifier(Modifier::BOLD),
+        ),
         Line::styled(" miso has not opened this folder before. Agents will read, edit and run commands here:", dim()),
         Line::styled(" only trust a folder whose files you know.", dim()),
         Line::raw(""),
@@ -284,7 +308,11 @@ pub(super) fn status_pick_lines(sp: &StatusPick, height: usize) -> Vec<Line<'sta
     ])];
     for (i, (name, on)) in sp.rows.iter().enumerate().skip(first).take(list_h) {
         let what = STATUS_ITEMS.iter().find(|(n, _)| n == name).map(|(_, d)| *d).unwrap_or("");
-        let st = if i == sp.sel { Style::default().fg(th::text()).bg(th::sel()).add_modifier(Modifier::BOLD) } else { Style::default().fg(th::text()) };
+        let st = if i == sp.sel {
+            Style::default().fg(th::text()).bg(th::sel()).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(th::text())
+        };
         let mark = if *on { "[x]" } else { "[ ]" };
         out.push(Line::from(vec![
             Span::styled(format!(" {mark} {name:<9}"), st),

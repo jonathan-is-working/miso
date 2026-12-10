@@ -12,8 +12,8 @@ use crate::selector::{Decision, ManualChoice, Source};
 use crate::sessions::{self, DecisionRecord, RunRecord, Status, Store};
 use pty::{Pty, PtyEvent};
 use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode, KeyEvent,
-    KeyEventKind, KeyModifiers, MouseEventKind,
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
@@ -309,12 +309,7 @@ fn prompt_event(p: &mut PromptState, ev: Event, env: &Env) -> PromptAction {
 
 fn start_task(env: &Env, p: &PromptState, size: (u16, u16)) -> Result<AgentView, String> {
     let prompt: String = p.input.iter().collect::<String>().trim().to_string();
-    let manual = ManualChoice {
-        profile: p.profile.map(|i| env.cfg.profiles[i].id.clone()),
-        agent: None,
-        model: None,
-        effort: None,
-    };
+    let manual = ManualChoice { profile: p.profile.map(|i| env.cfg.profiles[i].id.clone()), agent: None, model: None, effort: None };
     let (decision, notes) = crate::decide(&env.cfg, &env.cwd, &prompt, &manual, false)?;
     let adapter = adapters::for_agent(decision.profile.agent);
     let exe_name = env.cfg.cli.for_agent(decision.profile.agent);
@@ -620,10 +615,9 @@ fn routing_label(env: &Env, p: &PromptState) -> (String, String) {
         }
         None => {
             let how = match env.cfg.selector.as_ref() {
-                Some(s) if s.provider == "cli" => format!(
-                    "selector {} by task and remaining quotas",
-                    s.chain.iter().map(|a| a.label()).collect::<Vec<_>>().join(" → ")
-                ),
+                Some(s) if s.provider == "cli" => {
+                    format!("selector {} by task and remaining quotas", s.chain.iter().map(|a| a.label()).collect::<Vec<_>>().join(" → "))
+                }
                 Some(s) if std::env::var(&s.api_key_env).map(|v| !v.is_empty()).unwrap_or(false) => {
                     "the small LLM (API) picks among admissible profiles".to_string()
                 }

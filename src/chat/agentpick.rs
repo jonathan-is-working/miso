@@ -89,8 +89,17 @@ impl Outcome {
 pub fn build(installed: impl Fn(AgentKind) -> bool, acp: &[AcpRow], last: Option<Last>) -> AgentPick {
     let mut rows = vec![Row { agent: None, acp: None, installed: true, detail: String::new() }];
     rows.extend(AGENTS.iter().map(|&a| Row { agent: Some(a), acp: None, installed: installed(a), detail: String::new() }));
-    rows.extend(acp.iter().map(|a| Row { agent: Some(AgentKind::Acp), acp: Some(a.name.clone()), installed: a.installed, detail: a.detail.clone() }));
-    let sel = last.as_ref().and_then(|l| l.agent().map(|a| (a, &l.acp))).and_then(|(a, n)| rows.iter().position(|r| r.agent == Some(a) && &r.acp == n && r.installed)).unwrap_or(0);
+    rows.extend(acp.iter().map(|a| Row {
+        agent: Some(AgentKind::Acp),
+        acp: Some(a.name.clone()),
+        installed: a.installed,
+        detail: a.detail.clone(),
+    }));
+    let sel = last
+        .as_ref()
+        .and_then(|l| l.agent().map(|a| (a, &l.acp)))
+        .and_then(|(a, n)| rows.iter().position(|r| r.agent == Some(a) && &r.acp == n && r.installed))
+        .unwrap_or(0);
     AgentPick { rows, sel, last }
 }
 
@@ -133,12 +142,16 @@ impl AgentPick {
                 Some(_) if self.rows[self.sel].acp.is_some() => {
                     let n = self.rows[self.sel].acp.clone().unwrap_or_default();
                     match &self.last {
-                        Some(l) if l.agent() == Some(AgentKind::Acp) && l.acp.as_deref() == Some(n.as_str()) => Some(Outcome::Acp(n, l.model.clone())),
+                        Some(l) if l.agent() == Some(AgentKind::Acp) && l.acp.as_deref() == Some(n.as_str()) => {
+                            Some(Outcome::Acp(n, l.model.clone()))
+                        }
                         _ => Some(Outcome::AcpModels(n)),
                     }
                 }
                 Some(a) => match &self.last {
-                    Some(l) if l.agent() == Some(a) && l.model.is_some() => Some(Outcome::Use(a, l.model.clone().unwrap_or_default(), l.effort.clone())),
+                    Some(l) if l.agent() == Some(a) && l.model.is_some() => {
+                        Some(Outcome::Use(a, l.model.clone().unwrap_or_default(), l.effort.clone()))
+                    }
                     _ => Some(Outcome::Models(a)),
                 },
             },
@@ -177,7 +190,10 @@ pub fn lines(ap: &AgentPick, cat: Option<&Catalog>, qs: Option<&[AgentQuota]>, w
         let sel = i == ap.sel;
         let (name, detail) = match r.agent {
             None => ("Auto".to_string(), "the router picks the agent and model for each message".to_string()),
-            Some(_) if !r.installed => (r.acp.as_ref().map_or_else(|| agents_text(&[r.agent.unwrap_or(AgentKind::Claude)]), |n| format!("acp:{n}")), "not installed".to_string()),
+            Some(_) if !r.installed => (
+                r.acp.as_ref().map_or_else(|| agents_text(&[r.agent.unwrap_or(AgentKind::Claude)]), |n| format!("acp:{n}")),
+                "not installed".to_string(),
+            ),
             Some(_) if r.acp.is_some() => {
                 let n = r.acp.clone().unwrap_or_default();
                 let mut d = r.detail.clone();
@@ -253,7 +269,12 @@ mod tests {
     use ratatui::crossterm::event::{KeyEventKind, KeyModifiers};
 
     fn key(c: KeyCode) -> KeyEvent {
-        KeyEvent { code: c, modifiers: KeyModifiers::NONE, kind: KeyEventKind::Press, state: ratatui::crossterm::event::KeyEventState::NONE }
+        KeyEvent {
+            code: c,
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Press,
+            state: ratatui::crossterm::event::KeyEventState::NONE,
+        }
     }
 
     fn last(a: &str, m: Option<&str>) -> Last {
@@ -264,7 +285,10 @@ mod tests {
     fn rows_list_auto_then_every_agent_with_its_install_state() {
         let ap = build(|a| a != AgentKind::Antigravity, &[], None);
         let r: Vec<_> = ap.rows.iter().map(|r| (r.agent, r.installed)).collect();
-        assert_eq!(r, [(None, true), (Some(AgentKind::Claude), true), (Some(AgentKind::Codex), true), (Some(AgentKind::Antigravity), false)]);
+        assert_eq!(
+            r,
+            [(None, true), (Some(AgentKind::Claude), true), (Some(AgentKind::Codex), true), (Some(AgentKind::Antigravity), false)]
+        );
         assert_eq!(ap.sel, 0, "Auto without a last choice");
     }
 

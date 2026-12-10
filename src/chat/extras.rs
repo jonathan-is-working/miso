@@ -115,7 +115,8 @@ pub fn discover_commands(root: &Path) -> Vec<PromptCommand> {
 fn front_matter(text: &str) -> (String, String) {
     if let Some(rest) = text.strip_prefix("---\n") {
         if let Some((fm, body)) = rest.split_once("\n---") {
-            let desc = fm.lines().find_map(|l| l.strip_prefix("description:")).map(|d| d.trim().trim_matches('"').to_string()).unwrap_or_default();
+            let desc =
+                fm.lines().find_map(|l| l.strip_prefix("description:")).map(|d| d.trim().trim_matches('"').to_string()).unwrap_or_default();
             return (desc, body.trim_start_matches('\n').trim().to_string());
         }
     }
@@ -187,7 +188,8 @@ pub fn image_path(pasted: &str, cwd: &Path) -> Option<PathBuf> {
 
 /// The clipboard's image saved as a PNG file (wl-paste on Wayland, xclip on X11).
 pub fn clipboard_image() -> Result<PathBuf, String> {
-    let tries: [(&str, &[&str]); 2] = [("wl-paste", &["--no-newline", "--type", "image/png"]), ("xclip", &["-selection", "clipboard", "-t", "image/png", "-o"])];
+    let tries: [(&str, &[&str]); 2] =
+        [("wl-paste", &["--no-newline", "--type", "image/png"]), ("xclip", &["-selection", "clipboard", "-t", "image/png", "-o"])];
     let mut why = String::from("no clipboard tool (install wl-clipboard or xclip)");
     for (exe, args) in tries {
         match std::process::Command::new(exe).args(args).output() {
@@ -242,7 +244,12 @@ pub fn watch_clipboard(focused: std::sync::Arc<std::sync::atomic::AtomicBool>, o
     use std::sync::atomic::Ordering;
     let Some((exe, args)) = clipboard_reader() else { return false };
     let read = move || -> Option<(u64, usize)> {
-        let o = std::process::Command::new(exe).args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+        let o = std::process::Command::new(exe)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
         if !o.status.success() {
             return None;
         }

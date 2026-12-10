@@ -178,7 +178,9 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
         let mut aborted = false;
         let mut rd = BufReader::new(stdout);
         let mut buf = String::new();
-        let new_session = |send: &dyn Fn(Value)| send(json!({"jsonrpc": "2.0", "id": SESSION, "method": "session/new", "params": {"cwd": cwd, "mcpServers": []}}));
+        let new_session = |send: &dyn Fn(Value)| {
+            send(json!({"jsonrpc": "2.0", "id": SESSION, "method": "session/new", "params": {"cwd": cwd, "mcpServers": []}}))
+        };
         loop {
             buf.clear();
             match rd.read_line(&mut buf) {
@@ -206,13 +208,19 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
                             continue;
                         }
                         let c = &r["agentCapabilities"];
-                        learned = Learned { load_session: c["loadSession"].as_bool().unwrap_or(false), image: c["promptCapabilities"]["image"].as_bool().unwrap_or(false), ..crate::adapters::acp::learned(&p.name) };
+                        learned = Learned {
+                            load_session: c["loadSession"].as_bool().unwrap_or(false),
+                            image: c["promptCapabilities"]["image"].as_bool().unwrap_or(false),
+                            ..crate::adapters::acp::learned(&p.name)
+                        };
                         learn(&p.name, &learned);
                         match &p.resume {
                             Some(id) if learned.load_session => {
                                 loading = true;
                                 sid = id.clone();
-                                send(json!({"jsonrpc": "2.0", "id": SESSION, "method": "session/load", "params": {"sessionId": id, "cwd": cwd, "mcpServers": []}}));
+                                send(
+                                    json!({"jsonrpc": "2.0", "id": SESSION, "method": "session/load", "params": {"sessionId": id, "cwd": cwd, "mcpServers": []}}),
+                                );
                             }
                             Some(_) => {
                                 warn("this agent cannot resume a session (no loadSession): starting a new one".into());
@@ -225,7 +233,10 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
                         if failed && loading {
                             loading = false;
                             sid.clear();
-                            warn(format!("cannot resume the session ({}): starting a new one", m["error"]["message"].as_str().unwrap_or("error")));
+                            warn(format!(
+                                "cannot resume the session ({}): starting a new one",
+                                m["error"]["message"].as_str().unwrap_or("error")
+                            ));
                             new_session(&send);
                             continue;
                         }
@@ -244,33 +255,56 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
                         if let Ok(mut g) = ctl.session.lock() {
                             *g = sid.clone();
                         }
-                        let modes: Option<Vec<String>> = r["modes"]["availableModes"].as_array().map(|a| a.iter().filter_map(|x| x["id"].as_str().map(String::from)).collect());
-                        let models: Option<Vec<String>> = r["models"]["availableModels"].as_array().map(|a| a.iter().filter_map(|x| x["modelId"].as_str().map(String::from)).collect());
-                        learn(&p.name, &Learned {
-                            modes: modes.clone().unwrap_or_default(),
-                            models: r["models"]["availableModels"].as_array().into_iter().flatten().filter_map(|x| x["modelId"].as_str().map(|i| (i.to_string(), x["name"].as_str().unwrap_or(i).to_string()))).collect(),
-                            ..learned.clone()
-                        });
+                        let modes: Option<Vec<String>> = r["modes"]["availableModes"]
+                            .as_array()
+                            .map(|a| a.iter().filter_map(|x| x["id"].as_str().map(String::from)).collect());
+                        let models: Option<Vec<String>> = r["models"]["availableModels"]
+                            .as_array()
+                            .map(|a| a.iter().filter_map(|x| x["modelId"].as_str().map(String::from)).collect());
+                        learn(
+                            &p.name,
+                            &Learned {
+                                modes: modes.clone().unwrap_or_default(),
+                                models: r["models"]["availableModels"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(|x| {
+                                        x["modelId"].as_str().map(|i| (i.to_string(), x["name"].as_str().unwrap_or(i).to_string()))
+                                    })
+                                    .collect(),
+                                ..learned.clone()
+                            },
+                        );
                         let current_model = r["models"]["currentModelId"].as_str().map(String::from);
                         let current_mode = r["modes"]["currentModeId"].as_str().map(String::from);
                         // the level's mode wins; `mode` of the profile is only used when there is none
                         if let Some(mo) = p.level_mode.as_ref().or(p.mode.as_ref()).filter(|x| Some(*x) != current_mode.as_ref()) {
                             if modes.as_ref().is_none_or(|l| l.contains(mo)) {
-                                send(json!({"jsonrpc": "2.0", "id": SET_MODE, "method": "session/set_mode", "params": {"sessionId": sid, "modeId": mo}}));
+                                send(
+                                    json!({"jsonrpc": "2.0", "id": SET_MODE, "method": "session/set_mode", "params": {"sessionId": sid, "modeId": mo}}),
+                                );
                                 pending += 1;
                                 mode_required = p.level_mode.is_some();
                             } else if p.level_mode.is_some() {
-                                out(json!({"sr": "error", "message": format!("permission level \"{}\" needs the agent's mode \"{mo}\", which it does not advertise: turn refused", p.permissions)}));
+                                out(
+                                    json!({"sr": "error", "message": format!("permission level \"{}\" needs the agent's mode \"{mo}\", which it does not advertise: turn refused", p.permissions)}),
+                                );
                                 aborted = true;
                                 close(&stdin);
                                 continue;
                             } else {
-                                warn(format!("mode \"{mo}\" is not advertised by the agent (available: {})", modes.iter().flatten().cloned().collect::<Vec<_>>().join(", ")));
+                                warn(format!(
+                                    "mode \"{mo}\" is not advertised by the agent (available: {})",
+                                    modes.iter().flatten().cloned().collect::<Vec<_>>().join(", ")
+                                ));
                             }
                         }
                         if let Some(mo) = p.model.as_ref().filter(|x| Some(*x) != current_model.as_ref()) {
                             if models.as_ref().is_none_or(|l| l.contains(mo)) {
-                                send(json!({"jsonrpc": "2.0", "id": SET_MODEL, "method": "session/set_model", "params": {"sessionId": sid, "modelId": mo}}));
+                                send(
+                                    json!({"jsonrpc": "2.0", "id": SET_MODEL, "method": "session/set_model", "params": {"sessionId": sid, "modelId": mo}}),
+                                );
                                 pending += 1;
                             } else {
                                 warn(format!("model \"{mo}\" is not advertised by the agent: its default model is used"));
@@ -280,13 +314,19 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
                     }
                     SET_MODE | SET_MODEL => {
                         if failed && id == SET_MODE && mode_required {
-                            out(json!({"sr": "error", "message": format!("the agent refused the mode of permission level \"{}\" ({}): turn refused", p.permissions, m["error"]["message"].as_str().unwrap_or("error"))}));
+                            out(
+                                json!({"sr": "error", "message": format!("the agent refused the mode of permission level \"{}\" ({}): turn refused", p.permissions, m["error"]["message"].as_str().unwrap_or("error"))}),
+                            );
                             aborted = true;
                             close(&stdin);
                             continue;
                         }
                         if failed {
-                            warn(format!("{}: {}", if id == SET_MODE { "session/set_mode" } else { "session/set_model" }, m["error"]["message"].as_str().unwrap_or("refused")));
+                            warn(format!(
+                                "{}: {}",
+                                if id == SET_MODE { "session/set_mode" } else { "session/set_model" },
+                                m["error"]["message"].as_str().unwrap_or("refused")
+                            ));
                         }
                         start_prompt = setup_done(&mut pending);
                     }
@@ -311,7 +351,9 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
                             }
                         }
                     }
-                    send(json!({"jsonrpc": "2.0", "id": PROMPT, "method": "session/prompt", "params": {"sessionId": sid, "prompt": content}}));
+                    send(
+                        json!({"jsonrpc": "2.0", "id": PROMPT, "method": "session/prompt", "params": {"sessionId": sid, "prompt": content}}),
+                    );
                 }
                 continue;
             }
@@ -328,7 +370,9 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
                 let (tool, input) = describe(params);
                 let reply = {
                     let stdin = stdin.clone();
-                    move |decision: &str| write_line(&stdin, &json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome(&options, decision)}}))
+                    move |decision: &str| {
+                        write_line(&stdin, &json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome(&options, decision)}}))
+                    }
                 };
                 let ask = hooks.approve.is_some() && !matches!(p.permissions.as_str(), "read" | "all");
                 if !ask {
@@ -336,7 +380,9 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
                         reply("accept");
                     } else {
                         reply("decline");
-                        out(json!({"sr": "blocked", "message": format!("denied: {tool} ({kind}) is not allowed at permission level \"{}\"", p.permissions)}));
+                        out(
+                            json!({"sr": "blocked", "message": format!("denied: {tool} ({kind}) is not allowed at permission level \"{}\"", p.permissions)}),
+                        );
                     }
                     continue;
                 }
@@ -401,7 +447,9 @@ pub fn probe(mut cmd: Command, cwd: &std::path::Path, name: &str, timeout: std::
         let _ = writeln!(stdin, "{v}");
         let _ = stdin.flush();
     };
-    send(json!({"jsonrpc": "2.0", "id": INIT, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}, "clientInfo": {"name": "miso", "version": env!("CARGO_PKG_VERSION")}}}));
+    send(
+        json!({"jsonrpc": "2.0", "id": INIT, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}, "clientInfo": {"name": "miso", "version": env!("CARGO_PKG_VERSION")}}}),
+    );
     let end = std::time::Instant::now() + timeout;
     loop {
         let left = end.saturating_duration_since(std::time::Instant::now());
@@ -419,22 +467,34 @@ pub fn probe(mut cmd: Command, cwd: &std::path::Path, name: &str, timeout: std::
         let r = &m["result"];
         match m["id"].as_u64() {
             Some(INIT) => {
-                pr.agent = r["agentInfo"]["name"].as_str().map(|n| format!("{n} {}", r["agentInfo"]["version"].as_str().unwrap_or("")).trim().to_string());
+                pr.agent = r["agentInfo"]["name"]
+                    .as_str()
+                    .map(|n| format!("{n} {}", r["agentInfo"]["version"].as_str().unwrap_or("")).trim().to_string());
                 let c = &r["agentCapabilities"];
                 pr.load_session = c["loadSession"].as_bool().unwrap_or(false);
                 pr.image = c["promptCapabilities"]["image"].as_bool().unwrap_or(false);
                 learn(name, &Learned { load_session: pr.load_session, image: pr.image, ..Default::default() });
-                send(json!({"jsonrpc": "2.0", "id": SESSION, "method": "session/new", "params": {"cwd": cwd.display().to_string(), "mcpServers": []}}));
+                send(
+                    json!({"jsonrpc": "2.0", "id": SESSION, "method": "session/new", "params": {"cwd": cwd.display().to_string(), "mcpServers": []}}),
+                );
             }
             Some(SESSION) => {
-                pr.modes = r["modes"]["availableModes"].as_array().into_iter().flatten().filter_map(|x| x["id"].as_str().map(String::from)).collect();
+                pr.modes = r["modes"]["availableModes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|x| x["id"].as_str().map(String::from))
+                    .collect();
                 pr.models = r["models"]["availableModels"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(|x| x["modelId"].as_str().map(|i| (i.to_string(), x["name"].as_str().unwrap_or(i).to_string())))
                     .collect();
-                learn(name, &Learned { load_session: pr.load_session, image: pr.image, modes: pr.modes.clone(), models: pr.models.clone() });
+                learn(
+                    name,
+                    &Learned { load_session: pr.load_session, image: pr.image, modes: pr.modes.clone(), models: pr.models.clone() },
+                );
                 break;
             }
             _ => {}
@@ -453,7 +513,13 @@ mod tests {
     #[test]
     fn levels_grant_by_kind() {
         assert!(level_allows("read", "read") && !level_allows("read", "edit") && !level_allows("read", "execute"));
-        assert!(level_allows("edits", "edit") && level_allows("auto", "edit") && !level_allows("edits", "execute") && !level_allows("edits", "delete") && !level_allows("auto", "move"));
+        assert!(
+            level_allows("edits", "edit")
+                && level_allows("auto", "edit")
+                && !level_allows("edits", "execute")
+                && !level_allows("edits", "delete")
+                && !level_allows("auto", "move")
+        );
         assert!(level_allows("all", "execute"));
         assert!(!level_allows("bogus", "read"));
     }

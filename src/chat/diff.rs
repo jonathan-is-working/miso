@@ -24,7 +24,8 @@ fn lines_diff(old: &str, new: &str, start: usize) -> Vec<DiffLine> {
     let (n, m) = (a.len(), b.len());
     if n * m > 250_000 {
         // too big to align: everything removed, then everything added
-        let mut out: Vec<DiffLine> = a.iter().enumerate().map(|(i, t)| DiffLine { kind: '-', line: Some(start + i), text: t.to_string() }).collect();
+        let mut out: Vec<DiffLine> =
+            a.iter().enumerate().map(|(i, t)| DiffLine { kind: '-', line: Some(start + i), text: t.to_string() }).collect();
         out.extend(b.iter().enumerate().map(|(i, t)| DiffLine { kind: '+', line: Some(start + i), text: t.to_string() }));
         return out;
     }
@@ -165,7 +166,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("a.rs");
         std::fs::write(&f, "fn a() {}\nfn main() {\n    let x = 2;\n    run(x);\n}\n").unwrap();
-        let d = from_claude("Edit", &json!({"file_path": f.display().to_string(), "old_string": "fn main() {\n    let x = 1;\n    run(x);", "new_string": "fn main() {\n    let x = 2;\n    run(x);"}));
+        let d = from_claude(
+            "Edit",
+            &json!({"file_path": f.display().to_string(), "old_string": "fn main() {\n    let x = 1;\n    run(x);", "new_string": "fn main() {\n    let x = 2;\n    run(x);"}),
+        );
         let kinds: String = d.iter().map(|l| l.kind).collect();
         assert_eq!(kinds, " -+ ");
         assert_eq!(d[2].line, Some(3), "the new line is line 3 of the file");

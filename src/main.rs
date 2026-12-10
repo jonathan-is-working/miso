@@ -7,11 +7,11 @@ mod dashboard;
 mod interactive;
 mod limits;
 mod quotas;
-mod theme;
 mod registry;
 mod selector;
 mod sessions;
 mod supervisor;
+mod theme;
 
 use clap::{Parser, Subcommand};
 use registry::{AgentKind, Config};
@@ -167,10 +167,7 @@ fn config_path(explicit: Option<&Path>, project_root: &Path) -> Result<PathBuf, 
     if global.is_file() {
         return Ok(global);
     }
-    Err(format!(
-        "no configuration found. Copy config.example.toml to {} (or ./miso.toml, or --config)",
-        global.display()
-    ))
+    Err(format!("no configuration found. Copy config.example.toml to {} (or ./miso.toml, or --config)", global.display()))
 }
 
 fn read_prompt(parts: Vec<String>) -> Result<String, String> {
@@ -209,7 +206,14 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
                 return Err("interactive mode needs a terminal; use `miso run \"…\"` otherwise (see `miso --help`)".into());
             }
             let cfg = load_cfg()?;
-            chat::run(chat::Env { cfg, cwd: cwd.clone(), project, resume: cli.resume.clone(), agent: cli.agent.clone(), worktree: cli.worktree })?;
+            chat::run(chat::Env {
+                cfg,
+                cwd: cwd.clone(),
+                project,
+                resume: cli.resume.clone(),
+                agent: cli.agent.clone(),
+                worktree: cli.worktree,
+            })?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Cmd::Models { refresh }) => {
@@ -225,7 +229,11 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
                     let efforts = if m.efforts.is_empty() {
                         "(effort in the model id)".to_string()
                     } else {
-                        m.efforts.iter().map(|e| if m.default_effort.as_deref() == Some(e.as_str()) { format!("{e}*") } else { e.clone() }).collect::<Vec<_>>().join(" ")
+                        m.efforts
+                            .iter()
+                            .map(|e| if m.default_effort.as_deref() == Some(e.as_str()) { format!("{e}*") } else { e.clone() })
+                            .collect::<Vec<_>>()
+                            .join(" ")
                     };
                     println!("  {:<28}{} {efforts}", m.id, if m.default { " ◆" } else { "  " });
                 }
@@ -284,10 +292,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
         Some(Cmd::Continue { verbose, prompt }) => {
             let prompt = read_prompt(prompt)?;
             let store = open_store()?;
-            let task = store
-                .latest_for(&project)
-                .ok_or_else(|| format!("no task recorded for {project} — use `miso run`"))?
-                .clone();
+            let task = store.latest_for(&project).ok_or_else(|| format!("no task recorded for {project} — use `miso run`"))?.clone();
             let Some(session) = task.native_session_id.clone() else {
                 return Err(format!(
                     "cannot resume: task {} has no native session id (the agent did not provide one). Start a new task with `miso run`.",
@@ -356,10 +361,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
                 );
                 println!("    cost estimate: {}", p.cost_tier.as_deref().unwrap_or("unknown"));
                 let obs = store.as_ref().map(|s| s.observations(&p.id)).unwrap_or_default();
-                println!(
-                    "    observed locally (technical ends): {} finished, {} failed, {} interrupted",
-                    obs.0, obs.1, obs.2
-                );
+                println!("    observed locally (technical ends): {} finished, {} failed, {} interrupted", obs.0, obs.1, obs.2);
                 println!("    model availability: not checked (see `miso doctor`)");
             }
             Ok(ExitCode::SUCCESS)
@@ -421,8 +423,8 @@ static TTY_HUNG_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 /// `timeout`, returns `false` and `term_gone` reports it.
 pub(crate) fn poll_input(timeout: std::time::Duration) -> std::io::Result<bool> {
     use ratatui::crossterm::event;
-    use std::time::Duration;
     use std::sync::atomic::Ordering;
+    use std::time::Duration;
     start_tty_watchdog();
     let hung = |p: &libc::pollfd| p.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0;
     let mut p = libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
@@ -543,7 +545,8 @@ pub(crate) fn decide_with(
         quotas = limits::gather(&cfg, &agents);
         let threshold = cfg.min_remaining_pct / 100.0;
         let low = |p: &registry::Profile| limits::for_profile(p, &quotas).filter(|q| q.min_remaining < threshold);
-        let (exhausted, rest): (Vec<&registry::Profile>, Vec<&registry::Profile>) = candidates.iter().copied().partition(|p| low(p).is_some());
+        let (exhausted, rest): (Vec<&registry::Profile>, Vec<&registry::Profile>) =
+            candidates.iter().copied().partition(|p| low(p).is_some());
         if !exhausted.is_empty() && !rest.is_empty() {
             // one note per agent window, not one per profile (an agent may have many models)
             let mut grouped: Vec<(String, Vec<&str>)> = vec![];
@@ -576,14 +579,24 @@ pub(crate) fn decide_with(
 
     let locked = prefer.and_then(|pr| pr.lock.as_ref().map(|m| (pr, m)));
     if let Some((pr, model)) = locked {
-        let label = format!("{}/{}", if pr.agent == AgentKind::Antigravity { "agy".to_string() } else { pr.agent.to_string() }, model.as_deref().unwrap_or("default"));
+        let label = format!(
+            "{}/{}",
+            if pr.agent == AgentKind::Antigravity { "agy".to_string() } else { pr.agent.to_string() },
+            model.as_deref().unwrap_or("default")
+        );
         let mine: Vec<&registry::Profile> = candidates.iter().copied().filter(|p| p.agent == pr.agent && &p.model == model).collect();
         if mine.is_empty() {
             notes.push(format!("lock on {label} ignored: that model is not available now (quota exhausted or disabled)"));
         } else {
             if let Some(k) = pr.keep.as_ref().filter(|k| k.agent == pr.agent && &k.model == model) {
                 notes.push(format!("kept {}: a continuation of the previous message (locked on {label})", k.id));
-                let d = Decision { profile: k.clone(), source: Source::Continue, reason: "continuation of the previous message".into(), selector_usage: None, selector_called: false };
+                let d = Decision {
+                    profile: k.clone(),
+                    source: Source::Continue,
+                    reason: "continuation of the previous message".into(),
+                    selector_usage: None,
+                    selector_called: false,
+                };
                 return Ok((d, notes));
             }
             notes.push(format!("locked on {label}: the selector only picks the effort"));
@@ -603,7 +616,13 @@ pub(crate) fn decide_with(
                 if let Some(q) = limits::for_profile(k, &quotas) {
                     notes.push(format!("quota {}: {}", k.agent, q.text));
                 }
-                let d = Decision { profile: k.clone(), source: Source::Continue, reason: "continuation of the previous message".into(), selector_usage: None, selector_called: false };
+                let d = Decision {
+                    profile: k.clone(),
+                    source: Source::Continue,
+                    reason: "continuation of the previous message".into(),
+                    selector_usage: None,
+                    selector_called: false,
+                };
                 return Ok((d, notes));
             }
             if mine.len() < candidates.len() {
@@ -611,7 +630,12 @@ pub(crate) fn decide_with(
             }
             candidates = mine;
             if !candidates.iter().any(|p| p.id == cfg.reference) {
-                let r = pr.keep.as_ref().map(|k| k.id.clone()).filter(|id| candidates.iter().any(|p| &p.id == id)).unwrap_or_else(|| candidates[0].id.clone());
+                let r = pr
+                    .keep
+                    .as_ref()
+                    .map(|k| k.id.clone())
+                    .filter(|id| candidates.iter().any(|p| &p.id == id))
+                    .unwrap_or_else(|| candidates[0].id.clone());
                 cfg.reference = r;
             }
         } else if !mine.is_empty() {
@@ -818,13 +842,7 @@ fn launch(
         Some(id) => {
             println!("   Session: {id}  →  miso continue \"…\"");
             if !out.blockers.is_empty() || out.status == Status::Interrupted {
-                println!(
-                    "   {}",
-                    st.yellow(&format!(
-                        "Interactive follow-up possible: {}",
-                        adapter.interactive_resume_hint(&exe, id)
-                    ))
-                );
+                println!("   {}", st.yellow(&format!("Interactive follow-up possible: {}", adapter.interactive_resume_hint(&exe, id))));
             }
         }
         None => println!("   Session: no native session received — `miso continue` will not be possible"),
@@ -882,13 +900,7 @@ fn print_status(st: &Style, t: &sessions::Task, cfg: Option<&Config>) {
 /// Run a short diagnostic command with a timeout; returns (success, stdout).
 fn probe(exe: &Path, args: &[&str], secs: u64) -> Option<(bool, String)> {
     use std::process::{Command, Stdio};
-    let mut child = Command::new(exe)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
+    let mut child = Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
     let start = std::time::Instant::now();
     loop {
         match child.try_wait() {
@@ -918,8 +930,21 @@ fn acp_report(st: &Style, cfg: &Config, cwd: &Path, models: bool) {
         .map(|a| {
             let found = registry::resolve_exe(&a.command[0]);
             let handle = found.is_some().then(|| {
-                let p = registry::Profile { id: String::new(), agent: AgentKind::Acp, acp: Some(a.name.clone()), mode: None, model: None, effort: None, enabled: true, strengths: vec![], notes: None, cost_tier: None, extra_args: vec![] };
-                let cmd = adapters::for_profile(cfg, &p).command(&adapters::Launch { exe: &a.command[0], profile: &p, prompt: "", resume: None });
+                let p = registry::Profile {
+                    id: String::new(),
+                    agent: AgentKind::Acp,
+                    acp: Some(a.name.clone()),
+                    mode: None,
+                    model: None,
+                    effort: None,
+                    enabled: true,
+                    strengths: vec![],
+                    notes: None,
+                    cost_tier: None,
+                    extra_args: vec![],
+                };
+                let cmd =
+                    adapters::for_profile(cfg, &p).command(&adapters::Launch { exe: &a.command[0], profile: &p, prompt: "", resume: None });
                 let (cwd, name) = (cwd.to_path_buf(), a.name.clone());
                 std::thread::spawn(move || acp_client::probe(cmd, &cwd, &name, std::time::Duration::from_secs(20)))
             });
@@ -974,7 +999,11 @@ fn doctor(st: &Style, cfg: &Config) {
                     let r = probe(&path, &["models"], 30);
                     if let Some((true, out)) = &r {
                         agy_models = Some(
-                            out.lines().filter_map(|l| l.split_whitespace().next()).filter(|w| !w.ends_with("...")).map(String::from).collect(),
+                            out.lines()
+                                .filter_map(|l| l.split_whitespace().next())
+                                .filter(|w| !w.ends_with("..."))
+                                .map(String::from)
+                                .collect(),
                         );
                     }
                     match r {
@@ -1010,7 +1039,19 @@ fn doctor(st: &Style, cfg: &Config) {
         println!("  {:<12}{row}", k.to_string());
     }
     for a in &cfg.acp {
-        let p = registry::Profile { id: String::new(), agent: AgentKind::Acp, acp: Some(a.name.clone()), mode: None, model: None, effort: None, enabled: true, strengths: vec![], notes: None, cost_tier: None, extra_args: vec![] };
+        let p = registry::Profile {
+            id: String::new(),
+            agent: AgentKind::Acp,
+            acp: Some(a.name.clone()),
+            mode: None,
+            model: None,
+            effort: None,
+            enabled: true,
+            strengths: vec![],
+            notes: None,
+            cost_tier: None,
+            extra_args: vec![],
+        };
         let row: String = adapters::LEVELS
             .iter()
             .map(|l| {
@@ -1046,12 +1087,7 @@ fn doctor(st: &Style, cfg: &Config) {
         Some(s) if s.provider == "cli" => {
             for (i, a) in s.chain.iter().enumerate() {
                 let ok = registry::resolve_exe(cfg.cli.for_agent(a.agent)).is_some();
-                println!(
-                    "  {}. CLI {} {}",
-                    i + 1,
-                    a.label(),
-                    if ok { st.green("available") } else { st.red("executable not found") }
-                );
+                println!("  {}. CLI {} {}", i + 1, a.label(), if ok { st.green("available") } else { st.red("executable not found") });
             }
             println!("  quotas read at every routing; profile excluded under {} % left", cfg.min_remaining_pct);
         }

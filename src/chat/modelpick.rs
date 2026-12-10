@@ -193,7 +193,11 @@ pub fn build(cat: &Catalog, profiles: &[Profile], cur: Option<&Current>) -> Mode
         .iter()
         .map(|r| {
             let d = r.default_effort.as_ref().and_then(|d| r.efforts.iter().position(|e| e == d));
-            if r.needs_effort() { d.or(Some(0)) } else { d }
+            if r.needs_effort() {
+                d.or(Some(0))
+            } else {
+                d
+            }
         })
         .collect();
     let mut current = 0;
@@ -207,7 +211,9 @@ pub fn build(cat: &Catalog, profiles: &[Profile], cur: Option<&Current>) -> Mode
         };
         let found = rows.iter().position(|r| r.agent == Some(c.agent) && r.acp == c.acp && Some(&r.model) == base.as_ref()).or_else(|| {
             // the CLI's default model (profile without a model)
-            base.is_none().then(|| rows.iter().position(|r| r.agent == Some(c.agent) && r.acp == c.acp && r.desc.starts_with("CLI default"))).flatten()
+            base.is_none()
+                .then(|| rows.iter().position(|r| r.agent == Some(c.agent) && r.acp == c.acp && r.desc.starts_with("CLI default")))
+                .flatten()
         });
         if let Some(i) = found {
             current = i;
@@ -381,7 +387,10 @@ pub fn lines(mp: &ModelPick, height: usize, width: usize) -> Vec<Line<'static>> 
         let Some(i) = *v else {
             out.push(Line::from(vec![
                 Span::styled(format!(" {mark} "), st),
-                Span::styled(format!("▸   More models ({})", (0..mp.rows.len()).filter(|&i| !mp.rows[i].primary && mp.in_tab(i)).count()), st),
+                Span::styled(
+                    format!("▸   More models ({})", (0..mp.rows.len()).filter(|&i| !mp.rows[i].primary && mp.in_tab(i)).count()),
+                    st,
+                ),
             ]));
             continue;
         };
@@ -389,7 +398,8 @@ pub fn lines(mp: &ModelPick, height: usize, width: usize) -> Vec<Line<'static>> 
         let num = format!("{}.", k + 1);
         let name = if i == mp.current { format!("{} ✔", r.label) } else { r.label.clone() };
         let used = 3 + 4 + name_w + 2;
-        let mut spans = vec![Span::styled(format!(" {mark} {num:<3} "), st), Span::styled(format!("{:<name_w$}  ", trunc(&name, name_w)), st)];
+        let mut spans =
+            vec![Span::styled(format!(" {mark} {num:<3} "), st), Span::styled(format!("{:<name_w$}  ", trunc(&name, name_w)), st)];
         if !r.desc.is_empty() {
             spans.push(Span::styled(trunc(&r.desc, width.saturating_sub(used)), dim));
         }
@@ -416,7 +426,10 @@ pub fn lines(mp: &ModelPick, height: usize, width: usize) -> Vec<Line<'static>> 
                 }
                 for (k, label) in opts {
                     sp.push(if mp.eff[i] == k {
-                        Span::styled(format!(" {label} "), Style::default().fg(th::accent()).add_modifier(Modifier::BOLD | Modifier::REVERSED))
+                        Span::styled(
+                            format!(" {label} "),
+                            Style::default().fg(th::accent()).add_modifier(Modifier::BOLD | Modifier::REVERSED),
+                        )
                     } else {
                         Span::styled(format!(" {label} "), dim)
                     });
@@ -502,10 +515,13 @@ mod tests {
 
     #[test]
     fn each_acp_agent_has_its_own_tab_and_picking_a_row_names_it() {
-        let acp = |n: &str, id: &str, label: &str, default: bool| ModelInfo { agent: AgentKind::Acp, acp: Some(n.into()), default, ..m(AgentKind::Acp, id, &[], default) }.with_label(label);
+        let acp = |n: &str, id: &str, label: &str, default: bool| {
+            ModelInfo { agent: AgentKind::Acp, acp: Some(n.into()), default, ..m(AgentKind::Acp, id, &[], default) }.with_label(label)
+        };
         let mut c = cat();
         c.models.extend([acp("agy", "", "Agent default", true), acp("agy", "g-1", "G one", false), acp("zed", "", "Agent default", true)]);
-        let mut mp = build(&c, &[], Some(&Current { agent: AgentKind::Acp, acp: Some("agy".into()), model: Some("g-1".into()), effort: None }));
+        let mut mp =
+            build(&c, &[], Some(&Current { agent: AgentKind::Acp, acp: Some("agy".into()), model: Some("g-1".into()), effort: None }));
         assert!(mp.tabs.contains(&(AgentKind::Acp, Some("agy".into()))) && mp.tabs.contains(&(AgentKind::Acp, Some("zed".into()))));
         assert_eq!(mp.tabs[mp.tab], (AgentKind::Acp, Some("agy".into())), "opens on the agent in use");
         assert_eq!(mp.rows[mp.current].model, "g-1");

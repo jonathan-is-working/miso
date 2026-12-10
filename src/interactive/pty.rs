@@ -348,9 +348,7 @@ pub fn key_bytes(ev: &KeyEvent, app_cursor: bool) -> Option<Vec<u8>> {
             format!("\x1b[1;{mod_code}{final_}").into_bytes()
         }
     };
-    let tilde = |n: u8| -> Vec<u8> {
-        if mod_code == 1 { format!("\x1b[{n}~") } else { format!("\x1b[{n};{mod_code}~") }.into_bytes()
-    };
+    let tilde = |n: u8| -> Vec<u8> { if mod_code == 1 { format!("\x1b[{n}~") } else { format!("\x1b[{n};{mod_code}~") }.into_bytes() };
     let alt = m.contains(KeyModifiers::ALT);
     let with_alt = |mut b: Vec<u8>| {
         if alt {
@@ -398,7 +396,11 @@ pub fn key_bytes(ev: &KeyEvent, app_cursor: bool) -> Option<Vec<u8>> {
         KeyCode::PageDown => tilde(6),
         KeyCode::F(n @ 1..=4) => {
             let f = (*b"PQRS")[n as usize - 1];
-            if mod_code == 1 { vec![0x1b, b'O', f] } else { format!("\x1b[1;{mod_code}{}", f as char).into_bytes() }
+            if mod_code == 1 {
+                vec![0x1b, b'O', f]
+            } else {
+                format!("\x1b[1;{mod_code}{}", f as char).into_bytes()
+            }
         }
         KeyCode::F(n @ 5..=12) => tilde([15, 17, 18, 19, 20, 21, 23, 24][n as usize - 5]),
         _ => return None,
