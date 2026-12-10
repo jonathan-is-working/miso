@@ -1,0 +1,815 @@
+use super::*;
+
+impl Chat {
+    pub(super)     fn on_msg(&mut self, m: Msg, env: &Env) {
+        match m {
+            Msg::Approval(r) => {
+                if !matches!(self.phase, Phase::Running(_)) {
+                    r.deny("no turn is running in miso", false);
+                } else if approve::covered(&self.allow_rules, &r.tool, &r.input) {
+                    r.allow();
+                } else {
+                    if self.approvals.is_empty() {
+                        self.approval_sel = 0;
+                        // the terminal's bell: the turn waits for the user
+                        let _ = write!(std::io::stdout(), "\x07");
+                        let _ = std::io::stdout().flush();
+                        if self.focused == Some(false) {
+                            extras::notify("miso", &format!("{} is waiting for your approval", self.agent_running()));
+                        }
+                    }
+                    self.approvals.push_back(r);
+                }
+            }
+            Msg::EndSnap(entry, before, end) => {
+                // only for the turn it was taken for (the conversation may have been cleared)
+                if let Some(rep) = self.reply_mut(entry).filter(|r| r.snap.as_deref() == Some(before.as_str())) {
+                    rep.snap_end = end;
+                    self.persist(env);
+                }
+            }
+            Msg::Routed(gen, r, snap) => {
+                let Phase::Routing { gen: g, entry } = self.phase else { return };
+                if g != gen {
+                    return;
+                }
+                self.phase = Phase::Idle;
+                if let Some(rep) = self.reply_mut(entry) {
+                    rep.snap = snap;
+                }
+                match r {
+                    Err(e) => {
+                        if let Some(rep) = self.reply_mut(entry) {
+                            rep.error = Some(format!("routing failed: {e}"));
+                            rep.end(State::Failed);
+                        }
+                        self.sync(entry);
+                        self.persist(env);
+                    }
+                    Ok((d, notes)) => {
+                        if let Some(rep) = self.reply_mut(entry) {
+                            rep.decision = Some(d);
+                            rep.notes = notes;
+                        }
+                        self.start(entry, env);
+                    }
+                }
+                self.sync(entry);
+            }
+            Msg::Copied(n) => {
+                // only while nothing more important is shown
+                if self.flash.as_ref().is_none_or(|f| !f.1) {
+                    self.flash = Some((format!("copied to the clipboard · {n} character{}", if n == 1 { "" } else { "s" }), false));
+                }
+            }
+            Msg::Compacted(gen, kind, r) => {
+                if !matches!(self.phase, Phase::Info { gen: g, .. } if g == gen) {
+                    return;
+                }
+                self.phase = Phase::Idle;
+                match r {
+                    Ok(new_id) => {
+                        if let Some(s) = self.sessions[kind as usize].as_mut() {
+                            if let Some(id) = new_id {
+                                s.id = id;
+                            }
+                            s.ctx = (None, s.ctx.1);
+                        }
+                        self.persist(env);
+                        self.info(vec![Line::styled(format!("  {}'s session compacted: its next turn starts from a summary", companion::short(kind)), Style::default().fg(th::ok()))]);
+                        if let Some(to) = self.after_compact.take() {
+                            self.apply_switch(env, to);
+                        }
+                    }
+                    Err(e) => {
+                        let not = if self.after_compact.take().is_some() { " · model unchanged" } else { "" };
+                        self.info(vec![Line::styled(format!("  /compact failed: {}{not}", adapters::short(&e, 200)), Style::default().fg(th::due()))]);
+                    }
+                }
+            }
+            Msg::Info(gen, lines) => {
+                if matches!(self.phase, Phase::Info { gen: g, .. } if g == gen) {
+                    self.phase = Phase::Idle;
+                    self.info(lines);
+                }
+            }
+            Msg::Out(gen, line) => match &mut self.phase {
+                Phase::Shell(j) if j.gen == gen => {
+                    j.output.push_str(&line);
+                    j.output.push('\n');
+                }
+                Phase::Running(job) if job.gen == gen => {
+                    job.last_event = Instant::now();
+                    job.stall_warned = false;
+                    let events = if job.app { codex_app::parse_line(&line) } else { adapters::for_agent(job.kind).parse_line(&line) };
+                    let entry = job.entry;
+                    let mut session = None;
+                    for ev in &events {
+                        match ev {
+                            AgentEvent::RateLimits(w) => job.limits = w.clone(),
+                            AgentEvent::Result { ok, detail, .. } => job.result = Some((*ok, detail.clone())),
+                            AgentEvent::Session(id) => session = Some(id.clone()),
+                            _ => {}
+                        }
+                    }
+                    let root = format!("{}/", env.cwd.display());
+                    if let Some(rep) = self.reply_mut(entry) {
+                        if rep.session.is_none() {
+                            rep.session = session;
+                        }
+                        for ev in events {
+                            let ev = match ev {
+                                AgentEvent::Tool(t) => AgentEvent::Tool(t.replace(&root, "")),
+                                AgentEvent::ToolCall { id, title, input } => AgentEvent::ToolCall { id, title: title.replace(&root, ""), input },
+                                AgentEvent::ToolResult { id, ok, output } => AgentEvent::ToolResult { id, ok, output: output.replace(&root, "") },
+                                other => other,
+                            };
+                            apply(rep, ev);
+                        }
+                    }
+                    self.sync(entry);
+                }
+                _ => {}
+            },
+            Msg::Err(gen, line) => match &mut self.phase {
+                Phase::Shell(j) if j.gen == gen => {
+                    j.output.push_str(&line);
+                    j.output.push('\n');
+                }
+                Phase::Running(job) if job.gen == gen && !line.trim().is_empty() => {
+                    job.last_event = Instant::now();
+                    job.stall_warned = false;
+                    job.stderr.push_back(line);
+                    if job.stderr.len() > 20 {
+                        job.stderr.pop_front();
+                    }
+                }
+                _ => {}
+            },
+            Msg::Eof(gen) => match &mut self.phase {
+                Phase::Shell(j) if j.gen == gen => j.open_streams = j.open_streams.saturating_sub(1),
+                Phase::Running(job) if job.gen == gen => job.open_streams = job.open_streams.saturating_sub(1),
+                _ => {}
+            },
+        }
+    }
+
+    /// Launch the routed agent for `entry` (headless, native session resumed).
+    pub(super)     fn start(&mut self, entry: usize, env: &Env) {
+        let Some(Entry::Turn { user, skill, reply }) = self.entries.get(entry) else { return };
+        let Some(d) = reply.decision.clone() else { return };
+        let (aside, images) = (reply.aside, reply.images.clone());
+        let permissions = if reply.read_only { "read".to_string() } else { self.permissions.clone() };
+        let kind = d.profile.agent;
+        // a side question starts a fresh session (its answer stays out of the agent's own)
+        let sess = if aside { None } else { self.sessions[kind as usize].as_ref().map(|s| (s.id.clone(), s.seen, s.ctx)) };
+        let from = sess.as_ref().map_or(0, |s| s.1).min(entry);
+        let (user, skill) = (user.clone(), skill.clone());
+        let read_only = reply.read_only;
+        let ctx_now = sess.as_ref().map(|s| s.2);
+        let had_session = sess.is_some();
+        // the task state written by the agents: handed first to an agent taking over
+        let state_path = (env.cfg.chat.state_file && !aside).then(|| self.state_path(env));
+        let state = state_path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| truncate_chars(t.trim(), STATE_MAX)).filter(|t| !t.is_empty());
+        // sized to the room left in this agent's window; the state carries the gist
+        let mut budget = context_budget(env.cfg.chat.context_chars, ctx_now);
+        if state.is_some() {
+            budget /= 2;
+        }
+        let (excerpt, handed) = handoff(&self.entries[from..entry], budget);
+        let takes_over = handed > 0 || !had_session;
+        let files = if handed > 0 { changed_since(&env.cwd, &self.entries[from..entry]) } else { vec![] };
+        let (excerpt, handed) = handover(state.as_deref().filter(|_| takes_over), &files, &excerpt, handed);
+        let mut prompt = build_prompt(&user, skill.as_ref(), kind, &excerpt, handed, had_session);
+        if !had_session && !aside {
+            // first message of this agent in the conversation: its session keeps the rules
+            let dir = ensure_work_dir(&env.cwd, &env.cfg.chat.work_dir);
+            prompt = with_note(&prompt, &work_dir_note(&dir), skill.is_some());
+            if let Some(p) = state_path.as_ref().filter(|_| !read_only) {
+                prompt = with_note(&prompt, &state_rule(p), skill.is_some());
+            }
+        } else if let Some(p) = state_path.as_ref().filter(|_| !read_only) {
+            // a one-line reminder (the rule itself may have been compacted away)
+            prompt = with_note(&prompt, &format!("[Miso] If this turn changes the task state, rewrite {} (same sections, at most 40 lines).", p.display()), skill.is_some());
+        }
+        if self.undo_note {
+            prompt = with_note(
+                &prompt,
+                "[Miso] The user reverted the file changes of the previous turn(s) with /undo: the files are back as they were before them. Check the files before relying on what was done.",
+                skill.is_some(),
+            );
+        }
+        // the agents look outside the project only when they know they may
+        if !self.add_dirs.is_empty() && !aside && (self.dirs_untold[kind as usize] || !had_session) {
+            prompt = with_note(&prompt, &dirs_note(&self.add_dirs), skill.is_some());
+            self.dirs_untold[kind as usize] = false;
+        }
+        // images: codex and claude get the pictures, the others their paths
+        let pictures = !images.is_empty() && kind != AgentKind::Antigravity;
+        if !images.is_empty() && !pictures {
+            let list: Vec<String> = images.iter().map(|p| p.display().to_string()).collect();
+            prompt = format!("{prompt}\n\nAttached images (read these files): {}", list.join(", "));
+        }
+        let resume = sess.map(|s| s.0);
+
+        let mut profile = d.profile.clone();
+        // codex through app-server: sandbox and approvals are set on its thread (codex_app)
+        let app = kind == AgentKind::Codex && env.cfg.chat.codex_app_server;
+        if !app {
+            profile.extra_args.extend(adapters::headless_permission_args(kind, &permissions));
+        }
+        // more working directories
+        if !self.add_dirs.is_empty() {
+            match kind {
+                AgentKind::Claude | AgentKind::Antigravity => {
+                    for d in &self.add_dirs {
+                        profile.extra_args.extend(["--add-dir".to_string(), d.display().to_string()]);
+                    }
+                }
+                AgentKind::Codex => {
+                    let roots: Vec<String> = self.add_dirs.iter().map(|d| format!("{:?}", d.display().to_string())).collect();
+                    profile.extra_args.extend(["-c".to_string(), format!("sandbox_workspace_write.writable_roots=[{}]", roots.join(","))]);
+                }
+            }
+        }
+        if kind == AgentKind::Codex && env.cfg.chat.network && !read_only {
+            profile.extra_args.extend(["-c".to_string(), "sandbox_workspace_write.network_access=true".to_string()]);
+        }
+        // Claude's permission prompts come to miso (approval panel) instead of being denied
+        let asked = ((kind == AgentKind::Claude && self.approve_sock.is_some()) || app) && !matches!(permissions.as_str(), "read" | "all");
+        if asked {
+            if let Some(sock) = &self.approve_sock {
+                profile.extra_args.extend(approve::claude_args(sock));
+            }
+        }
+        if kind == AgentKind::Claude {
+            // streamed text (verified: deltas, then the whole message again)
+            profile.extra_args.push("--include-partial-messages".into());
+        }
+        // claude takes images in a stream-json message on stdin
+        let stdin_text = if pictures && kind == AgentKind::Claude {
+            profile.extra_args.extend(["--input-format".to_string(), "stream-json".to_string()]);
+            claude_message(&prompt, &images)
+        } else {
+            prompt.clone()
+        };
+        let exe = env.cfg.cli.for_agent(kind).to_string();
+        let adapter = adapters::for_agent(kind);
+        let launch = adapters::Launch { exe: &exe, profile: &profile, prompt: &prompt, resume: resume.as_deref() };
+        let mut cmd = adapter.command(&launch);
+        if asked {
+            // the user may take a while to answer
+            cmd.env("MCP_TOOL_TIMEOUT", "86400000");
+        }
+        cmd.current_dir(&env.cwd)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdin(if adapter.prompt_on_stdin() { Stdio::piped() } else { Stdio::null() })
+            // own process group: Échap / Ctrl-C stop the agent and its tools, never miso
+            .process_group(0);
+
+        let task_id = record_start(env, &d, resume.clone());
+        let mut ctl = None;
+        let spawned = if app {
+            codex_app::spawn(
+                codex_app::Launch {
+                    exe: &exe,
+                    cwd: &env.cwd,
+                    prompt: prompt.clone(),
+                    model: profile.model.clone(),
+                    effort: profile.effort.clone(),
+                    resume: resume.clone(),
+                    config: codex_app::config_pairs(&profile.extra_args),
+                    permissions: &permissions,
+                    images: if pictures { images } else { vec![] },
+                },
+                self.gen,
+                self.tx.clone(),
+            )
+            .map(|(child, c)| {
+                ctl = Some(c);
+                child
+            })
+        } else {
+            cmd.spawn()
+        };
+        self.undo_note = false;
+        let rep = self.reply_mut(entry).expect("turn");
+        rep.handed = handed;
+        rep.asked = asked;
+        rep.session = resume;
+        rep.started = Instant::now();
+        let mut child = match spawned {
+            Ok(c) => c,
+            Err(e) => {
+                let msg = if e.kind() == std::io::ErrorKind::NotFound {
+                    format!("CLI not found: \"{exe}\" (see [cli] in the configuration)")
+                } else {
+                    format!("cannot start \"{exe}\": {e}")
+                };
+                rep.error = Some(msg.clone());
+                rep.end(State::Failed);
+                if let Some(id) = task_id {
+                    record_end(&id, kind, Status::Failed, sessions::now(), 0, None, rep, &[], Some(msg));
+                }
+                return;
+            }
+        };
+        rep.state = State::Running;
+        if let Some(mut stdin) = child.stdin.take() {
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(stdin_text.as_bytes());
+            });
+        }
+        let gen = self.gen;
+        // app-server: its driver reads stdout and ends with Eof
+        let mut open = u8::from(app);
+        if let Some(out) = child.stdout.take() {
+            pipe(out, gen, self.tx.clone(), false);
+            open += 1;
+        }
+        if let Some(err) = child.stderr.take() {
+            pipe(err, gen, self.tx.clone(), true);
+            open += 1;
+        }
+        self.phase = Phase::Running(Box::new(Job {
+            gen,
+            entry,
+            kind,
+            child,
+            task_id,
+            started_at: sessions::now(),
+            stderr: VecDeque::new(),
+            result: None,
+            limits: vec![],
+            open_streams: open,
+            exit: None,
+            interrupt: None,
+            declined: false,
+            app,
+            ctl,
+            last_event: Instant::now(),
+            stall_warned: false,
+        }));
+    }
+
+    /// Stall warning: the agent has been silent for a long time. Only tells the user (once per
+    /// silence, in the conversation and, when the window is not focused, by notification); the
+    /// agent keeps running and `Esc` stays the way to stop it. True when a warning was added.
+    pub(super)     fn watchdog(&mut self) -> bool {
+        let (entry, kind, idle) = match &self.phase {
+            Phase::Running(j) if j.exit.is_none() && j.interrupt.is_none() && !j.stall_warned => (j.entry, j.kind, j.last_event.elapsed()),
+            _ => return false,
+        };
+        // waiting for the user's answer is not a stall of the agent
+        if idle < STALL_IDLE || !self.approvals.is_empty() {
+            return false;
+        }
+        let in_tool = self.reply_mut(entry).is_some_and(|r| matches!(r.parts.last(), Some(Part::Tool(t)) if t.result.is_none()));
+        if !stall_due(idle, in_tool) {
+            return false;
+        }
+        if let Phase::Running(j) = &mut self.phase {
+            j.stall_warned = true;
+        }
+        let name = companion::short(kind);
+        let msg = format!(
+            "no output from {name} for {}{} — it may be thinking or stuck; it keeps running (Esc stops it)",
+            secs(idle),
+            if in_tool { " while a tool call runs" } else { "" }
+        );
+        if let Some(rep) = self.reply_mut(entry) {
+            rep.streaming = false;
+            rep.parts.push(Part::Warn(msg));
+        }
+        self.sync(entry);
+        if self.focused == Some(false) {
+            extras::notify("miso", &format!("{name} has been silent for {}", secs(idle)));
+        }
+        true
+    }
+
+    /// Process supervision; true when something changed.
+    pub(super)     fn poll_jobs(&mut self, env: &Env) -> bool {
+        let stalled = self.watchdog();
+        let polled = self.poll_jobs_inner(env);
+        stalled || polled
+    }
+
+    pub(super)     fn poll_jobs_inner(&mut self, env: &Env) -> bool {
+        match &mut self.phase {
+            Phase::Running(job) => {
+                let mut changed = false;
+                if job.exit.is_none() {
+                    if let Ok(Some(st)) = job.child.try_wait() {
+                        job.exit = Some((st, Instant::now()));
+                        changed = true;
+                    }
+                }
+                if job.exit.is_none() && job.interrupt.is_some_and(|t| t.elapsed() > GRACE) {
+                    signal_group(&job.child, libc::SIGKILL);
+                }
+                // a grandchild may keep the pipes open after the CLI exited
+                if job.exit.is_some_and(|(_, at)| job.open_streams == 0 || at.elapsed() > Duration::from_secs(2)) {
+                    self.finish(env);
+                    return true;
+                }
+                changed
+            }
+            Phase::Shell(j) => {
+                if j.exit.is_none() {
+                    if let Ok(Some(st)) = j.child.try_wait() {
+                        j.exit = Some((st, Instant::now()));
+                    }
+                }
+                if !j.exit.is_some_and(|(_, at)| j.open_streams == 0 || at.elapsed() > Duration::from_secs(1)) {
+                    return false;
+                }
+                let Phase::Shell(j) = std::mem::replace(&mut self.phase, Phase::Idle) else { return false };
+                let code = j.exit.and_then(|(s, _)| s.code());
+                let w = self.w();
+                let mut lines: Vec<Line<'static>> = vec![];
+                let all: Vec<&str> = j.output.lines().collect();
+                let skip = all.len().saturating_sub(60);
+                if skip > 0 {
+                    lines.push(Line::styled(format!("  … {skip} line(s) above"), dim()));
+                }
+                for l in &all[skip..] {
+                    lines.extend(prefixed(l, "  ", w, dim()));
+                }
+                lines.push(match (code, j.interrupted) {
+                    (_, true) => Line::styled("  ■ interrupted".to_string(), Style::default().fg(th::warn())),
+                    (Some(0), _) => Line::styled(format!("  ✓ {}", secs(j.started.elapsed())), dim()),
+                    (c, _) => Line::styled(format!("  ✗ code {}", c.map(|c| c.to_string()).unwrap_or("signal".into())), Style::default().fg(th::due())),
+                });
+                self.emit(lines);
+                self.entries.push(Entry::Shell { cmd: j.cmd.clone(), output: j.output.clone(), code });
+                self.persist(env);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(super)     fn finish(&mut self, env: &Env) {
+        self.branch = git_branch(&env.cwd);
+        for r in self.approvals.drain(..) {
+            r.deny("the turn ended before the user answered", false);
+        }
+        let Phase::Running(job) = std::mem::replace(&mut self.phase, Phase::Idle) else { return };
+        let job = *job;
+        let st = job.exit.map(|(s, _)| s);
+        let code = st.and_then(|s| s.code());
+        let stderr_hint = {
+            let tail: Vec<_> = job.stderr.iter().rev().take(3).rev().cloned().collect();
+            if tail.is_empty() {
+                String::new()
+            } else {
+                format!(" — stderr: {}", adapters::short(&tail.join(" | "), 300))
+            }
+        };
+        let (state, error) = if job.declined {
+            (State::Interrupted, Some(format!("stopped: you declined an action. Tell {} what to do instead.", companion::short(job.kind))))
+        } else if job.interrupt.is_some() {
+            (State::Interrupted, Some("interrupted by the user".to_string()))
+        } else if !st.is_some_and(|s| s.success()) {
+            let e = match &job.result {
+                Some((false, Some(d))) => format!("{d}{stderr_hint}"),
+                _ => format!(
+                    "the CLI exited with {}{stderr_hint}",
+                    code.map(|c| format!("code {c}")).unwrap_or("a signal".into())
+                ),
+            };
+            (State::Failed, Some(e))
+        } else {
+            match &job.result {
+                Some((false, d)) => (State::Failed, Some(d.clone().unwrap_or("the agent reported an error".into()))),
+                _ => (State::Done, None),
+            }
+        };
+        let entry = job.entry;
+        let kind = job.kind;
+        let tx = self.tx.clone();
+        let Some(rep) = self.reply_mut(entry) else { return };
+        rep.error = error.clone();
+        rep.stderr = job.stderr.iter().rev().take(4).rev().cloned().collect();
+        rep.streaming = false;
+        rep.end(state);
+        let session = rep.session.clone();
+        let profile = rep.decision.as_ref().map(|d| d.profile.clone());
+        if let Some(before) = rep.snap.clone() {
+            // the end-of-turn snapshot is taken off the UI thread
+            let cwd = env.cwd.clone();
+            std::thread::spawn(move || {
+                let end = snapshot::take(&cwd).ok();
+                let _ = tx.send(Msg::EndSnap(entry, before, end));
+            });
+        }
+        if let Some(id) = &job.task_id {
+            let status = match state {
+                State::Done => Status::Finished,
+                State::Interrupted => Status::Interrupted,
+                _ => Status::Failed,
+            };
+            let dur = rep.elapsed.unwrap_or_default().as_millis() as u64;
+            record_end(id, kind, status, job.started_at, dur, code, rep, &job.limits, error);
+        }
+        let (aside, ctx, took) = (rep.aside, rep.context, rep.elapsed.unwrap_or_default());
+        let ended = match state {
+            State::Done => "finished",
+            State::Interrupted => "stopped",
+            _ => "failed",
+        };
+        if let (Some(id), Some(profile), false) = (session, profile, aside) {
+            let ctx = if ctx.0.is_some() { ctx } else { self.sessions[kind as usize].as_ref().map_or((None, None), |s| s.ctx) };
+            if let Some(w) = ctx.1 {
+                extras::learn_window(kind, profile.model.as_deref(), w);
+            }
+            self.sessions[kind as usize] = Some(AgentSession { id, profile, seen: entry + 1, ctx });
+        }
+        self.sync(entry);
+        self.persist(env);
+        // tell the user, when they are elsewhere
+        if state != State::Interrupted && (self.focused == Some(false) || (self.focused.is_none() && took > Duration::from_secs(30))) {
+            extras::notify("miso", &format!("{} {ended} ({})", companion::short(kind), secs(took)));
+        }
+    }
+
+    pub(super)     fn cancel(&mut self) {
+        // stopping also holds the queued messages: they come back to the input box
+        if !self.queue.is_empty() && self.input.is_empty() {
+            let back: Vec<String> = self.queue.drain(..).collect();
+            self.set_input(&back.join("\n"));
+        }
+        match &mut self.phase {
+            Phase::Idle => {}
+            Phase::Info { .. } => self.phase = Phase::Idle,
+            Phase::Routing { entry, .. } => {
+                let entry = *entry;
+                self.phase = Phase::Idle;
+                if let Some(rep) = self.reply_mut(entry) {
+                    rep.error = Some("routing cancelled".into());
+                    rep.end(State::Interrupted);
+                }
+                self.sync(entry);
+            }
+            Phase::Running(job) => {
+                for r in self.approvals.drain(..) {
+                    r.deny("the user stopped the turn", true);
+                }
+                if job.interrupt.is_none() {
+                    job.interrupt = Some(Instant::now());
+                    // codex stops its turn cleanly when asked; the others get SIGINT
+                    if !job.ctl.as_ref().is_some_and(|c| c.interrupt()) {
+                        signal_group(&job.child, libc::SIGINT);
+                    }
+                }
+            }
+            Phase::Shell(j) => {
+                j.interrupted = true;
+                signal_group(&j.child, libc::SIGINT);
+            }
+        }
+    }
+
+    pub(super)     fn shutdown(&mut self, env: &Env) {
+        match &mut self.phase {
+            Phase::Running(job) => {
+                job.interrupt.get_or_insert_with(Instant::now);
+                signal_group(&job.child, libc::SIGKILL);
+                let st = job.child.wait().ok();
+                job.exit = st.map(|s| (s, Instant::now()));
+                self.finish(env);
+            }
+            Phase::Shell(j) => {
+                signal_group(&j.child, libc::SIGKILL);
+                let _ = j.child.wait();
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(super) fn apply(rep: &mut Reply, ev: AgentEvent) {
+    match ev {
+        AgentEvent::Model(m) => rep.model = Some(m),
+        AgentEvent::Text(t) => {
+            // claude sends the whole message after its deltas: it replaces them
+            if rep.streaming {
+                if let Some(Part::Text(last)) = rep.parts.last_mut() {
+                    *last = t;
+                    rep.streaming = false;
+                    return;
+                }
+            }
+            rep.parts.push(Part::Text(t));
+        }
+        AgentEvent::TextDelta(d) => {
+            match rep.parts.last_mut() {
+                Some(Part::Text(t)) if rep.streaming => t.push_str(&d),
+                _ => rep.parts.push(Part::Text(d)),
+            }
+            rep.streaming = true;
+        }
+        AgentEvent::Tool(t) => {
+            rep.streaming = false;
+            rep.parts.push(Part::Tool(Tool::plain(&t)));
+        }
+        AgentEvent::ToolCall { id, title, input } => {
+            rep.streaming = false;
+            // a retry of a call that never finished (codex: blocked by the sandbox, then run
+            // again once approved) takes its place instead of a second line
+            let retry = rep.parts.iter_mut().rev().find_map(|p| match p {
+                Part::Tool(t) if t.pending() && t.title == title => Some(t),
+                _ => None,
+            });
+            match retry {
+                Some(t) => {
+                    t.id = Some(id);
+                    t.input = input;
+                }
+                None => rep.parts.push(Part::Tool(Tool { id: Some(id), title, result: None, input, diff: vec![] })),
+            }
+        }
+        AgentEvent::ToolResult { id, ok, output } => {
+            let found = rep.parts.iter_mut().rev().find_map(|p| match p {
+                Part::Tool(t) if t.id.as_deref() == Some(id.as_str()) => Some(t),
+                _ => None,
+            });
+            if let Some(t) = found {
+                if ok {
+                    t.diff = match t.name() {
+                        "Edit" | "MultiEdit" | "Write" if !t.input.is_null() => diff::from_claude(t.name(), &t.input),
+                        _ if output.starts_with("@@") || output.contains("\n@@") => diff::from_unified(&output),
+                        _ => vec![],
+                    };
+                }
+                t.result = Some((ok, output));
+            }
+        }
+        AgentEvent::Denials(n) => {
+            // with approvals in miso, a denial is the user's own answer: nothing to add
+            if !rep.asked {
+                rep.streaming = false;
+                rep.parts.push(Part::Blocked(format!("{n} permission request(s) denied: nobody can approve them in headless mode")));
+            }
+        }
+        AgentEvent::Warning(w) => {
+            rep.streaming = false;
+            rep.parts.push(Part::Warn(w));
+        }
+        AgentEvent::Blocked(b) => {
+            rep.streaming = false;
+            rep.parts.push(Part::Blocked(b));
+        }
+        AgentEvent::Usage { input_tokens, output_tokens, cost_usd } => {
+            let add = |a: Option<u64>, b: Option<u64>| match (a, b) {
+                (None, None) => None,
+                (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+            };
+            rep.usage.input_tokens = add(rep.usage.input_tokens, input_tokens);
+            rep.usage.output_tokens = add(rep.usage.output_tokens, output_tokens);
+            if let Some(c) = cost_usd {
+                rep.usage.cost_usd = Some(rep.usage.cost_usd.unwrap_or(0.0) + c);
+            }
+        }
+        AgentEvent::Result { final_text, .. } => {
+            // the final text repeats the streamed message: only used when nothing was shown
+            if let Some(t) = final_text.filter(|t| !t.trim().is_empty()) {
+                if !rep.parts.iter().any(|p| matches!(p, Part::Text(_))) {
+                    rep.parts.push(Part::Text(t));
+                }
+            }
+        }
+        AgentEvent::Plan(p) => rep.plan = p,
+        AgentEvent::Context { used, window } => {
+            if used.is_some() {
+                rep.context.0 = used;
+            }
+            if window.is_some() {
+                rep.context.1 = window;
+            }
+        }
+        AgentEvent::Session(_) | AgentEvent::RateLimits(_) => {}
+    }
+}
+
+pub(super) fn pipe(r: impl std::io::Read + Send + 'static, gen: u64, tx: Sender<Msg>, err: bool) {
+    std::thread::spawn(move || {
+        let mut rd = BufReader::new(r);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match rd.read_until(b'\n', &mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let l = String::from_utf8_lossy(&buf).trim_end_matches(['\n', '\r']).to_string();
+                    if tx.send(if err { Msg::Err(gen, l) } else { Msg::Out(gen, l) }).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = tx.send(Msg::Eof(gen));
+    });
+}
+
+pub(super) fn signal_group(child: &Child, sig: libc::c_int) {
+    let pid = child.id() as libc::pid_t;
+    // SAFETY: plain kill(2) on the process group created for this child.
+    unsafe {
+        libc::kill(-pid, sig);
+    }
+}
+
+pub(super) fn record_start(env: &Env, d: &Decision, resume: Option<String>) -> Option<String> {
+    let mut store = Store::open(&sessions::default_dir()).ok()?;
+    let rec = DecisionRecord {
+        source: d.source.clone(),
+        reason: d.reason.clone(),
+        selector_usage: d.selector_usage.clone(),
+        selector_called: d.selector_called,
+    };
+    let id = store.create_task(&env.project, d.profile.clone(), rec);
+    if let Some(t) = store.task_mut(&id) {
+        t.status = Status::Running;
+        t.native_session_id = resume;
+    }
+    store.save().ok()?;
+    Some(id)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn record_end(
+    task_id: &str,
+    kind: AgentKind,
+    status: Status,
+    started_at: u64,
+    duration_ms: u64,
+    exit_code: Option<i32>,
+    rep: &Reply,
+    limits: &[LimitWindow],
+    error: Option<String>,
+) {
+    let Ok(mut store) = Store::open(&sessions::default_dir()) else { return };
+    if let Some(t) = store.task_mut(task_id) {
+        t.status = status;
+        t.updated_at = sessions::now();
+        if rep.session.is_some() {
+            t.native_session_id = rep.session.clone();
+        }
+        let text = rep.text();
+        t.runs.push(RunRecord {
+            kind: "chat".into(),
+            started_at,
+            duration_ms,
+            status,
+            exit_code,
+            usage: rep.usage.clone(),
+            summary: (!text.is_empty()).then(|| adapters::short(&text, 300)),
+            blockers: rep.parts.iter().filter_map(|p| if let Part::Blocked(b) = p { Some(b.clone()) } else { None }).collect(),
+            error,
+            model: rep.model.clone(),
+        });
+    }
+    store.record_limits(&kind.to_string(), limits);
+    let _ = store.save();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stall_warning_waits_longer_during_a_tool_call() {
+        let secs = Duration::from_secs;
+        assert!(!stall_due(secs(299), false));
+        assert!(stall_due(secs(300), false));
+        assert!(!stall_due(secs(600), true));
+        assert!(stall_due(secs(900), true));
+    }
+
+    #[test]
+    fn deltas_then_full_message_do_not_duplicate() {
+        let mut r = Reply::new();
+        apply(&mut r, AgentEvent::TextDelta("Hel".into()));
+        apply(&mut r, AgentEvent::TextDelta("lo".into()));
+        apply(&mut r, AgentEvent::Text("Hello".into()));
+        apply(&mut r, AgentEvent::Tool("Bash ls".into()));
+        apply(&mut r, AgentEvent::TextDelta("End".into()));
+        apply(&mut r, AgentEvent::Text("End.".into()));
+        assert_eq!(r.parts, [Part::Text("Hello".into()), Part::Tool(Tool::plain("Bash ls")), Part::Text("End.".into())]);
+        // a result attaches to its call
+        let mut r = Reply::new();
+        apply(&mut r, AgentEvent::ToolCall { id: "a".into(), title: "Bash ls".into(), input: serde_json::Value::Null });
+        apply(&mut r, AgentEvent::ToolCall { id: "b".into(), title: "Bash pwd".into(), input: serde_json::Value::Null });
+        apply(&mut r, AgentEvent::ToolResult { id: "a".into(), ok: false, output: "nope".into() });
+        assert!(matches!(&r.parts[0], Part::Tool(t) if t.result == Some((false, "nope".into()))));
+        assert!(matches!(&r.parts[1], Part::Tool(t) if t.pending()));
+        // agy: deltas only, final text not repeated
+        let mut r = Reply::new();
+        apply(&mut r, AgentEvent::TextDelta("OK".into()));
+        apply(&mut r, AgentEvent::Result { ok: true, detail: None, final_text: Some("OK".into()) });
+        assert_eq!(r.parts, [Part::Text("OK".into())]);
+    }
+}
