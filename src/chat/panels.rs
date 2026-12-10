@@ -1,6 +1,98 @@
 use super::*;
 
 impl Chat {
+    /// Open the agent panel: Auto and the installed agents, on the project's last choice.
+    pub(super) fn open_agent_picker(&mut self, env: &Env) {
+        let last = agentpick::load_last(&env.project);
+        self.agent_pick = Some(agentpick::build(|a| registry::resolve_exe(env.cfg.cli.for_agent(a)).is_some(), last));
+        let known = self.quotas.lock().map(|g| g.is_some()).unwrap_or(true);
+        if !known {
+            // remaining quotas arrive later and show on the next redraw
+            let (q, cfg) = (self.quotas.clone(), env.cfg.clone());
+            std::thread::spawn(move || {
+                let qs = crate::limits::gather(&cfg, &[AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity]);
+                if let Ok(mut g) = q.lock() {
+                    *g = Some(qs);
+                }
+            });
+        }
+    }
+
+    /// Keep the choice as this project's default for the next conversation.
+    pub(super) fn remember(&mut self, env: &Env, choice: Option<(AgentKind, Option<String>, Option<String>)>) {
+        let last = choice.map(|(a, model, effort)| agentpick::Last { agent: a.to_string(), model, effort });
+        agentpick::save_last(&env.project, last.as_ref());
+    }
+
+    pub(super) fn agent_pick_key(&mut self, k: &KeyEvent, env: &Env) {
+        let Some(done) = self.agent_pick.as_mut().and_then(|ap| ap.key(k)) else { return };
+        if let agentpick::Outcome::Models(a) = &done {
+            let a = *a;
+            let last = self.agent_pick.as_ref().and_then(|ap| ap.last.clone()).filter(|l| l.agent() == Some(a));
+            let cur = modelpick::Current { agent: a, model: last.as_ref().and_then(|l| l.model.clone()), effort: last.and_then(|l| l.effort) };
+            match self.catalog() {
+                Some(cat) => {
+                    self.agent_pick = None;
+                    self.picker_flow = true;
+                    self.model_pick = Some(modelpick::build(&cat, &env.cfg.profiles, Some(&cur)));
+                }
+                None => self.flash = Some(("model list still loading: try again in a moment".into(), false)),
+            }
+            return;
+        }
+        self.agent_pick = None;
+        match &done {
+            agentpick::Outcome::Use(a, m, e) => self.remember(env, Some((*a, Some(m.clone()), e.clone()))),
+            _ => self.remember(env, None),
+        }
+        if let Some(sw) = done.switch() {
+            // Auto only needs saying when something was forced or locked before
+            if matches!(sw, Switch::Auto) && self.profile.is_none() && self.triplet.is_none() && self.lock.is_none() {
+                return;
+            }
+            self.lock = None;
+            self.request_switch(env, sw);
+        }
+    }
+
+    /// `miso --agent <agent[/model[/effort]]>`: the same override as `/model`, no panel.
+    pub(super) fn start_with(&mut self, env: &Env, spec: &str) {
+        let mut parts = spec.splitn(3, '/');
+        let agent = parts.next().unwrap_or("");
+        let (model, effort) = (parts.next().map(String::from), parts.next().map(String::from));
+        let fail = |c: &mut Chat, msg: String| {
+            c.flash = Some((msg, true));
+            if env.cfg.chat.picker {
+                c.open_agent_picker(env);
+            }
+        };
+        if agent == "auto" {
+            return;
+        }
+        let Some(a) = AgentKind::parse(agent) else { return fail(self, format!("--agent {agent}: unknown agent (claude | codex | agy)")) };
+        if registry::resolve_exe(env.cfg.cli.for_agent(a)).is_none() {
+            return fail(self, format!("--agent {agent}: {} is not installed", agents_text(&[a])));
+        }
+        match model {
+            Some(m) => {
+                self.remember(env, Some((a, Some(m.clone()), effort.clone())));
+                self.apply_switch(env, Switch::Triplet(a, m, effort, String::new()));
+            }
+            None => {
+                // no model given: the reference profile when it belongs to this agent, else the first one
+                let enabled = |p: &&Profile| p.enabled && p.agent == a;
+                let pick = env.cfg.profiles.iter().position(|p| p.id == env.cfg.reference && enabled(&p)).or_else(|| env.cfg.profiles.iter().position(|p| enabled(&p)));
+                match pick {
+                    Some(i) => {
+                        self.remember(env, Some((a, env.cfg.profiles[i].model.clone(), env.cfg.profiles[i].effort.clone())));
+                        self.apply_switch(env, Switch::Profile(i));
+                    }
+                    None => fail(self, format!("--agent {agent}: no enabled profile for it; give agent/model[/effort]")),
+                }
+            }
+        }
+    }
+
     pub(super)     fn agent_running(&self) -> String {
         match &self.phase {
             Phase::Running(j) => companion::short(j.kind).to_string(),

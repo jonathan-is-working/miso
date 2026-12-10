@@ -379,6 +379,12 @@ pub(super) struct Chat {
     pub(super) after_compact: Option<Switch>,
     /// `/model`: the model menu.
     pub(super) model_pick: Option<modelpick::ModelPick>,
+    /// The startup / `/agent` panel.
+    pub(super) agent_pick: Option<agentpick::AgentPick>,
+    /// The model menu was opened from the agent panel: its choice is remembered.
+    pub(super) picker_flow: bool,
+    /// Remaining quotas, read in the background when the agent panel opens.
+    pub(super) quotas: std::sync::Arc<std::sync::Mutex<Option<Vec<crate::quotas::AgentQuota>>>>,
     /// the conversation scrolled back, full screen (mouse wheel, PgUp)
     pub(super) hist: Option<history::History>,
     /// the message being sent, as typed (large pastes still as markers)

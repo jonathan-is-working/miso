@@ -251,6 +251,7 @@ impl Chat {
                 }
                 self.info(l);
             }
+            "agent" => self.open_agent_picker(env),
             "model" => {
                 if arg.is_empty() {
                     // the model menu, as in Claude Code's /model

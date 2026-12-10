@@ -10,6 +10,7 @@
 //! input box, completion popups and the reply being streamed live at the bottom.
 //! Input: `/` commands and skills, `$` skills, `@` files, `!` shell commands.
 
+mod agentpick;
 pub mod approve;
 mod browser;
 mod codex_app;
@@ -81,6 +82,8 @@ pub struct Env {
     pub project: String,
     /// Conversation to reopen at start ("last" = most recent of the project).
     pub resume: Option<String>,
+    /// `--agent`: start on this choice (`agent` or `agent/model[/effort]`) without the picker.
+    pub agent: Option<String>,
 }
 
 // ───────────────────────── model ─────────────────────────
@@ -236,6 +239,9 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
         switch_ask: None,
         after_compact: None,
         model_pick: None,
+        agent_pick: None,
+        picker_flow: false,
+        quotas: std::sync::Arc::new(std::sync::Mutex::new(None)),
         hist: None,
         display_once: None,
         verb_seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() as u64 ^ d.as_secs()).unwrap_or(0),
@@ -282,6 +288,10 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
     }
     if let Some(id) = &env.resume {
         c.resume(env, id);
+    } else if let Some(spec) = &env.agent {
+        c.start_with(env, spec);
+    } else if env.cfg.chat.picker {
+        c.open_agent_picker(env);
     }
     let mut dirty = true;
     let mut tick = Instant::now();
@@ -377,7 +387,7 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
             dirty = true;
         }
         let busy = !matches!(c.phase, Phase::Idle);
-        let every = if busy { 100 } else if c.buddy_on && c.header.is_some() { 200 } else { u64::MAX };
+        let every = if busy { 100 } else if (c.buddy_on && c.header.is_some()) || c.agent_pick.is_some() { 200 } else { u64::MAX };
         if alt.is_none() && (dirty || tick.elapsed() > Duration::from_millis(every)) {
             c.paint_header(terminal, env);
             terminal.draw(|f| draw(f, &c, env)).map_err(|e| e.to_string())?;

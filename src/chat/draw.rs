@@ -62,6 +62,10 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
         let inner = block.inner(rect);
         f.render_widget(block, rect);
         f.render_widget(Paragraph::new(lines), inner);
+    } else if let Some(ap) = &c.agent_pick {
+        let cat = c.catalog.lock().ok();
+        let qs = c.quotas.lock().ok();
+        live_lines = agentpick::lines(ap, cat.as_deref().and_then(|g| g.as_ref()), qs.as_deref().and_then(|g| g.as_deref()), width);
     } else if let Some(sp) = &c.status_pick {
         live_lines = status_pick_lines(sp, live.height as usize);
     } else if let Some(mp) = &c.model_pick {
@@ -348,7 +352,7 @@ pub(super) fn status_text(c: &Chat, env: &Env, items: &[String]) -> (String, Str
         let v = match it.as_str() {
             "folder" => Some(std::path::Path::new(&env.project).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(env.project.clone())),
             "branch" => c.branch.clone(),
-            "model" => Some(match (&c.lock, c.forced_label(env)) {
+            "model" => Some(match (&c.lock, c.mode_text(env)) {
                 (_, Some(f)) => f,
                 (Some((a, m)), None) => format!("locked {}", family_label(*a, m.as_deref())),
                 (None, None) => "auto".into(),

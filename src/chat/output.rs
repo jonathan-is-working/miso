@@ -9,6 +9,23 @@ impl Chat {
         self.profile.map(|i| env.cfg.profiles[i].id.clone())
     }
 
+    /// The routing mode for the status line: "agent: codex · gpt-x · high" when forced.
+    pub(super) fn mode_text(&self, env: &Env) -> Option<String> {
+        let (a, m, e) = match (&self.triplet, self.profile) {
+            (Some((a, m, e)), _) => (*a, Some(m.clone()), e.clone()),
+            (None, Some(i)) => {
+                let p = &env.cfg.profiles[i];
+                (p.agent, p.model.clone(), p.effort.clone())
+            }
+            _ => return None,
+        };
+        let mut s = format!("agent: {}", agents_text(&[a]));
+        for part in [m, e].into_iter().flatten() {
+            s.push_str(&format!(" · {part}"));
+        }
+        Some(s)
+    }
+
     pub(super)     fn forced_agent(&self, env: &Env) -> Option<AgentKind> {
         self.triplet.as_ref().map(|t| t.0).or(self.profile.map(|i| env.cfg.profiles[i].agent))
     }

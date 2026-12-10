@@ -37,6 +37,9 @@ struct Cli {
     /// Resume a saved conversation (id from `miso sessions`; without a value: the project's most recent)
     #[arg(short = 'r', long, num_args = 0..=1, default_missing_value = "last")]
     resume: Option<String>,
+    /// Start the conversation on an agent, `agent` or `agent/model[/effort]`, without the picker
+    #[arg(long)]
+    agent: Option<String>,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -202,7 +205,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
                 return Err("interactive mode needs a terminal; use `miso run \"…\"` otherwise (see `miso --help`)".into());
             }
             let cfg = load_cfg()?;
-            chat::run(chat::Env { cfg, cwd: cwd.clone(), project, resume: cli.resume.clone() })?;
+            chat::run(chat::Env { cfg, cwd: cwd.clone(), project, resume: cli.resume.clone(), agent: cli.agent.clone() })?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Cmd::Models { refresh }) => {
@@ -239,7 +242,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             let picked = chat::browse_sessions(&project)?;
             if let Some(id) = picked {
                 let cfg = load_cfg()?;
-                chat::run(chat::Env { cfg, cwd: cwd.clone(), project, resume: Some(id) })?;
+                chat::run(chat::Env { cfg, cwd: cwd.clone(), project, resume: Some(id), agent: None })?;
             }
             Ok(ExitCode::SUCCESS)
         }
