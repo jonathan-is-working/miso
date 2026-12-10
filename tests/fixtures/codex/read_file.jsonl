@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"01a26087-2e22-79f1-98e8-a144da612b8a"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll read `hello.txt`.\n"}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'head -n 1 hello.txt'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'head -n 1 hello.txt'","aggregated_output":"banana split is the content\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"banana"}}
+{"type":"turn.completed","usage":{"input_tokens":41655,"cached_input_tokens":20608,"cache_write_input_tokens":0,"output_tokens":52,"reasoning_output_tokens":0}}

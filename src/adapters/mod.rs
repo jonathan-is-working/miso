@@ -5,6 +5,8 @@
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
+#[cfg(test)]
+mod replay;
 
 use crate::registry::{AgentKind, Profile};
 use std::process::Command;
