@@ -54,7 +54,7 @@ impl Chat {
         let c = store::SavedChat {
             id,
             project: env.project.clone(),
-            cwd: env.cwd.display().to_string(),
+            cwd: self.cwd(env).display().to_string(),
             created_at: self.created_at,
             updated_at: sessions::now(),
             title: adapters::short(self.title.as_deref().unwrap_or(title.trim()), 100),
@@ -115,7 +115,17 @@ impl Chat {
                 return;
             }
         };
-        let same_dir = c.cwd == env.cwd.display().to_string();
+        // a conversation saved in a worktree reopens there while it exists
+        let mut notice = None;
+        match worktree::reopen(&c.cwd, &env.cwd, &worktree::worktrees_dir()) {
+            worktree::Reopen::Worktree(p) => self.set_work(env, worktree::open(&p)),
+            worktree::Reopen::Missing(p) => {
+                self.set_work(env, None);
+                notice = Some(format!("─── the worktree {} no longer exists: back in {} ───", tilde(&p), tilde(&env.cwd)));
+            }
+            worktree::Reopen::Here => self.set_work(env, None),
+        }
+        let same_dir = c.cwd == self.cwd(env).display().to_string();
         self.entries = c
             .entries
             .iter()
@@ -178,6 +188,12 @@ impl Chat {
             },
             Style::default().fg(if same_dir { th::accent() } else { th::warn() }),
         ));
+        if let Some(n) = notice {
+            out.push(Line::styled(n, Style::default().fg(th::warn())));
+        }
+        if let Some(w) = &self.work {
+            out.push(Line::styled(format!("─── worktree {} · branch {} ───", tilde(&w.dir), w.branch), Style::default().fg(th::accent())));
+        }
         self.emit(out);
     }
 
@@ -262,7 +278,7 @@ impl Chat {
         let id = s.id.clone();
         leave_term(terminal);
         println!("── miso: {kind} session {id} in its native TUI. Quit it to come back to the conversation. ──");
-        let r = std::process::Command::new(&exe).args(&args).current_dir(&env.cwd).status();
+        let r = std::process::Command::new(&exe).args(&args).current_dir(self.cwd(env)).status();
         match init_term() {
             Ok(t) => {
                 *terminal = t;

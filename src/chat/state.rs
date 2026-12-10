@@ -383,6 +383,12 @@ pub(super) struct Chat {
     pub(super) model_pick: Option<modelpick::ModelPick>,
     /// The startup / `/agent` panel.
     pub(super) agent_pick: Option<agentpick::AgentPick>,
+    /// The conversation's git worktree, if it runs in one (`/worktree`).
+    pub(super) work: Option<worktree::Wt>,
+    /// The worktree question waits for the agent panel to close.
+    pub(super) wt_pending: bool,
+    /// The worktree question (`chat.worktree = "ask"`): selected answer.
+    pub(super) wt_ask: Option<usize>,
     /// The model menu was opened from the agent panel: its choice is remembered.
     pub(super) picker_flow: bool,
     /// Remaining quotas, read in the background when the agent panel opens.

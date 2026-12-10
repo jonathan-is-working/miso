@@ -26,6 +26,7 @@ mod modelpick;
 mod snapshot;
 pub mod store;
 mod vim;
+mod worktree;
 mod commands;
 mod draw;
 mod input;
@@ -84,6 +85,8 @@ pub struct Env {
     pub resume: Option<String>,
     /// `--agent`: start on this choice (`agent` or `agent/model[/effort]`) without the picker.
     pub agent: Option<String>,
+    /// `--worktree`: run a new conversation in its own git worktree.
+    pub worktree: bool,
 }
 
 // ───────────────────────── model ─────────────────────────
@@ -165,6 +168,9 @@ pub fn run(env: Env) -> Result<(), String> {
     let res = main_loop(&mut terminal, &env);
     leave_term(&mut terminal);
     let _ = std::fs::remove_file(approve::socket_path());
+    if let Some(n) = worktree::take_quit_note() {
+        println!("{n}");
+    }
     res
 }
 
@@ -241,6 +247,9 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
         after_compact: None,
         model_pick: None,
         agent_pick: None,
+        work: None,
+        wt_pending: false,
+        wt_ask: None,
         picker_flow: false,
         quotas: std::sync::Arc::new(std::sync::Mutex::new(None)),
         hist: None,
@@ -289,10 +298,13 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
     }
     if let Some(id) = &env.resume {
         c.resume(env, id);
-    } else if let Some(spec) = &env.agent {
-        c.start_with(env, spec);
-    } else if env.cfg.chat.picker {
-        c.open_agent_picker(env);
+    } else {
+        if let Some(spec) = &env.agent {
+            c.start_with(env, spec);
+        } else if env.cfg.chat.picker {
+            c.open_agent_picker(env);
+        }
+        c.worktree_start(env);
     }
     let mut dirty = true;
     let mut tick = Instant::now();
@@ -370,6 +382,10 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
                 c.fill = None;
                 c.header = None;
             }
+        }
+        if c.wt_pending && c.agent_pick.is_none() && c.model_pick.is_none() && c.trust_ask.is_none() {
+            c.wt_pending = false;
+            c.wt_ask = Some(0);
         }
         if c.wipe && alt.is_none() {
             c.wipe = false;

@@ -112,7 +112,7 @@ impl Chat {
                             _ => {}
                         }
                     }
-                    let root = format!("{}/", env.cwd.display());
+                    let root = format!("{}/", self.cwd(env).display());
                     if let Some(rep) = self.reply_mut(entry) {
                         if rep.session.is_none() {
                             rep.session = session;
@@ -178,12 +178,12 @@ impl Chat {
         }
         let (excerpt, handed) = handoff(&self.entries[from..entry], budget);
         let takes_over = handed > 0 || !had_session;
-        let files = if handed > 0 { changed_since(&env.cwd, &self.entries[from..entry]) } else { vec![] };
+        let files = if handed > 0 { changed_since(&self.cwd(env), &self.entries[from..entry]) } else { vec![] };
         let (excerpt, handed) = handover(state.as_deref().filter(|_| takes_over), &files, &excerpt, handed);
         let mut prompt = build_prompt(&user, skill.as_ref(), kind, &excerpt, handed, had_session);
         if !had_session && !aside {
             // first message of this agent in the conversation: its session keeps the rules
-            let dir = ensure_work_dir(&env.cwd, &env.cfg.chat.work_dir);
+            let dir = ensure_work_dir(&self.cwd(env), &env.cfg.chat.work_dir);
             prompt = with_note(&prompt, &work_dir_note(&dir), skill.is_some());
             if let Some(p) = state_path.as_ref().filter(|_| !read_only) {
                 prompt = with_note(&prompt, &state_rule(p), skill.is_some());
@@ -260,6 +260,7 @@ impl Chat {
         } else {
             prompt.clone()
         };
+        let work_cwd = self.cwd(env);
         let exe = env.cfg.cli.for_agent(kind).to_string();
         let adapter = adapters::for_agent(kind);
         let launch = adapters::Launch { exe: &exe, profile: &profile, prompt: &prompt, resume: resume.as_deref() };
@@ -268,7 +269,7 @@ impl Chat {
             // the user may take a while to answer
             cmd.env("MCP_TOOL_TIMEOUT", "86400000");
         }
-        cmd.current_dir(&env.cwd)
+        cmd.current_dir(&work_cwd)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .stdin(if adapter.prompt_on_stdin() { Stdio::piped() } else { Stdio::null() })
@@ -281,7 +282,7 @@ impl Chat {
             codex_app::spawn(
                 codex_app::Launch {
                     exe: &exe,
-                    cwd: &env.cwd,
+                    cwd: &work_cwd,
                     prompt: prompt.clone(),
                     model: profile.model.clone(),
                     effort: profile.effort.clone(),
@@ -459,7 +460,7 @@ impl Chat {
     }
 
     pub(super)     fn finish(&mut self, env: &Env) {
-        self.branch = git_branch(&env.cwd);
+        self.branch = git_branch(&self.cwd(env));
         for r in self.approvals.drain(..) {
             r.deny("the turn ended before the user answered", false);
         }
@@ -497,6 +498,7 @@ impl Chat {
         let entry = job.entry;
         let kind = job.kind;
         let tx = self.tx.clone();
+        let work_cwd = self.cwd(env);
         let Some(rep) = self.reply_mut(entry) else { return };
         rep.error = error.clone();
         rep.stderr = job.stderr.iter().rev().take(4).rev().cloned().collect();
@@ -506,7 +508,7 @@ impl Chat {
         let profile = rep.decision.as_ref().map(|d| d.profile.clone());
         if let Some(before) = rep.snap.clone() {
             // the end-of-turn snapshot is taken off the UI thread
-            let cwd = env.cwd.clone();
+            let cwd = work_cwd.clone();
             std::thread::spawn(move || {
                 let end = snapshot::take(&cwd).ok();
                 let _ = tx.send(Msg::EndSnap(entry, before, end));
@@ -594,6 +596,7 @@ impl Chat {
             }
             _ => {}
         }
+        self.record_quit_note();
     }
 }
 

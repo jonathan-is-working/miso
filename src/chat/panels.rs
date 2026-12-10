@@ -289,7 +289,7 @@ impl Chat {
 
     /// Task state file of this conversation: `<work_dir>/state/<conversation id>.md`.
     pub(super)     fn state_path(&mut self, env: &Env) -> PathBuf {
-        let dir = ensure_work_dir(&env.cwd, &env.cfg.chat.work_dir).join("state");
+        let dir = ensure_work_dir(&self.cwd(env), &env.cfg.chat.work_dir).join("state");
         let _ = std::fs::create_dir_all(&dir);
         let id = self.chat_id.get_or_insert_with(store::new_id).clone();
         dir.join(format!("{id}.md"))

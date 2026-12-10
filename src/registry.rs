@@ -255,6 +255,10 @@ pub struct ChatConfig {
     /// Ask which agent to use when a new conversation opens (`/agent` reopens the panel).
     #[serde(default = "d_true")]
     pub picker: bool,
+    /// Run each new conversation in its own git worktree (branch `miso/<id>`): "off", "ask"
+    /// (a yes/no at start) or "always". Only inside a git repository.
+    #[serde(default = "d_worktree")]
+    pub worktree: String,
 }
 
 impl Default for ChatConfig {
@@ -271,8 +275,13 @@ impl Default for ChatConfig {
             add_dirs: vec![],
             network: false,
             picker: true,
+            worktree: d_worktree(),
         }
     }
+}
+
+fn d_worktree() -> String {
+    "off".into()
 }
 
 fn d_sticky_min_pct() -> f64 {
@@ -381,6 +390,9 @@ impl Config {
         let wd = std::path::Path::new(&self.chat.work_dir);
         if self.chat.work_dir.is_empty() || wd.is_absolute() || wd.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
             return Err("chat.work_dir: a path relative to the current directory, without \"..\"".into());
+        }
+        if !matches!(self.chat.worktree.as_str(), "off" | "ask" | "always") {
+            return Err(format!("chat.worktree \"{}\": expected off | ask | always", self.chat.worktree));
         }
         if !matches!(self.chat.permissions.as_str(), "read" | "edits" | "auto" | "all") {
             return Err(format!("chat.permissions \"{}\": expected read | edits | auto | all", self.chat.permissions));

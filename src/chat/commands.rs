@@ -142,7 +142,7 @@ impl Chat {
         let entry = self.entries.len() - 1;
         self.gen += 1;
         let gen = self.gen;
-        let (cwd, tx) = (env.cwd.clone(), self.tx.clone());
+        let (cwd, tx) = (self.cwd(env), self.tx.clone());
         std::thread::spawn(move || {
             // the snapshot for /undo is taken while the selector thinks
             let snap = if snap { snapshot::take(&cwd).ok() } else { None };
@@ -162,7 +162,7 @@ impl Chat {
         ]);
         let spawned = std::process::Command::new("sh")
             .args(["-c", cmd])
-            .current_dir(&env.cwd)
+            .current_dir(self.cwd(env))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -252,6 +252,7 @@ impl Chat {
                 self.info(l);
             }
             "agent" => self.open_agent_picker(env),
+            "worktree" => self.worktree_cmd(env, arg),
             "model" => {
                 if arg.is_empty() {
                     // the model menu, as in Claude Code's /model
@@ -432,7 +433,9 @@ impl Chat {
                 self.title = None;
                 self.redo.clear();
                 self.undo_note = false;
+                self.set_work(env, None);
                 self.emit(vec![Line::raw(""), Line::styled(format!("─── new conversation {}", "─".repeat(30)), dim())]);
+                self.worktree_start(env);
             }
             "status" => {
                 let sel = env
@@ -442,7 +445,7 @@ impl Chat {
                     .map(|s| if s.provider == "cli" { s.chain.iter().map(|a| a.label()).collect::<Vec<_>>().join(" → ") } else { s.provider.clone() })
                     .unwrap_or("none".into());
                 let mut l = vec![
-                    kv("directory", &env.cwd.display().to_string()),
+                    kv("directory", &self.cwd(env).display().to_string()),
                     kv("model", &self.forced_label(env).unwrap_or("auto".into())),
                     kv("permissions", permissions_text(&self.permissions)),
                     kv("selector", &sel),
@@ -478,7 +481,7 @@ impl Chat {
                 let git = |args: &[&str]| {
                     std::process::Command::new("git")
                         .args(args)
-                        .current_dir(&env.cwd)
+                        .current_dir(self.cwd(env))
                         .output()
                         .map(|o| String::from_utf8_lossy(if o.status.success() { &o.stdout } else { &o.stderr }).to_string())
                         .unwrap_or_else(|e| e.to_string())
@@ -623,7 +626,7 @@ impl Chat {
             "undo" => return self.guard_idle_then(env, |c, env| c.undo(env, arg.trim() == "all"), "undo"),
             "redo" => return self.guard_idle_then(env, Self::redo_last, "redo"),
             "review" => {
-                if snapshot::root(&env.cwd).is_none() {
+                if snapshot::root(&self.cwd(env)).is_none() {
                     self.info(vec![Line::styled("  /review needs a git repository", Style::default().fg(th::due()))]);
                     return Act::None;
                 }
@@ -703,7 +706,7 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
                     self.info(l);
                     return Act::None;
                 }
-                let p = expand_home(arg.trim_matches(['\'', '"']), &env.cwd);
+                let p = expand_home(arg.trim_matches(['\'', '"']), &self.cwd(env));
                 match p.canonicalize() {
                     Ok(d) if d.is_dir() => {
                         self.info(vec![Line::styled(format!("  agents may also work in {} (claude, codex and agy, this conversation)", d.display()), Style::default().fg(th::ok()))]);
@@ -781,11 +784,11 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
             _ => None,
         });
         let Some((i, snap, snap_end)) = last else {
-            let why = if snapshot::root(&env.cwd).is_none() { "not a git repository: no snapshots" } else { "no turn to undo (read-only turns change nothing)" };
+            let why = if snapshot::root(&self.cwd(env)).is_none() { "not a git repository: no snapshots" } else { "no turn to undo (read-only turns change nothing)" };
             self.info(vec![Line::styled(format!("  {why}"), dim())]);
             return;
         };
-        let now = match snapshot::take(&env.cwd) {
+        let now = match snapshot::take(&self.cwd(env)) {
             Ok(c) => c,
             Err(e) => return self.info(vec![Line::styled(format!("  /undo: {e}"), warn)]),
         };
@@ -793,8 +796,8 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
         // user edited since is kept; without it (turn still ending, older conversation) the
         // whole tree goes back as it was before the turn
         let done = match &snap_end {
-            Some(end) => snapshot::restore_turn(&env.cwd, &snap, end, all),
-            None => snapshot::restore(&env.cwd, &snap).map(|files| snapshot::Undone { files, kept: vec![] }),
+            Some(end) => snapshot::restore_turn(&self.cwd(env), &snap, end, all),
+            None => snapshot::restore(&self.cwd(env), &snap).map(|files| snapshot::Undone { files, kept: vec![] }),
         };
         match done.map(|u| (u.files, u.kept)) {
             Ok((files, kept)) => {
@@ -828,7 +831,7 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
             self.info(vec![Line::styled("  nothing to redo", dim())]);
             return;
         };
-        match snapshot::restore(&env.cwd, &snap) {
+        match snapshot::restore(&self.cwd(env), &snap) {
             Ok(files) => {
                 if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(i) {
                     reply.undone = false;
@@ -855,7 +858,7 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
         };
         let (kind, id, profile) = (s.profile.agent, s.id.clone(), s.profile.clone());
         let exe = env.cfg.cli.for_agent(kind).to_string();
-        let (cwd, focus) = (env.cwd.clone(), focus.to_string());
+        let (cwd, focus) = (self.cwd(env), focus.to_string());
         let codex_cfg = codex_app::config_pairs(&profile.extra_args);
         if !adapters::for_agent(kind).capabilities().compact {
             self.info(vec![Line::styled(format!("  {kind} cannot compact a session in headless mode"), dim())]);
@@ -910,7 +913,7 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
         }
         let title = self.title.clone().unwrap_or_else(|| turns[0].user.lines().next().map(|l| adapters::short(l, 80)).unwrap_or_default());
         let name = if arg.is_empty() { format!("sr-{}.md", self.chat_id.clone().unwrap_or_else(|| sessions::now().to_string())) } else { arg.to_string() };
-        let path = env.cwd.join(name);
+        let path = self.cwd(env).join(name);
         match std::fs::write(&path, extras::markdown(&title, &env.project, &turns)) {
             Ok(()) => self.info(vec![Line::styled(format!("  conversation saved to {}", path.display()), Style::default().fg(th::ok()))]),
             Err(e) => self.info(vec![Line::styled(format!("  cannot write {}: {e}", path.display()), Style::default().fg(th::due()))]),

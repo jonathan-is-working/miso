@@ -62,6 +62,15 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
         let inner = block.inner(rect);
         f.render_widget(block, rect);
         f.render_widget(Paragraph::new(lines), inner);
+    } else if let Some(sel) = c.wt_ask {
+        let lines = worktree::ask_lines(sel, width.saturating_sub(4));
+        let h = (lines.len() as u16 + 2).min(live.height);
+        let rect = Rect { y: live.y + live.height - h, height: h, ..live };
+        let title = Span::styled(" Run this conversation in its own git worktree? ", Style::default().fg(th::warn()).add_modifier(Modifier::BOLD));
+        let block = Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(th::warn())).title(title);
+        let inner = block.inner(rect);
+        f.render_widget(block, rect);
+        f.render_widget(Paragraph::new(lines), inner);
     } else if let Some(ap) = &c.agent_pick {
         let cat = c.catalog.lock().ok();
         let qs = c.quotas.lock().ok();
