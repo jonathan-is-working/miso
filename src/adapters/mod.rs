@@ -69,7 +69,39 @@ pub struct Launch<'a> {
     pub resume: Option<&'a str>,
 }
 
+/// What a CLI can do, declared by its adapter. The rest of the code reads this instead of
+/// testing the agent's name. Argv building and output parsing stay per agent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Capabilities {
+    /// Levels of `chat.permissions` the CLI enforces natively in headless mode (see
+    /// `resolve_level` for the others).
+    pub permission_levels: &'static [&'static str],
+    /// A tool approval can be asked to the user during a chat turn (claude: `miso __approve`
+    /// MCP permission tool; codex: `codex app-server`).
+    pub live_approvals: bool,
+    /// Runs through a JSON-RPC app server (`codex app-server`) when `chat.codex_app_server` is on.
+    pub app_server: bool,
+    /// A message can be injected into the running turn.
+    pub steer: bool,
+    /// The running turn can be stopped cleanly (the CLI reports it as interrupted).
+    pub interrupt: bool,
+    /// A native session can be resumed headless.
+    pub resume: bool,
+    /// The CLI accepts a session id chosen by miso (interactive mode).
+    pub choose_session_id: bool,
+    /// `--effort` / reasoning effort is a setting of the CLI.
+    pub efforts: bool,
+    /// Quota windows come in the CLI's own event stream.
+    pub reports_limits_in_stream: bool,
+    /// Pictures can be handed to the CLI (the others get file paths in the prompt).
+    pub images: bool,
+    /// A session can be compacted headless.
+    pub compact: bool,
+}
+
 pub trait Adapter {
+    /// What this CLI can do.
+    fn capabilities(&self) -> Capabilities;
     /// Build the process (argv only, no shell). cwd is set by the supervisor.
     fn command(&self, l: &Launch) -> Command;
     /// Whether the prompt is written to stdin (else it is in argv).
@@ -82,10 +114,11 @@ pub trait Adapter {
     /// `l.prompt` as first message. `new_session` is a UUID the CLI may adopt as its
     /// session id (only claude supports choosing it). Used by the embedded terminal.
     fn interactive_args(&self, l: &Launch, new_session: &str) -> Vec<String>;
-    /// Whether `interactive_args` makes the CLI use `new_session` as its session id.
-    fn adopts_session_id(&self) -> bool {
-        false
-    }
+}
+
+/// The session id miso picks for an interactive launch, when the CLI lets it choose one.
+pub fn session_to_adopt(adapter: &dyn Adapter, new_session: &str) -> Option<String> {
+    adapter.capabilities().choose_session_id.then(|| new_session.to_string())
 }
 
 pub fn for_agent(kind: AgentKind) -> Box<dyn Adapter> {
@@ -96,11 +129,63 @@ pub fn for_agent(kind: AgentKind) -> Box<dyn Adapter> {
     }
 }
 
+/// Permission levels, from the strictest to the loosest.
+pub const LEVELS: [&str; 4] = ["read", "edits", "auto", "all"];
+
+/// How an agent honours a requested permission level.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fit {
+    /// Enforced natively.
+    Native,
+    /// Not available: the nearest stricter level runs instead.
+    Stricter(&'static str),
+    /// Not available and nothing stricter exists: the nearest looser level runs (more than asked).
+    Looser(&'static str),
+}
+
+/// Resolve `level` against the natively supported `native` levels.
+pub fn resolve_level(native: &[&'static str], level: &str) -> Fit {
+    let rank = |l: &str| LEVELS.iter().position(|x| *x == l);
+    let Some(want) = rank(level) else { return Fit::Native };
+    if native.contains(&level) {
+        return Fit::Native;
+    }
+    let pick = |below: bool| {
+        let mut c: Vec<(usize, &'static str)> = native.iter().filter_map(|l| rank(l).map(|r| (r, *l))).filter(|(r, _)| (*r < want) == below).collect();
+        c.sort();
+        if below { c.last().copied() } else { c.first().copied() }
+    };
+    match (pick(true), pick(false)) {
+        (Some((_, l)), _) => Fit::Stricter(l),
+        (None, Some((_, l))) => Fit::Looser(l),
+        (None, None) => Fit::Native,
+    }
+}
+
+pub fn permission_fit(kind: AgentKind, level: &str) -> Fit {
+    resolve_level(for_agent(kind).capabilities().permission_levels, level)
+}
+
+/// Visible warning when `kind` would run looser than `level`.
+pub fn permission_warning(kind: AgentKind, level: &str) -> Option<String> {
+    let name = if kind == AgentKind::Antigravity { "agy".to_string() } else { kind.to_string() };
+    match permission_fit(kind, level) {
+        Fit::Looser(to) => Some(format!("{name} has no '{level}' mode: it runs as '{to}' and may do more than asked (for instance run commands)")),
+        _ => None,
+    }
+}
+
 /// Extra arguments for a headless turn, by permission level (`chat.permissions`).
 /// Nobody can answer a native permission prompt in headless mode, so the level says
 /// what the agent may do on its own. Flags verified with each CLI's `--help`; only `all`
 /// bypasses the sandbox and the approvals. Codex: `-c` because `exec resume` has no `-s`.
+/// A level the agent lacks runs as the nearest stricter one, else as the nearest looser one
+/// (`permission_warning` tells the user).
 pub fn headless_permission_args(kind: AgentKind, level: &str) -> Vec<String> {
+    let level = match permission_fit(kind, level) {
+        Fit::Native => level,
+        Fit::Stricter(l) | Fit::Looser(l) => l,
+    };
     let v: &[&str] = match (kind, level) {
         (AgentKind::Claude, "edits") => &["--permission-mode", "acceptEdits"],
         (AgentKind::Claude, "auto") => &["--permission-mode", "auto"],
@@ -108,10 +193,11 @@ pub fn headless_permission_args(kind: AgentKind, level: &str) -> Vec<String> {
         (AgentKind::Codex, "read") => &["-c", "sandbox_mode=\"read-only\""],
         (AgentKind::Codex, "all") => &["-c", "sandbox_mode=\"danger-full-access\"", "-c", "approval_policy=\"never\""],
         (AgentKind::Codex, _) => &["-c", "sandbox_mode=\"workspace-write\""],
-        // agy: its default print mode already edits and runs commands (per the user's agy
-        // settings), while `--mode=accept-edits` denies commands and `--mode=auto` is not
-        // available on every account. `--mode=plan` writes nothing in the project.
+        // agy: `--mode=plan` writes nothing in the project, `--mode=accept-edits` edits files
+        // and denies commands, its default print mode edits and runs commands (per the user's
+        // agy settings). `--mode=auto` is not available on every account: not relied on.
         (AgentKind::Antigravity, "read") => &["--mode=plan"],
+        (AgentKind::Antigravity, "edits") => &["--mode=accept-edits"],
         _ => &[],
     };
     v.iter().map(|s| s.to_string()).collect()
@@ -210,8 +296,84 @@ mod interactive_tests {
             args(AgentKind::Antigravity, "-p task", None),
             ["--prompt-interactive=-p task", "--model=m1", "--effort=high", "--extra"]
         );
-        assert!(for_agent(AgentKind::Claude).adopts_session_id());
-        assert!(!for_agent(AgentKind::Codex).adopts_session_id());
-        assert!(!for_agent(AgentKind::Antigravity).adopts_session_id());
+    }
+
+    const ALL_KINDS: [AgentKind; 3] = [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity];
+
+    #[test]
+    fn capabilities_are_declared_per_adapter() {
+        let c = for_agent(AgentKind::Claude).capabilities();
+        assert_eq!(c.permission_levels, ["read", "edits", "auto", "all"]);
+        assert!(c.live_approvals && c.choose_session_id && c.reports_limits_in_stream && c.efforts && c.resume && c.compact);
+        assert!(!c.steer && !c.interrupt && !c.app_server);
+        let c = for_agent(AgentKind::Codex).capabilities();
+        assert_eq!(c.permission_levels, ["read", "edits", "all"]);
+        assert!(c.live_approvals && c.app_server && c.steer && c.interrupt && c.resume && c.compact);
+        assert!(!c.choose_session_id && !c.reports_limits_in_stream);
+        let c = for_agent(AgentKind::Antigravity).capabilities();
+        assert_eq!(c.permission_levels, ["read", "edits", "all"]);
+        assert!(!c.live_approvals && !c.steer && !c.interrupt && !c.choose_session_id && !c.compact && !c.images && c.resume);
+    }
+
+    #[test]
+    fn behaviour_follows_the_declared_capability_not_the_name() {
+        struct Fake(bool);
+        impl Adapter for Fake {
+            fn capabilities(&self) -> Capabilities {
+                Capabilities { choose_session_id: self.0, ..for_agent(AgentKind::Codex).capabilities() }
+            }
+            fn command(&self, _: &Launch) -> Command {
+                Command::new("x")
+            }
+            fn prompt_on_stdin(&self) -> bool {
+                false
+            }
+            fn parse_line(&self, _: &str) -> Vec<Event> {
+                vec![]
+            }
+            fn interactive_resume_hint(&self, _: &str, _: &str) -> String {
+                String::new()
+            }
+            fn interactive_args(&self, _: &Launch, _: &str) -> Vec<String> {
+                vec![]
+            }
+        }
+        assert_eq!(session_to_adopt(&Fake(true), "u1").as_deref(), Some("u1"));
+        assert_eq!(session_to_adopt(&Fake(false), "u1"), None);
+        assert_eq!(session_to_adopt(for_agent(AgentKind::Claude).as_ref(), "u1").as_deref(), Some("u1"));
+    }
+
+    #[test]
+    fn declared_levels_are_known_and_ordered() {
+        for k in ALL_KINDS {
+            let l = for_agent(k).capabilities().permission_levels;
+            assert!(l.iter().all(|x| LEVELS.contains(x)), "{k}");
+            assert!(l.windows(2).all(|w| LEVELS.iter().position(|x| *x == w[0]) < LEVELS.iter().position(|x| *x == w[1])), "{k}");
+        }
+    }
+
+    #[test]
+    fn level_resolution_for_every_agent_and_level() {
+        use Fit::*;
+        let want = |k, row: [Fit; 4]| {
+            for (lvl, f) in LEVELS.iter().zip(row) {
+                assert_eq!(permission_fit(k, lvl), f, "{k} {lvl}");
+            }
+        };
+        want(AgentKind::Claude, [Native; 4]);
+        want(AgentKind::Codex, [Native, Native, Stricter("edits"), Native]);
+        want(AgentKind::Antigravity, [Native, Native, Stricter("edits"), Native]);
+        // nothing stricter available: the nearest looser level, with a warning
+        assert_eq!(resolve_level(&["auto", "all"], "edits"), Looser("auto"));
+        assert_eq!(resolve_level(&["read", "all"], "auto"), Stricter("read"));
+        assert_eq!(resolve_level(&["all"], "read"), Looser("all"));
+    }
+
+    #[test]
+    fn unsupported_levels_run_as_the_resolved_one() {
+        assert_eq!(headless_permission_args(AgentKind::Antigravity, "auto"), headless_permission_args(AgentKind::Antigravity, "edits"));
+        assert_eq!(headless_permission_args(AgentKind::Antigravity, "edits"), ["--mode=accept-edits"]);
+        assert_eq!(headless_permission_args(AgentKind::Codex, "auto"), headless_permission_args(AgentKind::Codex, "edits"));
+        assert!(permission_warning(AgentKind::Antigravity, "edits").is_none());
     }
 }

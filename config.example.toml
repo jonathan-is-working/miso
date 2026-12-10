@@ -30,13 +30,20 @@ avoid_below_pct = 20
 # prompts. This level says what they may do on their own:
 #   "read"  : read-only (claude: your settings; codex read-only; agy --mode=plan)
 #   "edits" : project files may be edited (claude acceptEdits, codex workspace-write,
-#             agy default mode, which also runs commands); anything else is denied (✗)
-#   "auto"  : claude --permission-mode auto; codex workspace-write; agy default mode
+#             agy --mode=accept-edits); anything else is denied (✗)
+#   "auto"  : claude --permission-mode auto. codex and agy have no such mode: they run
+#             the nearest stricter level ("edits").
 #   "all"   : (default) no sandbox, nothing asked: claude --dangerously-skip-permissions,
 #             codex danger-full-access + approval never, agy default mode. Agents act as you.
+# A level an agent lacks runs as the nearest stricter one it has. If it only has looser
+# ones, it runs as the nearest looser one and a warning is shown (chat notice, `miso route`).
+# `miso doctor` prints the agent x level table (native / stricter / looser).
 # Shift-Tab changes it for the session. Ctrl-O opens the session in the native TUI.
 [chat]
 permissions = "all"
+# true: an agent that would run looser than `permissions` is not used for routing
+# (`miso route` shows why). false: it runs with a warning.
+strict_permissions = false
 # Maximum size (characters) of the conversation excerpt handed to an agent that missed the
 # latest exchanges (less when its window is nearly full; halved when a task state exists).
 context_chars = 24000

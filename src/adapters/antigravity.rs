@@ -2,13 +2,29 @@
 //! `agy --print=<prompt> --output-format stream-json`, resume with
 //! `--conversation <id>`. No SDK, no Gemini API, no bridge.
 
-use super::{short, Adapter, Event, Launch};
+use super::{Capabilities, short, Adapter, Event, Launch};
 use serde_json::Value;
 use std::process::Command;
 
 pub struct Antigravity;
 
 impl Adapter for Antigravity {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            permission_levels: &["read", "edits", "all"],
+            live_approvals: false,
+            app_server: false,
+            steer: false,
+            interrupt: false,
+            resume: true,
+            choose_session_id: false,
+            efforts: true,
+            reports_limits_in_stream: false,
+            images: false,
+            compact: false,
+        }
+    }
+
     fn command(&self, l: &Launch) -> Command {
         let mut c = Command::new(l.exe);
         // `--flag=value` keeps a prompt starting with '-' from being read as a flag.

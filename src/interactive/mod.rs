@@ -331,7 +331,7 @@ fn start_task(env: &Env, p: &PromptState, size: (u16, u16)) -> Result<AgentView,
         selector_called: decision.selector_called,
     };
     let task_id = store.create_task(&env.project, decision.profile.clone(), rec);
-    let session = adapter.adopts_session_id().then(|| new_session.clone());
+    let session = adapters::session_to_adopt(adapter.as_ref(), &new_session);
     if let Some(t) = store.task_mut(&task_id) {
         t.native_session_id = session.clone();
     }

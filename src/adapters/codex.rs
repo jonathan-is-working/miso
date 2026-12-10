@@ -3,13 +3,30 @@
 //! `-c model_reasoning_effort="<effort>"`. Sandbox/approvals stay those of the
 //! user's Codex config. No App Server, no SDK.
 
-use super::{short, Adapter, Event, Launch};
+use super::{Capabilities, short, Adapter, Event, Launch};
 use serde_json::Value;
 use std::process::Command;
 
 pub struct Codex;
 
 impl Adapter for Codex {
+    fn capabilities(&self) -> Capabilities {
+        // live approvals, steer and interrupt go through `codex app-server` (chat/codex_app.rs)
+        Capabilities {
+            permission_levels: &["read", "edits", "all"],
+            live_approvals: true,
+            app_server: true,
+            steer: true,
+            interrupt: true,
+            resume: true,
+            choose_session_id: false,
+            efforts: true,
+            reports_limits_in_stream: false,
+            images: true,
+            compact: true,
+        }
+    }
+
     fn command(&self, l: &Launch) -> Command {
         let mut c = Command::new(l.exe);
         c.arg("exec");

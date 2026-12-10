@@ -205,7 +205,8 @@ impl Chat {
             self.dirs_untold[kind as usize] = false;
         }
         // images: codex and claude get the pictures, the others their paths
-        let pictures = !images.is_empty() && kind != AgentKind::Antigravity;
+        let caps = adapters::for_agent(kind).capabilities();
+        let pictures = !images.is_empty() && caps.images;
         if !images.is_empty() && !pictures {
             let list: Vec<String> = images.iter().map(|p| p.display().to_string()).collect();
             prompt = format!("{prompt}\n\nAttached images (read these files): {}", list.join(", "));
@@ -214,9 +215,15 @@ impl Chat {
 
         let mut profile = d.profile.clone();
         // codex through app-server: sandbox and approvals are set on its thread (codex_app)
-        let app = kind == AgentKind::Codex && env.cfg.chat.codex_app_server;
+        let app = caps.app_server && env.cfg.chat.codex_app_server;
         if !app {
             profile.extra_args.extend(adapters::headless_permission_args(kind, &permissions));
+            if !self.perm_warned[kind as usize] {
+                if let Some(w) = adapters::permission_warning(kind, &permissions) {
+                    self.perm_warned[kind as usize] = true;
+                    self.info(vec![Line::styled(format!("  ⚠ {w}"), Style::default().fg(th::warn()))]);
+                }
+            }
         }
         // more working directories
         if !self.add_dirs.is_empty() {
@@ -236,7 +243,7 @@ impl Chat {
             profile.extra_args.extend(["-c".to_string(), "sandbox_workspace_write.network_access=true".to_string()]);
         }
         // Claude's permission prompts come to miso (approval panel) instead of being denied
-        let asked = ((kind == AgentKind::Claude && self.approve_sock.is_some()) || app) && !matches!(permissions.as_str(), "read" | "all");
+        let asked = ((caps.live_approvals && !caps.app_server && self.approve_sock.is_some()) || app) && !matches!(permissions.as_str(), "read" | "all");
         if asked {
             if let Some(sock) = &self.approve_sock {
                 profile.extra_args.extend(approve::claude_args(sock));

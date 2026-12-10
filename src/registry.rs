@@ -217,6 +217,10 @@ pub struct ChatConfig {
     /// approval modes). Never a bypass of the sandbox.
     #[serde(default = "d_permissions")]
     pub permissions: String,
+    /// An agent that would run looser than `permissions` (it lacks that level and nothing
+    /// stricter) is not admissible for routing. Otherwise it runs with a warning.
+    #[serde(default)]
+    pub strict_permissions: bool,
     /// Maximum size (characters) of the conversation excerpt handed to an agent that
     /// did not see the latest turns.
     #[serde(default = "d_context_chars")]
@@ -257,6 +261,7 @@ impl Default for ChatConfig {
     fn default() -> Self {
         ChatConfig {
             permissions: d_permissions(),
+            strict_permissions: false,
             context_chars: d_context_chars(),
             work_dir: d_work_dir(),
             codex_app_server: true,
@@ -435,6 +440,14 @@ pub fn filter_admissible<'a>(
     cfg: &'a Config,
     exe_available: &dyn Fn(AgentKind) -> bool,
 ) -> Admissibility<'a> {
+    filter_admissible_with(cfg, exe_available, &crate::adapters::permission_fit)
+}
+
+pub fn filter_admissible_with<'a>(
+    cfg: &'a Config,
+    exe_available: &dyn Fn(AgentKind) -> bool,
+    fit: &dyn Fn(AgentKind, &str) -> crate::adapters::Fit,
+) -> Admissibility<'a> {
     let mut out = Admissibility { admissible: vec![], excluded: vec![] };
     for p in &cfg.profiles {
         if !p.enabled {
@@ -443,6 +456,11 @@ pub fn filter_admissible<'a>(
             out.excluded.push((
                 p,
                 format!("executable \"{}\" not found", cfg.cli.for_agent(p.agent)),
+            ));
+        } else if let (true, crate::adapters::Fit::Looser(to)) = (cfg.chat.strict_permissions, fit(p.agent, &cfg.chat.permissions)) {
+            out.excluded.push((
+                p,
+                format!("strict_permissions: {} has no \"{}\" level and would run as \"{to}\" (more than asked)", p.agent, cfg.chat.permissions),
             ));
         } else {
             out.admissible.push(p);
@@ -478,6 +496,22 @@ id = "agy-off"
 agent = "agy"
 enabled = false
 "#;
+
+    #[test]
+    fn strict_permissions_exclude_an_agent_that_would_run_looser() {
+        use crate::adapters::Fit;
+        let mut c = Config::parse(SAMPLE).unwrap();
+        c.chat.permissions = "edits".into();
+        let fit = |k: AgentKind, _: &str| if k == AgentKind::Claude { Fit::Looser("all") } else { Fit::Native };
+        let exe = |_: AgentKind| true;
+        assert!(filter_admissible_with(&c, &exe, &fit).excluded.iter().all(|(p, _)| !p.enabled), "off by default: a warning, not a refusal");
+        c.chat.strict_permissions = true;
+        let a = filter_admissible_with(&c, &exe, &fit);
+        assert!(a.excluded.iter().any(|(p, why)| p.agent == AgentKind::Claude && why.contains("strict_permissions") && why.contains("\"all\"")));
+        assert!(a.admissible.iter().all(|p| p.agent != AgentKind::Claude));
+        // with the real declarations no agent is looser, so nothing is lost
+        assert!(filter_admissible(&c, &exe).excluded.iter().all(|(p, _)| !p.enabled));
+    }
 
     #[test]
     fn parses_and_validates() {
