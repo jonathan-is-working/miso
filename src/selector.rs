@@ -118,11 +118,13 @@ pub fn resolve_manual(
             .profiles
             .iter()
             .filter(|p| p.enabled && p.agent == agent && p.acp == acp)
-            .filter(|p| choice.model.is_none() || p.model == choice.model)
+            // an ACP agent's "default model" is a profile without a model, never another one's
+            .filter(|p| (choice.model.is_none() && agent != AgentKind::Acp) || p.model == choice.model)
             .filter(|p| choice.effort.is_none() || p.effort == choice.effort)
             .collect();
         match matches.len() {
             1 => matches[0].clone(),
+            _ if agent == AgentKind::Acp && !matches.is_empty() => matches[0].clone(),
             0 => Profile {
                 // Explicit ad-hoc triplet: passed as-is to the CLI, availability unverified.
                 id: format!(
@@ -624,6 +626,37 @@ mod tests {
         assert!(e.unwrap_err().contains("disabled"));
         let e = resolve_manual(&c, &ManualChoice { profile: Some("codex-fast".into()), ..Default::default() }, &|k| k != AgentKind::Codex);
         assert!(e.unwrap_err().contains("not found"));
+    }
+
+    #[test]
+    fn acp_default_model_means_the_profile_without_a_model_else_an_ad_hoc_one() {
+        let c = Config::parse(
+            r#"reference = "a-m"
+[[acp]]
+name = "x"
+command = ["/bin/sh"]
+[[profile]]
+id = "a-m"
+agent = "acp:x"
+model = "m1"
+mode = "plan"
+[[profile]]
+id = "a-m2"
+agent = "acp:x"
+model = "m2"
+"#,
+        )
+        .unwrap();
+        let by = |model: Option<&str>| resolve_manual(&c, &ManualChoice { agent: Some("acp:x".into()), model: model.map(Into::into), ..Default::default() }, &all).unwrap().profile;
+        // two profiles with models, none without: no "several profiles match", no borrowed model or mode
+        let p = by(None);
+        assert_eq!((p.id.as_str(), p.model, p.mode, p.acp.as_deref()), ("manual:acp:x/default/default", None, None, Some("x")));
+        assert_eq!(by(Some("m2")).id, "a-m2");
+        // a profile without a model is the agent's default
+        let mut c2 = c.clone();
+        c2.profiles.push(Profile { id: "a-def".into(), model: None, mode: None, ..c.profiles[1].clone() });
+        let p = resolve_manual(&c2, &ManualChoice { agent: Some("acp:x".into()), ..Default::default() }, &all).unwrap().profile;
+        assert_eq!(p.id, "a-def");
     }
 
     #[test]
