@@ -1,7 +1,7 @@
 use super::*;
 
 impl Chat {
-    pub(super)     fn on_msg(&mut self, m: Msg, env: &Env) {
+    pub(super) fn on_msg(&mut self, m: Msg, env: &Env) {
         match m {
             Msg::Approval(r) => {
                 if !matches!(self.phase, Phase::Running(_)) {
@@ -76,14 +76,20 @@ impl Chat {
                             s.ctx = (None, s.ctx.1);
                         }
                         self.persist(env);
-                        self.info(vec![Line::styled(format!("  {}'s session compacted: its next turn starts from a summary", companion::short(kind)), Style::default().fg(th::ok()))]);
+                        self.info(vec![Line::styled(
+                            format!("  {}'s session compacted: its next turn starts from a summary", companion::short(kind)),
+                            Style::default().fg(th::ok()),
+                        )]);
                         if let Some(to) = self.after_compact.take() {
                             self.apply_switch(env, to);
                         }
                     }
                     Err(e) => {
                         let not = if self.after_compact.take().is_some() { " · model unchanged" } else { "" };
-                        self.info(vec![Line::styled(format!("  /compact failed: {}{not}", adapters::short(&e, 200)), Style::default().fg(th::due()))]);
+                        self.info(vec![Line::styled(
+                            format!("  /compact failed: {}{not}", adapters::short(&e, 200)),
+                            Style::default().fg(th::due()),
+                        )]);
                     }
                 }
             }
@@ -120,8 +126,12 @@ impl Chat {
                         for ev in events {
                             let ev = match ev {
                                 AgentEvent::Tool(t) => AgentEvent::Tool(t.replace(&root, "")),
-                                AgentEvent::ToolCall { id, title, input } => AgentEvent::ToolCall { id, title: title.replace(&root, ""), input },
-                                AgentEvent::ToolResult { id, ok, output } => AgentEvent::ToolResult { id, ok, output: output.replace(&root, "") },
+                                AgentEvent::ToolCall { id, title, input } => {
+                                    AgentEvent::ToolCall { id, title: title.replace(&root, ""), input }
+                                }
+                                AgentEvent::ToolResult { id, ok, output } => {
+                                    AgentEvent::ToolResult { id, ok, output: output.replace(&root, "") }
+                                }
                                 other => other,
                             };
                             apply(rep, ev);
@@ -155,14 +165,18 @@ impl Chat {
     }
 
     /// Launch the routed agent for `entry` (headless, native session resumed).
-    pub(super)     fn start(&mut self, entry: usize, env: &Env) {
+    pub(super) fn start(&mut self, entry: usize, env: &Env) {
         let Some(Entry::Turn { user, skill, reply }) = self.entries.get(entry) else { return };
         let Some(d) = reply.decision.clone() else { return };
         let (aside, images) = (reply.aside, reply.images.clone());
         let permissions = if reply.read_only { "read".to_string() } else { self.permissions.clone() };
         let kind = d.profile.agent;
         // a side question starts a fresh session (its answer stays out of the agent's own)
-        let sess = if aside { None } else { self.sessions[kind as usize].as_ref().filter(|s| s.profile.acp == d.profile.acp).map(|s| (s.id.clone(), s.seen, s.ctx)) };
+        let sess = if aside {
+            None
+        } else {
+            self.sessions[kind as usize].as_ref().filter(|s| s.profile.acp == d.profile.acp).map(|s| (s.id.clone(), s.seen, s.ctx))
+        };
         let from = sess.as_ref().map_or(0, |s| s.1).min(entry);
         let (user, skill) = (user.clone(), skill.clone());
         let read_only = reply.read_only;
@@ -170,7 +184,11 @@ impl Chat {
         let had_session = sess.is_some();
         // the task state written by the agents: handed first to an agent taking over
         let state_path = (env.cfg.chat.state_file && !aside).then(|| self.state_path(env));
-        let state = state_path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| truncate_chars(t.trim(), STATE_MAX)).filter(|t| !t.is_empty());
+        let state = state_path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|t| truncate_chars(t.trim(), STATE_MAX))
+            .filter(|t| !t.is_empty());
         // sized to the room left in this agent's window; the state carries the gist
         let mut budget = context_budget(env.cfg.chat.context_chars, ctx_now);
         if state.is_some() {
@@ -190,7 +208,11 @@ impl Chat {
             }
         } else if let Some(p) = state_path.as_ref().filter(|_| !read_only) {
             // a one-line reminder (the rule itself may have been compacted away)
-            prompt = with_note(&prompt, &format!("[Miso] If this turn changes the task state, rewrite {} (same sections, at most 40 lines).", p.display()), skill.is_some());
+            prompt = with_note(
+                &prompt,
+                &format!("[Miso] If this turn changes the task state, rewrite {} (same sections, at most 40 lines).", p.display()),
+                skill.is_some(),
+            );
         }
         if self.undo_note {
             prompt = with_note(
@@ -246,7 +268,8 @@ impl Chat {
             profile.extra_args.extend(["-c".to_string(), "sandbox_workspace_write.network_access=true".to_string()]);
         }
         // Claude's permission prompts come to miso (approval panel) instead of being denied
-        let asked = ((caps.live_approvals && !caps.app_server && (self.approve_sock.is_some() || acp)) || app) && !matches!(permissions.as_str(), "read" | "all");
+        let asked = ((caps.live_approvals && !caps.app_server && (self.approve_sock.is_some() || acp)) || app)
+            && !matches!(permissions.as_str(), "read" | "all");
         if asked && !acp {
             if let Some(sock) = &self.approve_sock {
                 profile.extra_args.extend(approve::claude_args(sock));
@@ -401,7 +424,7 @@ impl Chat {
     /// Stall warning: the agent has been silent for a long time. Only tells the user (once per
     /// silence, in the conversation and, when the window is not focused, by notification); the
     /// agent keeps running and `Esc` stays the way to stop it. True when a warning was added.
-    pub(super)     fn watchdog(&mut self) -> bool {
+    pub(super) fn watchdog(&mut self) -> bool {
         let (entry, kind, idle) = match &self.phase {
             Phase::Running(j) if j.exit.is_none() && j.interrupt.is_none() && !j.stall_warned => (j.entry, j.kind, j.last_event.elapsed()),
             _ => return false,
@@ -435,13 +458,13 @@ impl Chat {
     }
 
     /// Process supervision; true when something changed.
-    pub(super)     fn poll_jobs(&mut self, env: &Env) -> bool {
+    pub(super) fn poll_jobs(&mut self, env: &Env) -> bool {
         let stalled = self.watchdog();
         let polled = self.poll_jobs_inner(env);
         stalled || polled
     }
 
-    pub(super)     fn poll_jobs_inner(&mut self, env: &Env) -> bool {
+    pub(super) fn poll_jobs_inner(&mut self, env: &Env) -> bool {
         match &mut self.phase {
             Phase::Running(job) => {
                 let mut changed = false;
@@ -485,7 +508,10 @@ impl Chat {
                 lines.push(match (code, j.interrupted) {
                     (_, true) => Line::styled("  ■ interrupted".to_string(), Style::default().fg(th::warn())),
                     (Some(0), _) => Line::styled(format!("  ✓ {}", secs(j.started.elapsed())), dim()),
-                    (c, _) => Line::styled(format!("  ✗ code {}", c.map(|c| c.to_string()).unwrap_or("signal".into())), Style::default().fg(th::due())),
+                    (c, _) => Line::styled(
+                        format!("  ✗ code {}", c.map(|c| c.to_string()).unwrap_or("signal".into())),
+                        Style::default().fg(th::due()),
+                    ),
                 });
                 self.emit(lines);
                 self.entries.push(Entry::Shell { cmd: j.cmd.clone(), output: j.output.clone(), code });
@@ -496,7 +522,7 @@ impl Chat {
         }
     }
 
-    pub(super)     fn finish(&mut self, env: &Env) {
+    pub(super) fn finish(&mut self, env: &Env) {
         self.branch = git_branch(&self.cwd(env));
         for r in self.approvals.drain(..) {
             r.deny("the turn ended before the user answered", false);
@@ -520,10 +546,7 @@ impl Chat {
         } else if !st.is_some_and(|s| s.success()) {
             let e = match &job.result {
                 Some((false, Some(d))) => format!("{d}{stderr_hint}"),
-                _ => format!(
-                    "the CLI exited with {}{stderr_hint}",
-                    code.map(|c| format!("code {c}")).unwrap_or("a signal".into())
-                ),
+                _ => format!("the CLI exited with {}{stderr_hint}", code.map(|c| format!("code {c}")).unwrap_or("a signal".into())),
             };
             (State::Failed, Some(e))
         } else {
@@ -581,7 +604,7 @@ impl Chat {
         }
     }
 
-    pub(super)     fn cancel(&mut self) {
+    pub(super) fn cancel(&mut self) {
         // stopping also holds the queued messages: they come back to the input box
         if !self.queue.is_empty() && self.input.is_empty() {
             let back: Vec<String> = self.queue.drain(..).collect();
@@ -618,7 +641,7 @@ impl Chat {
         }
     }
 
-    pub(super)     fn shutdown(&mut self, env: &Env) {
+    pub(super) fn shutdown(&mut self, env: &Env) {
         match &mut self.phase {
             Phase::Running(job) => {
                 job.interrupt.get_or_insert_with(Instant::now);

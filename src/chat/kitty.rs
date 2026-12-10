@@ -20,14 +20,17 @@ pub fn cell_px() -> Option<(u32, u32)> {
             return false;
         }
         let kitty = std::env::var_os("KITTY_WINDOW_ID").is_some() || std::env::var("TERM").is_ok_and(|t| t == "xterm-kitty");
-        kitty && std::env::var_os("TMUX").is_none() && !std::env::var("TERM").is_ok_and(|t| t.starts_with("screen") || t.starts_with("tmux"))
+        kitty
+            && std::env::var_os("TMUX").is_none()
+            && !std::env::var("TERM").is_ok_and(|t| t.starts_with("screen") || t.starts_with("tmux"))
     });
     if !ok {
         return None;
     }
     // SAFETY: TIOCGWINSZ fills a winsize struct; stdout is the terminal
     let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
-    if unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) } != 0 || ws.ws_col == 0 || ws.ws_row == 0 || ws.ws_xpixel == 0 {
+    if unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) } != 0 || ws.ws_col == 0 || ws.ws_row == 0 || ws.ws_xpixel == 0
+    {
         return None;
     }
     Some((ws.ws_xpixel as u32 / ws.ws_col as u32, ws.ws_ypixel as u32 / ws.ws_row as u32))

@@ -64,7 +64,10 @@ impl Control {
     /// Ask codex to stop the turn (`turn/interrupt`); it then completes as "interrupted".
     pub fn interrupt(&self) -> bool {
         let Some((thread, turn)) = self.ids() else { return false };
-        write_line(&self.stdin, &json!({"jsonrpc": "2.0", "id": self.id(), "method": "turn/interrupt", "params": {"threadId": thread, "turnId": turn}}));
+        write_line(
+            &self.stdin,
+            &json!({"jsonrpc": "2.0", "id": self.id(), "method": "turn/interrupt", "params": {"threadId": thread, "turnId": turn}}),
+        );
         true
     }
 }
@@ -122,14 +125,20 @@ pub fn spawn(l: Launch, gen: u64, tx: Sender<Msg>) -> std::io::Result<(Child, Co
     // `all`: nothing is asked to the user, every request is accepted
     let accept_all = l.permissions == "all";
     let (prompt, model, effort, resume, images) = (l.prompt, l.model, l.effort, l.resume, l.images);
-    let ctl = Control { stdin: stdin.clone(), ids: Arc::new(Mutex::new((String::new(), String::new()))), next: Arc::new(std::sync::atomic::AtomicU64::new(100)) };
+    let ctl = Control {
+        stdin: stdin.clone(),
+        ids: Arc::new(Mutex::new((String::new(), String::new()))),
+        next: Arc::new(std::sync::atomic::AtomicU64::new(100)),
+    };
     let ids = ctl.ids.clone();
     std::thread::spawn(move || {
         let out = |line: String| {
             let _ = tx.send(Msg::Out(gen, line));
         };
         let send = |v: Value| write_line(&stdin, &v);
-        send(json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"clientInfo": {"name": "miso", "version": env!("CARGO_PKG_VERSION")}}}));
+        send(
+            json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"clientInfo": {"name": "miso", "version": env!("CARGO_PKG_VERSION")}}}),
+        );
         let mut usage_base: Option<(u64, u64)> = None;
         let mut usage_now: Option<(u64, u64)> = None;
         let mut changes: HashMap<String, Vec<String>> = HashMap::new();
@@ -231,7 +240,8 @@ pub fn spawn(l: Launch, gen: u64, tx: Sender<Msg>) -> std::io::Result<(Child, Co
             match method {
                 "item/started" if m["params"]["item"]["type"] == "fileChange" => {
                     let it = &m["params"]["item"];
-                    let files = it["changes"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str().map(String::from)).collect();
+                    let files =
+                        it["changes"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str().map(String::from)).collect();
                     changes.insert(it["id"].as_str().unwrap_or("").to_string(), files);
                 }
                 "thread/tokenUsage/updated" => {
@@ -270,7 +280,14 @@ pub fn compact(exe: &str, cwd: &std::path::Path, thread: &str, config: &[String]
     for c in config {
         cmd.args(["-c", c]);
     }
-    let mut child = cmd.current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().map_err(|e| e.to_string())?;
+    let mut child = cmd
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| e.to_string())?;
     let stdin = Mutex::new(child.stdin.take());
     let stdout = child.stdout.take().ok_or("no stdout")?;
     let (tx, rx) = channel::<Result<(), String>>();
@@ -278,7 +295,9 @@ pub fn compact(exe: &str, cwd: &std::path::Path, thread: &str, config: &[String]
     let cwd = cwd.display().to_string();
     std::thread::spawn(move || {
         let send = |v: Value| write_line(&stdin, &v);
-        send(json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"clientInfo": {"name": "miso", "version": env!("CARGO_PKG_VERSION")}}}));
+        send(
+            json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"clientInfo": {"name": "miso", "version": env!("CARGO_PKG_VERSION")}}}),
+        );
         let mut rd = BufReader::new(stdout);
         let mut buf = String::new();
         let r = loop {
@@ -295,7 +314,9 @@ pub fn compact(exe: &str, cwd: &std::path::Path, thread: &str, config: &[String]
                     send(json!({"jsonrpc": "2.0", "method": "initialized"}));
                     send(json!({"jsonrpc": "2.0", "id": 1, "method": "thread/resume", "params": {"threadId": thread, "cwd": cwd}}));
                 }
-                (Some(1), None) => send(json!({"jsonrpc": "2.0", "id": 2, "method": "thread/compact/start", "params": {"threadId": thread}})),
+                (Some(1), None) => {
+                    send(json!({"jsonrpc": "2.0", "id": 2, "method": "thread/compact/start", "params": {"threadId": thread}}))
+                }
                 (_, Some("thread/compacted")) => break Ok(()),
                 (_, Some("turn/completed")) if m["params"]["turn"]["status"] != "completed" => break Err("compaction failed".into()),
                 (_, Some("turn/completed")) => break Ok(()),
@@ -333,8 +354,12 @@ pub fn parse_line(line: &str) -> Vec<Event> {
     match v["sr"].as_str() {
         Some("session") => return vec![Event::Session(v["id"].as_str().unwrap_or("").into())],
         Some("model") => return vec![Event::Model(v["model"].as_str().unwrap_or("").into())],
-        Some("usage") => return vec![Event::Usage { input_tokens: v["input"].as_u64(), output_tokens: v["output"].as_u64(), cost_usd: None }],
-        Some("error") => return vec![Event::Result { ok: false, detail: Some(short(v["message"].as_str().unwrap_or("error"), 300)), final_text: None }],
+        Some("usage") => {
+            return vec![Event::Usage { input_tokens: v["input"].as_u64(), output_tokens: v["output"].as_u64(), cost_usd: None }]
+        }
+        Some("error") => {
+            return vec![Event::Result { ok: false, detail: Some(short(v["message"].as_str().unwrap_or("error"), 300)), final_text: None }]
+        }
         Some("warning") => return vec![Event::Warning(short(v["message"].as_str().unwrap_or("warning"), 200))],
         Some("context") => return vec![Event::Context { used: v["used"].as_u64(), window: v["window"].as_u64() }],
         _ => {}
@@ -358,7 +383,11 @@ pub fn parse_line(line: &str) -> Vec<Event> {
                 title: format!("MCP {}.{}", it["server"].as_str().unwrap_or("?"), it["tool"].as_str().unwrap_or("?")),
                 input: Value::Null,
             }),
-            Some("webSearch") => ev.push(Event::ToolCall { id, title: format!("Search {}", short(it["query"].as_str().unwrap_or(""), 120)), input: Value::Null }),
+            Some("webSearch") => ev.push(Event::ToolCall {
+                id,
+                title: format!("Search {}", short(it["query"].as_str().unwrap_or(""), 120)),
+                input: Value::Null,
+            }),
             _ => {}
         },
         "item/completed" => match it["type"].as_str() {
@@ -373,7 +402,11 @@ pub fn parse_line(line: &str) -> Vec<Event> {
                 if !ok && output.trim().is_empty() {
                     output = match it["status"].as_str() {
                         Some("declined") => "declined by you".into(),
-                        s => format!("{} (exit code {})", s.unwrap_or("failed"), it["exitCode"].as_i64().map(|c| c.to_string()).unwrap_or("?".into())),
+                        s => format!(
+                            "{} (exit code {})",
+                            s.unwrap_or("failed"),
+                            it["exitCode"].as_i64().map(|c| c.to_string()).unwrap_or("?".into())
+                        ),
                     };
                 }
                 ev.push(Event::ToolResult { id, ok, output });
@@ -384,7 +417,9 @@ pub fn parse_line(line: &str) -> Vec<Event> {
                 let output = if ok { diffs.join("\n") } else { it["status"].as_str().unwrap_or("failed").to_string() };
                 ev.push(Event::ToolResult { id, ok, output });
             }
-            Some("mcpToolCall") | Some("webSearch") => ev.push(Event::ToolResult { id, ok: it["status"] != "failed", output: String::new() }),
+            Some("mcpToolCall") | Some("webSearch") => {
+                ev.push(Event::ToolResult { id, ok: it["status"] != "failed", output: String::new() })
+            }
             _ => {}
         },
         "turn/plan/updated" => ev.push(Event::Plan(
@@ -441,7 +476,10 @@ mod tests {
     fn parses_real_notifications() {
         // shapes captured from codex-cli 0.172.0
         let started = r#"{"method":"item/started","params":{"item":{"type":"commandExecution","id":"exec-1","command":"/bin/zsh -lc 'go version'","status":"inProgress"},"threadId":"t","turnId":"u"}}"#;
-        assert_eq!(parse_line(started), vec![Event::ToolCall { id: "exec-1".into(), title: "Shell go version".into(), input: Value::Null }]);
+        assert_eq!(
+            parse_line(started),
+            vec![Event::ToolCall { id: "exec-1".into(), title: "Shell go version".into(), input: Value::Null }]
+        );
         let done = r#"{"method":"item/completed","params":{"item":{"type":"commandExecution","id":"exec-1","status":"completed","aggregatedOutput":"go version go1.27.3\n","exitCode":0}}}"#;
         assert_eq!(parse_line(done), vec![Event::ToolResult { id: "exec-1".into(), ok: true, output: "go version go1.27.3\n".into() }]);
         let msg = r#"{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m","text":"Installed Go version is `go1.27.3`.","phase":"final_answer"}}}"#;
@@ -450,11 +488,17 @@ mod tests {
         assert!(matches!(&parse_line(fc)[0], Event::ToolResult { ok: true, output, .. } if output.contains("@@")));
         let end = r#"{"method":"turn/completed","params":{"turn":{"id":"u","status":"completed","error":null}}}"#;
         assert_eq!(parse_line(end), vec![Event::Result { ok: true, detail: None, final_text: None }]);
-        assert_eq!(parse_line(r#"{"sr":"usage","input":21216,"output":21}"#), vec![Event::Usage { input_tokens: Some(21216), output_tokens: Some(21), cost_usd: None }]);
+        assert_eq!(
+            parse_line(r#"{"sr":"usage","input":21216,"output":21}"#),
+            vec![Event::Usage { input_tokens: Some(21216), output_tokens: Some(21), cost_usd: None }]
+        );
         assert_eq!(policy("read"), ("read-only", "never"));
         let plan = r#"{"method":"turn/plan/updated","params":{"threadId":"t","turnId":"u","plan":[{"step":"read","status":"completed"},{"step":"fix","status":"inProgress"}]}}"#;
         assert_eq!(parse_line(plan), vec![Event::Plan(vec![("completed".into(), "read".into()), ("in_progress".into(), "fix".into())])]);
-        assert_eq!(parse_line(r#"{"sr":"context","used":30000,"window":272000}"#), vec![Event::Context { used: Some(30000), window: Some(272000) }]);
+        assert_eq!(
+            parse_line(r#"{"sr":"context","used":30000,"window":272000}"#),
+            vec![Event::Context { used: Some(30000), window: Some(272000) }]
+        );
         let items = input_items("hi", &["/tmp/a.png".into()]);
         assert_eq!(items[1], json!({"type": "localImage", "path": "/tmp/a.png"}));
         assert_eq!(config_pairs(&["-c".into(), "x=1".into(), "--json".into()]), ["x=1"]);

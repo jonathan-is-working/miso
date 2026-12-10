@@ -13,14 +13,14 @@ pub(super) struct Tool {
 }
 
 impl Tool {
-    pub(super)     fn plain(title: &str) -> Tool {
+    pub(super) fn plain(title: &str) -> Tool {
         Tool { id: None, title: title.to_string(), result: None, input: serde_json::Value::Null, diff: vec![] }
     }
-    pub(super)     fn name(&self) -> &str {
+    pub(super) fn name(&self) -> &str {
         self.title.split(' ').next().unwrap_or("")
     }
     /// Still waiting for its result (only calls with an id get one).
-    pub(super)     fn pending(&self) -> bool {
+    pub(super) fn pending(&self) -> bool {
         self.id.is_some() && self.result.is_none()
     }
 }
@@ -92,7 +92,7 @@ pub(super) struct Reply {
 }
 
 impl Reply {
-    pub(super)     fn new() -> Reply {
+    pub(super) fn new() -> Reply {
         Reply {
             decision: None,
             notes: vec![],
@@ -124,22 +124,22 @@ impl Reply {
             read_only: false,
         }
     }
-    pub(super)     fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         let t: Vec<&str> = self.parts.iter().filter_map(|p| if let Part::Text(t) = p { Some(t.trim()) } else { None }).collect();
         t.join("\n\n")
     }
-    pub(super)     fn end(&mut self, state: State) {
+    pub(super) fn end(&mut self, state: State) {
         self.state = state;
         self.elapsed = Some(self.started.elapsed());
         self.ended_at = Some(Instant::now());
     }
-    pub(super)     fn ended(&self) -> bool {
+    pub(super) fn ended(&self) -> bool {
         matches!(self.state, State::Done | State::Failed | State::Interrupted)
     }
 }
 
 impl Part {
-    pub(super)     fn save(&self) -> store::SavedPart {
+    pub(super) fn save(&self) -> store::SavedPart {
         match self {
             Part::Text(t) => store::SavedPart::Text(t.clone()),
             Part::Tool(t) => store::SavedPart::Tool(t.title.clone()),
@@ -148,7 +148,7 @@ impl Part {
             Part::Steer(t) => store::SavedPart::Steer(t.clone()),
         }
     }
-    pub(super)     fn load(p: &store::SavedPart) -> Part {
+    pub(super) fn load(p: &store::SavedPart) -> Part {
         match p {
             store::SavedPart::Text(t) => Part::Text(t.clone()),
             store::SavedPart::Tool(t) => Part::Tool(Tool::plain(t)),
@@ -161,9 +161,17 @@ impl Part {
 
 #[allow(clippy::large_enum_variant)]
 pub(super) enum Entry {
-    Turn { user: String, skill: Option<Skill>, reply: Reply },
+    Turn {
+        user: String,
+        skill: Option<Skill>,
+        reply: Reply,
+    },
     /// `!command` run by the user; handed to the agents as context.
-    Shell { cmd: String, output: String, code: Option<i32> },
+    Shell {
+        cmd: String,
+        output: String,
+        code: Option<i32>,
+    },
 }
 
 /// Native session of one agent in this conversation.
@@ -242,11 +250,18 @@ pub(super) struct ShellJob {
 
 pub(super) enum Phase {
     Idle,
-    Routing { gen: u64, entry: usize },
+    Routing {
+        gen: u64,
+        entry: usize,
+    },
     Running(Box<Job>),
     Shell(Box<ShellJob>),
     /// Waiting for an informational command (e.g. /usage).
-    Info { gen: u64, what: String, started: Instant },
+    Info {
+        gen: u64,
+        what: String,
+        started: Instant,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]

@@ -170,7 +170,12 @@ fn mock_llm(reply: &'static str) -> (String, std::sync::Arc<std::sync::Mutex<Vec
             r.read_exact(&mut body).unwrap();
             b2.lock().unwrap().push(String::from_utf8_lossy(&body).to_string());
             let resp = serde_json_reply(reply);
-            write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}", resp.len()).unwrap();
+            write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}",
+                resp.len()
+            )
+            .unwrap();
         }
     });
     (url, bodies)

@@ -115,10 +115,8 @@ pub fn claude_live(exe: &Path) -> AgentQuota {
     match run(exe, &["-p", "/usage", "--output-format", "json"], 45) {
         Err(e) => q.error = Some(e),
         Ok(out) => {
-            let text = serde_json::from_str::<serde_json::Value>(&out)
-                .ok()
-                .and_then(|v| v["result"].as_str().map(String::from))
-                .unwrap_or(out);
+            let text =
+                serde_json::from_str::<serde_json::Value>(&out).ok().and_then(|v| v["result"].as_str().map(String::from)).unwrap_or(out);
             q.rows = parse_claude_usage(&text);
             if text.contains("using your subscription") {
                 q.extra.push(Extra::Subscription);
@@ -309,8 +307,7 @@ pub(crate) fn rollouts(dir: &Path, out: &mut Vec<(std::time::SystemTime, PathBuf
         let Ok(md) = e.metadata() else { continue };
         if md.is_dir() && depth < 4 {
             rollouts(&p, out, depth + 1);
-        } else if md.is_file()
-            && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
+        } else if md.is_file() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
         {
             if let Ok(m) = md.modified() {
                 out.push((m, p));
@@ -558,10 +555,7 @@ mod tests {
         assert_eq!(q.source, SourceKind::CodexAppServer);
         assert_eq!((&q.rows[0].window, q.rows[0].used, q.rows[0].resets_at), (&Window::FiveHour, Some(1.0), Some(1795028026)));
         assert_eq!((&q.rows[1].window, q.rows[1].used), (&Window::Week, Some(0.38)));
-        assert_eq!(
-            q.extra,
-            vec![Extra::Plan("plus".into()), Extra::LimitReached("rate_limit_reached".into()), Extra::ResetCredits(3)]
-        );
+        assert_eq!(q.extra, vec![Extra::Plan("plus".into()), Extra::LimitReached("rate_limit_reached".into()), Extra::ResetCredits(3)]);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! `agy --print=<prompt> --output-format stream-json`, resume with
 //! `--conversation <id>`. No SDK, no Gemini API, no bridge.
 
-use super::{Capabilities, short, Adapter, Event, Launch};
+use super::{short, Adapter, Capabilities, Event, Launch};
 use serde_json::Value;
 use std::process::Command;
 
@@ -71,10 +71,7 @@ impl Adapter for Antigravity {
                     Some("tool") => {
                         let name = s["tool_name"].as_str().unwrap_or("outil");
                         let params = &s["tool_info"]["parameters"];
-                        let arg = params
-                            .as_object()
-                            .and_then(|o| o.values().find_map(|v| v.as_str()))
-                            .unwrap_or("");
+                        let arg = params.as_object().and_then(|o| o.values().find_map(|v| v.as_str())).unwrap_or("");
                         match state {
                             "ACTIVE" => ev.push(Event::Tool(format!("{name} {}", short(arg, 120)).trim_end().into())),
                             "DONE" => {}
@@ -83,10 +80,7 @@ impl Adapter for Antigravity {
                     }
                     _ => {
                         if !matches!(state, "ACTIVE" | "DONE" | "") {
-                            ev.push(Event::Warning(format!(
-                                "step {}: state {state}",
-                                s["step_type"].as_str().unwrap_or("?")
-                            )));
+                            ev.push(Event::Warning(format!("step {}: state {state}", s["step_type"].as_str().unwrap_or("?"))));
                         }
                     }
                 }

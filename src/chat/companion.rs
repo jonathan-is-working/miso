@@ -5,8 +5,8 @@
 //!
 //! Pure rendering: the chat derives a [`View`] from its state at every frame.
 
-pub use super::pets::Pet as Kind;
 use super::pets;
+pub use super::pets::Pet as Kind;
 use crate::registry::AgentKind;
 use crate::theme as th;
 use ratatui::style::{Modifier, Style};

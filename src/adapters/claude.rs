@@ -2,7 +2,7 @@
 //! resume with `--resume <session_id>`. Permission mode is left to the user's
 //! Claude settings; denials are reported (system/permission_denied, result.permission_denials).
 
-use super::{Capabilities, short, Adapter, Event, Launch, LimitWindow};
+use super::{short, Adapter, Capabilities, Event, Launch, LimitWindow};
 use serde_json::Value;
 use std::process::Command;
 
@@ -68,7 +68,10 @@ impl Adapter for Claude {
             Some("assistant") => {
                 // tokens in the context at this call: everything sent (cached or not) + the answer
                 let u = &v["message"]["usage"];
-                let used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].iter().filter_map(|k| u[*k].as_u64()).reduce(|a, b| a + b);
+                let used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
+                    .iter()
+                    .filter_map(|k| u[*k].as_u64())
+                    .reduce(|a, b| a + b);
                 if used.is_some_and(|n| n > 0) && v["parent_tool_use_id"].is_null() {
                     ev.push(Event::Context { used, window: None });
                 }
@@ -85,10 +88,16 @@ impl Adapter for Claude {
                                 .as_array()
                                 .into_iter()
                                 .flatten()
-                                .map(|t| (t["status"].as_str().unwrap_or("pending").to_string(), t["content"].as_str().unwrap_or("").to_string()))
+                                .map(|t| {
+                                    (t["status"].as_str().unwrap_or("pending").to_string(), t["content"].as_str().unwrap_or("").to_string())
+                                })
                                 .collect(),
                         )),
-                        Some("tool_use") => ev.push(Event::ToolCall { id: b["id"].as_str().unwrap_or("").into(), title: tool_summary(b), input: b["input"].clone() }),
+                        Some("tool_use") => ev.push(Event::ToolCall {
+                            id: b["id"].as_str().unwrap_or("").into(),
+                            title: tool_summary(b),
+                            input: b["input"].clone(),
+                        }),
                         _ => {}
                     }
                 }
@@ -220,10 +229,7 @@ fn result_text(c: &Value) -> String {
 fn tool_summary(b: &Value) -> String {
     let name = b["name"].as_str().unwrap_or("outil");
     let i = &b["input"];
-    let arg = ["command", "file_path", "path", "pattern", "url", "description"]
-        .iter()
-        .find_map(|k| i[*k].as_str())
-        .unwrap_or("");
+    let arg = ["command", "file_path", "path", "pattern", "url", "description"].iter().find_map(|k| i[*k].as_str()).unwrap_or("");
     format!("{name} {}", short(arg, 120)).trim_end().to_string()
 }
 
@@ -238,7 +244,14 @@ mod tests {
         let init = r#"{"type":"system","subtype":"init","session_id":"fff7a7ea","model":"x"}"#;
         assert_eq!(a.parse_line(init), vec![Event::Session("fff7a7ea".into()), Event::Model("x".into())]);
         let tool = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"/p/hello2.txt","content":"hi"}}]}}"#;
-        assert_eq!(a.parse_line(tool), vec![Event::ToolCall { id: "t1".into(), title: "Write /p/hello2.txt".into(), input: serde_json::json!({"file_path": "/p/hello2.txt", "content": "hi"}) }]);
+        assert_eq!(
+            a.parse_line(tool),
+            vec![Event::ToolCall {
+                id: "t1".into(),
+                title: "Write /p/hello2.txt".into(),
+                input: serde_json::json!({"file_path": "/p/hello2.txt", "content": "hi"})
+            }]
+        );
         let out = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":[{"type":"text","text":"denied"}]}]}}"#;
         assert_eq!(a.parse_line(out), vec![Event::ToolResult { id: "t1".into(), ok: false, output: "denied".into() }]);
         let denied = r#"{"type":"system","subtype":"permission_denied","tool_name":"Write","message":"Claude requested permissions to write to /p/hello2.txt, but you haven't granted it yet."}"#;
@@ -255,7 +268,10 @@ mod tests {
         let todo = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"usage":{"input_tokens":3,"cache_read_input_tokens":20000,"cache_creation_input_tokens":500,"output_tokens":40},"content":[{"type":"tool_use","id":"t1","name":"TodoWrite","input":{"todos":[{"content":"Read","status":"completed","activeForm":"Reading"},{"content":"Fix","status":"in_progress","activeForm":"Fixing"}]}}]}}"#;
         assert_eq!(
             a.parse_line(todo),
-            vec![Event::Context { used: Some(20543), window: None }, Event::Plan(vec![("completed".into(), "Read".into()), ("in_progress".into(), "Fix".into())])]
+            vec![
+                Event::Context { used: Some(20543), window: None },
+                Event::Plan(vec![("completed".into(), "Read".into()), ("in_progress".into(), "Fix".into())])
+            ]
         );
         let win = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{},"modelUsage":{"claude-haiku":{"contextWindow":200000},"claude-opus":{"contextWindow":1000000}}}"#;
         assert!(a.parse_line(win).contains(&Event::Context { used: None, window: Some(1000000) }));
@@ -289,7 +305,20 @@ mod tests {
         let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().to_string()).collect();
         assert_eq!(
             args,
-            ["-p", "--output-format", "stream-json", "--verbose", "--model", "opus", "--effort", "high", "--resume", "s1", "--permission-mode", "acceptEdits"]
+            [
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--model",
+                "opus",
+                "--effort",
+                "high",
+                "--resume",
+                "s1",
+                "--permission-mode",
+                "acceptEdits"
+            ]
         );
     }
 }

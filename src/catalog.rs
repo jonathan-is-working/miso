@@ -113,11 +113,7 @@ pub fn parse_codex_models(r: &serde_json::Value) -> Vec<ModelInfo> {
 }
 
 fn agy_models(exe: &std::path::Path) -> Result<Vec<ModelInfo>, String> {
-    let out = std::process::Command::new(exe)
-        .arg("models")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
+    let out = std::process::Command::new(exe).arg("models").stdin(std::process::Stdio::null()).output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(format!("`agy models` exited with {}", out.status.code().unwrap_or(-1)));
     }
@@ -222,10 +218,8 @@ pub fn augment(cfg: &mut Config, cat: &Catalog) {
 /// A profile for one native model, unless one already runs it (`<agent>-<model>`, CLI default
 /// effort). Also used for an older model the user locks on.
 pub fn add_model(cfg: &mut Config, m: &ModelInfo) {
-    let covered = cfg
-        .profiles
-        .iter()
-        .any(|p| p.agent == m.agent && (p.model.as_deref() == Some(m.id.as_str()) || (p.model.is_none() && m.default)));
+    let covered =
+        cfg.profiles.iter().any(|p| p.agent == m.agent && (p.model.as_deref() == Some(m.id.as_str()) || (p.model.is_none() && m.default)));
     if covered {
         return;
     }
@@ -286,6 +280,5 @@ mod tests {
         assert!(!ids.contains(&"claude-opus"), "opus already has a profile");
         assert_eq!(cfg.efforts["c"].len(), 5);
         assert_eq!(cfg.efforts["cx"], ["low", "ultra"], "codex default model's efforts");
-
     }
 }

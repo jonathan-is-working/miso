@@ -174,10 +174,7 @@ impl Store {
                     // Do not crash on a corrupted file: keep a copy and start fresh.
                     let backup = dir.join(format!("tasks.json.corrupt-{}", now()));
                     let _ = std::fs::rename(&path, &backup);
-                    warning = Some(format!(
-                        "unreadable sessions file ({e}); backed up to {} and reset",
-                        backup.display()
-                    ));
+                    warning = Some(format!("unreadable sessions file ({e}); backed up to {} and reset", backup.display()));
                     Data::default()
                 }
             },

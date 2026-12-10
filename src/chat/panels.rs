@@ -42,7 +42,10 @@ impl Chat {
 
     /// Same for an ACP agent, kept with its name.
     pub(super) fn remember_acp(&mut self, env: &Env, name: &str, model: Option<String>) {
-        agentpick::save_last(&env.project, Some(&agentpick::Last { agent: "acp".into(), model, effort: None, acp: Some(name.to_string()) }));
+        agentpick::save_last(
+            &env.project,
+            Some(&agentpick::Last { agent: "acp".into(), model, effort: None, acp: Some(name.to_string()) }),
+        );
     }
 
     /// The model catalogue plus one group of rows per installed ACP agent (its default, then the
@@ -76,7 +79,12 @@ impl Chat {
         };
         if let Some((a, acp)) = menu {
             let last = self.agent_pick.as_ref().and_then(|ap| ap.last.clone()).filter(|l| l.agent() == Some(a) && l.acp == acp);
-            let cur = modelpick::Current { agent: a, acp, model: last.as_ref().and_then(|l| l.model.clone()), effort: last.and_then(|l| l.effort) };
+            let cur = modelpick::Current {
+                agent: a,
+                acp,
+                model: last.as_ref().and_then(|l| l.model.clone()),
+                effort: last.and_then(|l| l.effort),
+            };
             match self.catalog_with_acp(env) {
                 Some(cat) => {
                     self.agent_pick = None;
@@ -137,7 +145,12 @@ impl Chat {
             None => {
                 // no model given: the reference profile when it belongs to this agent, else the first one
                 let enabled = |p: &&Profile| p.enabled && p.agent == a;
-                let pick = env.cfg.profiles.iter().position(|p| p.id == env.cfg.reference && enabled(&p)).or_else(|| env.cfg.profiles.iter().position(|p| enabled(&p)));
+                let pick = env
+                    .cfg
+                    .profiles
+                    .iter()
+                    .position(|p| p.id == env.cfg.reference && enabled(&p))
+                    .or_else(|| env.cfg.profiles.iter().position(|p| enabled(&p)));
                 match pick {
                     Some(i) => {
                         self.remember(env, Some((a, env.cfg.profiles[i].model.clone(), env.cfg.profiles[i].effort.clone())));
@@ -149,7 +162,7 @@ impl Chat {
         }
     }
 
-    pub(super)     fn agent_running(&self) -> String {
+    pub(super) fn agent_running(&self) -> String {
         match &self.phase {
             Phase::Running(j) => companion::short(j.kind).to_string(),
             _ => "the agent".into(),
@@ -157,7 +170,7 @@ impl Chat {
     }
 
     /// Options of the approval panel for the request in front.
-    pub(super)     fn approval_options(&self) -> Vec<String> {
+    pub(super) fn approval_options(&self) -> Vec<String> {
         let Some(r) = self.approvals.front() else { return vec![] };
         let always = match approve::rule_for(&r.tool, &r.input) {
             (_, Some(p)) => format!("Yes, and don't ask again for `{p}` commands in this conversation"),
@@ -168,7 +181,7 @@ impl Chat {
 
     /// Keys of the approval panel: ↑↓ choose, Enter confirm, 1 2 3 direct, Esc no. False when
     /// the key is not the panel's (it goes to the input box).
-    pub(super)     fn approval_key(&mut self, k: &KeyEvent) -> bool {
+    pub(super) fn approval_key(&mut self, k: &KeyEvent) -> bool {
         let choice = match k.code {
             KeyCode::Up => {
                 self.approval_sel = (self.approval_sel + 2) % 3;
@@ -203,7 +216,10 @@ impl Chat {
                 });
             }
             _ => {
-                r.deny("The user said no to this action and wants to tell you what to do instead. Stop here and wait for their message.", true);
+                r.deny(
+                    "The user said no to this action and wants to tell you what to do instead. Stop here and wait for their message.",
+                    true,
+                );
                 for x in self.approvals.drain(..) {
                     x.deny("The user stopped the turn.", true);
                 }
@@ -215,18 +231,22 @@ impl Chat {
         true
     }
 
-    pub(super)     fn buddy_label(&self) -> String {
+    pub(super) fn buddy_label(&self) -> String {
         self.buddy_name.clone().unwrap_or_else(|| self.buddy_kind.label().to_string())
     }
 
-    pub(super)     fn companion_cmd(&mut self, arg: &str) {
+    pub(super) fn companion_cmd(&mut self, arg: &str) {
         let (word, rest) = arg.split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((arg, ""));
         let ok = Style::default().fg(th::ok());
         match word {
             "on" | "off" => {
                 self.buddy_on = word == "on";
                 let who = self.buddy_label();
-                let msg = if self.buddy_on { format!("  {who} is back next to the input box") } else { format!("  {who} is hiding (/companion on to bring it back)") };
+                let msg = if self.buddy_on {
+                    format!("  {who} is back next to the input box")
+                } else {
+                    format!("  {who} is hiding (/companion on to bring it back)")
+                };
                 self.info(vec![Line::styled(msg, ok)]);
             }
             "name" if !rest.is_empty() => {
@@ -248,10 +268,16 @@ impl Chat {
                 if word.is_empty() {
                     self.info(vec![
                         Line::from(vec![
-                            Span::styled(format!("  {}", self.buddy_label()), Style::default().fg(th::accent()).add_modifier(Modifier::BOLD)),
+                            Span::styled(
+                                format!("  {}", self.buddy_label()),
+                                Style::default().fg(th::accent()).add_modifier(Modifier::BOLD),
+                            ),
                             Span::styled(format!(" · {} — {}", self.buddy_kind.name(), self.buddy_kind.blurb()), dim()),
                         ]),
-                        Line::styled("  thinks while routing, works with the agent's colour, cheers or sulks when a reply ends, naps when idle", dim()),
+                        Line::styled(
+                            "  thinks while routing, works with the agent's colour, cheers or sulks when a reply ends, naps when idle",
+                            dim(),
+                        ),
                         Line::styled("  /companion list (its moods) · pet · name <name> · off", dim()),
                     ]);
                 }
@@ -276,10 +302,17 @@ impl Chat {
     }
 
     /// The companion's moods side by side (`/companion list`).
-    pub(super)     fn companion_gallery(&mut self) {
+    pub(super) fn companion_gallery(&mut self) {
         use companion::Mood;
         let col = companion::WIDTH as usize + 2;
-        let moods = [(Mood::Idle, "idle"), (Mood::Routing, "routing"), (Mood::Working, "working"), (Mood::Happy, "done"), (Mood::Sad, "failed"), (Mood::Sleepy, "asleep")];
+        let moods = [
+            (Mood::Idle, "idle"),
+            (Mood::Routing, "routing"),
+            (Mood::Working, "working"),
+            (Mood::Happy, "done"),
+            (Mood::Sad, "failed"),
+            (Mood::Sleepy, "asleep"),
+        ];
         let per_row = (self.w().saturating_sub(2) / col).clamp(1, moods.len());
         let mut out = vec![Line::from(vec![
             Span::styled(format!("  {}", self.buddy_label()), Style::default().fg(th::accent()).add_modifier(Modifier::BOLD)),
@@ -303,7 +336,7 @@ impl Chat {
     }
 
     /// What the companion shows, derived from the conversation state.
-    pub(super)     fn companion_view(&self) -> companion::View {
+    pub(super) fn companion_view(&self) -> companion::View {
         use companion::{Mood, View};
         let since = |t: Instant, s: u64| t.elapsed() < Duration::from_secs(s);
         if self.petted.is_some_and(|t| since(t, 3)) {
@@ -313,7 +346,9 @@ impl Chat {
             Phase::Routing { .. } => return View { mood: Mood::Routing, agent: None, say: Some("who's free?".into()) },
             Phase::Running(job) => {
                 let say = match self.entries.get(job.entry) {
-                    Some(Entry::Turn { reply, .. }) if since(reply.started, 4) || reply.parts.is_empty() => Some(format!("→ {}", companion::short(job.kind))),
+                    Some(Entry::Turn { reply, .. }) if since(reply.started, 4) || reply.parts.is_empty() => {
+                        Some(format!("→ {}", companion::short(job.kind)))
+                    }
                     _ => None,
                 };
                 return View { mood: Mood::Working, agent: Some(job.kind), say };
@@ -344,7 +379,7 @@ impl Chat {
     }
 
     /// Task state file of this conversation: `<work_dir>/state/<conversation id>.md`.
-    pub(super)     fn state_path(&mut self, env: &Env) -> PathBuf {
+    pub(super) fn state_path(&mut self, env: &Env) -> PathBuf {
         let dir = ensure_work_dir(&self.cwd(env), &env.cfg.chat.work_dir).join("state");
         let _ = std::fs::create_dir_all(&dir);
         let id = self.chat_id.get_or_insert_with(store::new_id).clone();
@@ -353,34 +388,42 @@ impl Chat {
 
     /// The agent holding the conversation: the one that answered last (not a side question)
     /// and still has its native session; with its configuration and whether that turn ended well.
-    pub(super)     fn holder(&self) -> Option<(AgentKind, Profile, bool)> {
-        self.entries.iter().rev().find_map(|e| match e {
-            Entry::Turn { reply, .. } if !reply.aside => reply.decision.as_ref().map(|d| (d.profile.clone(), reply.state == State::Done)),
-            _ => None,
-        })
-        .filter(|(p, _)| self.sessions[p.agent as usize].is_some())
-        .map(|(p, ok)| (p.agent, p, ok))
+    pub(super) fn holder(&self) -> Option<(AgentKind, Profile, bool)> {
+        self.entries
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Entry::Turn { reply, .. } if !reply.aside => {
+                    reply.decision.as_ref().map(|d| (d.profile.clone(), reply.state == State::Done))
+                }
+                _ => None,
+            })
+            .filter(|(p, _)| self.sessions[p.agent as usize].is_some())
+            .map(|(p, ok)| (p.agent, p, ok))
     }
 
     /// Miso's verb for the message of entry `entry`: random per run, stable during the turn.
-    pub(super)     fn verb(&self, entry: usize) -> &'static str {
+    pub(super) fn verb(&self, entry: usize) -> &'static str {
         let h = (self.verb_seed ^ (entry as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         VERBS[((h >> 29) % VERBS.len() as u64) as usize]
     }
 
-    pub(super)     fn trust_folder(&mut self, env: &Env) {
+    pub(super) fn trust_folder(&mut self, env: &Env) {
         match extras::trust(&env.cwd) {
             Ok(()) => {
                 self.trusted = true;
                 self.permissions = env.cfg.chat.permissions.clone();
-                self.info(vec![Line::styled(format!("  trusted: {} · {}", tilde(&env.cwd), permissions_text(&self.permissions)), Style::default().fg(th::ok()))]);
+                self.info(vec![Line::styled(
+                    format!("  trusted: {} · {}", tilde(&env.cwd), permissions_text(&self.permissions)),
+                    Style::default().fg(th::ok()),
+                )]);
             }
             Err(e) => self.info(vec![Line::styled(format!("  cannot save: {e}"), Style::default().fg(th::due()))]),
         }
     }
 
     /// The model family a change leads to (None: automatic routing).
-    pub(super)     fn switch_family(&self, env: &Env, to: &Switch) -> Option<(AgentKind, Option<String>)> {
+    pub(super) fn switch_family(&self, env: &Env, to: &Switch) -> Option<(AgentKind, Option<String>)> {
         match to {
             Switch::Auto => None,
             Switch::Profile(i) => Some((env.cfg.profiles[*i].agent, env.cfg.profiles[*i].model.clone())),
@@ -390,14 +433,18 @@ impl Chat {
         }
     }
 
-    pub(super)     fn apply_switch(&mut self, env: &Env, to: Switch) {
+    pub(super) fn apply_switch(&mut self, env: &Env, to: Switch) {
         let ok = Style::default().fg(th::ok());
         match to {
             Switch::Auto => {
                 self.profile = None;
                 self.triplet = None;
                 self.acp = None;
-                let still = self.lock.as_ref().map(|(a, m)| format!(" · still locked on {} (/lock off)", family_label(*a, m.as_deref()))).unwrap_or_default();
+                let still = self
+                    .lock
+                    .as_ref()
+                    .map(|(a, m)| format!(" · still locked on {} (/lock off)", family_label(*a, m.as_deref())))
+                    .unwrap_or_default();
                 self.info(vec![Line::styled(format!("  automatic routing{still}"), ok)]);
             }
             Switch::Profile(i) => {
@@ -425,7 +472,10 @@ impl Chat {
                 self.triplet = None;
                 self.acp = None;
                 self.info(vec![Line::styled(
-                    format!("  locked on {}: every message stays on it, the router only picks the reasoning effort · /lock off to unlock", family_label(a, m.as_deref())),
+                    format!(
+                        "  locked on {}: every message stays on it, the router only picks the reasoning effort · /lock off to unlock",
+                        family_label(a, m.as_deref())
+                    ),
                     ok,
                 )]);
                 self.lock = Some((a, m));
@@ -435,7 +485,7 @@ impl Chat {
 
     /// Change the model, asking first when the new one has another context window than the
     /// one holding the conversation (compact the session, or know what the new one receives).
-    pub(super)     fn request_switch(&mut self, env: &Env, to: Switch) {
+    pub(super) fn request_switch(&mut self, env: &Env, to: Switch) {
         let (Some((ta, tm)), Some((ha, hp, _))) = (self.switch_family(env, &to), self.holder()) else {
             return self.apply_switch(env, to);
         };
@@ -460,7 +510,10 @@ impl Chat {
         if ha == ta && adapters::for_agent(ha).capabilities().compact {
             let must = used.is_some_and(|u| u > tw * 9 / 10);
             text.push(if must {
-                format!("It no longer fits in {target}'s window: the session must be compacted first (summarized by {}).", agents_text(&[ha]))
+                format!(
+                    "It no longer fits in {target}'s window: the session must be compacted first (summarized by {}).",
+                    agents_text(&[ha])
+                )
             } else {
                 format!("The same session continues with {target}; compacting it first (a summary) leaves it room.")
             });
@@ -478,7 +531,7 @@ impl Chat {
         self.switch_ask = Some(SwitchAsk { to, sel: 0, text, opts });
     }
 
-    pub(super)     fn switch_key(&mut self, k: &KeyEvent, env: &Env) {
+    pub(super) fn switch_key(&mut self, k: &KeyEvent, env: &Env) {
         let Some(ask) = self.switch_ask.as_mut() else { return };
         let n = ask.opts.len();
         let pick = match k.code {
@@ -510,7 +563,7 @@ impl Chat {
     }
 
     /// The question asked in a folder seen for the first time.
-    pub(super)     fn trust_key(&mut self, k: &KeyEvent, env: &Env) {
+    pub(super) fn trust_key(&mut self, k: &KeyEvent, env: &Env) {
         let Some(sel) = self.trust_ask else { return };
         let choice = match k.code {
             KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab | KeyCode::Char('j') | KeyCode::Char('k') => {
@@ -526,12 +579,15 @@ impl Chat {
         if choice == 0 {
             self.trust_folder(env);
         } else {
-            self.info(vec![Line::styled("  read-only for this run: agents can read the folder, not change it (/trust to change your mind)", dim())]);
+            self.info(vec![Line::styled(
+                "  read-only for this run: agents can read the folder, not change it (/trust to change your mind)",
+                dim(),
+            )]);
         }
     }
 
     /// `/statusline`: editor, or `/statusline item item…`, `/statusline reset`.
-    pub(super)     fn statusline_cmd(&mut self, arg: &str) {
+    pub(super) fn statusline_cmd(&mut self, arg: &str) {
         let arg = arg.trim();
         if arg.is_empty() {
             let mut rows: Vec<(String, bool)> = self.status_items.iter().map(|s| (s.clone(), true)).collect();
@@ -557,7 +613,7 @@ impl Chat {
         self.set_status_items(items);
     }
 
-    pub(super)     fn set_status_items(&mut self, items: Vec<String>) {
+    pub(super) fn set_status_items(&mut self, items: Vec<String>) {
         crate::dashboard::save_statusline_setting(&items);
         self.info(vec![Line::styled(
             format!("  status line: {}", if items.is_empty() { "empty".to_string() } else { items.join(" · ") }),
@@ -567,7 +623,7 @@ impl Chat {
     }
 
     /// Editor keys: ↑↓ move, Space shows or hides, Shift-↑↓ (or K J) reorders, Enter saves.
-    pub(super)     fn status_key(&mut self, k: &KeyEvent) {
+    pub(super) fn status_key(&mut self, k: &KeyEvent) {
         let Some(sp) = &mut self.status_pick else { return };
         let n = sp.rows.len();
         let shift = k.modifiers.contains(KeyModifiers::SHIFT);
@@ -607,14 +663,14 @@ impl Chat {
         }
     }
 
-    pub(super)     fn open_theme_picker(&mut self) {
+    pub(super) fn open_theme_picker(&mut self) {
         let follow = crate::dashboard::theme_follows();
         let cur = th::index();
         self.theme_pick = Some(ThemePick { sel: if follow { 0 } else { cur + 1 }, original: cur, original_follow: follow });
     }
 
     /// Picker keys: moving previews the theme on the whole terminal, Enter keeps it, Esc restores.
-    pub(super)     fn theme_key(&mut self, k: &KeyEvent) {
+    pub(super) fn theme_key(&mut self, k: &KeyEvent) {
         let Some(tp) = &mut self.theme_pick else { return };
         let n = th::THEMES.len() + 1;
         let preview = |sel: usize| {

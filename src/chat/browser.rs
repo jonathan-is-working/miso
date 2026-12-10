@@ -355,7 +355,10 @@ fn draw(f: &mut Frame, b: &Browser) {
         ]),
         (_, Some((m, err))) => Line::styled(format!(" {m}"), Style::default().fg(if *err { th::warn() } else { th::ok() })),
         (Edit::Search, _) => Line::styled(" type to filter · ↑↓ move · Enter resume · Esc clear", dim()),
-        _ => Line::styled(" ↑↓ move · Enter resume · type to search · Tab this project/all · Ctrl-R rename · Ctrl-D delete · Esc close", dim()),
+        _ => Line::styled(
+            " ↑↓ move · Enter resume · type to search · Tab this project/all · Ctrl-R rename · Ctrl-D delete · Esc close",
+            dim(),
+        ),
     };
     f.render_widget(Paragraph::new(line).style(Style::default().bg(th::panel())), foot);
 }
@@ -364,7 +367,11 @@ fn draw_list(f: &mut Frame, b: &Browser, area: Rect) {
     let w = area.width as usize;
     if b.shown.is_empty() {
         let msg = if b.chats.is_empty() {
-            if b.all { "  no saved conversation yet" } else { "  no conversation in this project yet · Tab: all projects" }
+            if b.all {
+                "  no saved conversation yet"
+            } else {
+                "  no conversation in this project yet · Tab: all projects"
+            }
         } else {
             "  nothing matches the search"
         };
@@ -442,7 +449,19 @@ fn draw_preview(f: &mut Frame, b: &Browser, area: Rect) {
         Line::styled(format!(" {}", c.title.replace('\n', " ")), Style::default().fg(th::text()).add_modifier(Modifier::BOLD)),
         Line::styled(format!(" {}", tilde(&c.cwd)), Style::default().fg(th::accent())),
         Line::styled(
-            format!(" {}", trunc(&format!("{} message{} · last {} · started {}", c.messages(), if c.messages() == 1 { "" } else { "s" }, store::ago(c.updated_at), crate::sessions::fmt_ts(c.created_at)), w)),
+            format!(
+                " {}",
+                trunc(
+                    &format!(
+                        "{} message{} · last {} · started {}",
+                        c.messages(),
+                        if c.messages() == 1 { "" } else { "s" },
+                        store::ago(c.updated_at),
+                        crate::sessions::fmt_ts(c.created_at)
+                    ),
+                    w
+                )
+            ),
             dim(),
         ),
     ];
@@ -463,7 +482,10 @@ fn draw_preview(f: &mut Frame, b: &Browser, area: Rect) {
     }
     let here = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
     if c.cwd != here {
-        l.push(Line::styled(format!(" {}", trunc("other folder: agents get an excerpt, not their own sessions", w)), Style::default().fg(th::warn())));
+        l.push(Line::styled(
+            format!(" {}", trunc("other folder: agents get an excerpt, not their own sessions", w)),
+            Style::default().fg(th::warn()),
+        ));
     }
     l.push(Line::raw(""));
     // the last exchanges, newest at the bottom
@@ -499,7 +521,10 @@ fn draw_preview(f: &mut Frame, b: &Browser, area: Rect) {
                 }
             }
             SavedEntry::Shell { cmd, .. } => {
-                ex.push(Line::from(vec![Span::styled(" ! ", Style::default().fg(th::tone())), Span::styled(trunc(cmd, w.saturating_sub(3)), dim())]));
+                ex.push(Line::from(vec![
+                    Span::styled(" ! ", Style::default().fg(th::tone())),
+                    Span::styled(trunc(cmd, w.saturating_sub(3)), dim()),
+                ]));
             }
         }
     }

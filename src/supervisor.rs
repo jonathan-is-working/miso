@@ -321,11 +321,9 @@ pub fn execute(
     } else if !status.success() {
         out.error = Some(match &result {
             Some((false, Some(d))) => format!("{d}{}", stderr_hint()),
-            _ => format!(
-                "the CLI exited with {}{}",
-                out.exit_code.map(|c| format!("code {c}")).unwrap_or("a signal".into()),
-                stderr_hint()
-            ),
+            _ => {
+                format!("the CLI exited with {}{}", out.exit_code.map(|c| format!("code {c}")).unwrap_or("a signal".into()), stderr_hint())
+            }
         });
         Status::Failed
     } else {

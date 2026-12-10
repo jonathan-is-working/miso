@@ -649,11 +649,8 @@ fn apply_theme_setting(follow: bool, name: Option<&str>) {
 
 impl App {
     pub fn new(project: String, profiles: Vec<Profile>, cli: CliPaths, live: bool, settings: Option<PathBuf>) -> App {
-        let st: Settings = settings
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let st: Settings =
+            settings.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let follow_sb = st.theme.as_deref().is_none_or(|t| t == "follow");
         if settings.is_some() {
             apply_theme_setting(follow_sb, st.theme.as_deref());
@@ -853,7 +850,17 @@ impl App {
             Panel::Runs => s
                 .recent
                 .iter()
-                .map(|r| format!("{} {} {} {} {} {}", r.project, r.agent, r.model, r.status, r.kind, r.error.clone().or(r.summary.clone()).unwrap_or_default()))
+                .map(|r| {
+                    format!(
+                        "{} {} {} {} {} {}",
+                        r.project,
+                        r.agent,
+                        r.model,
+                        r.status,
+                        r.kind,
+                        r.error.clone().or(r.summary.clone()).unwrap_or_default()
+                    )
+                })
                 .collect(),
             Panel::Decisions => s
                 .decisions
@@ -1002,7 +1009,8 @@ impl App {
 
     fn open_themes(&mut self) {
         let cur = th::index();
-        self.theme_picker = Some(ThemePicker { sel: if self.follow_sb { 0 } else { cur + 1 }, original: cur, original_follow: self.follow_sb });
+        self.theme_picker =
+            Some(ThemePicker { sel: if self.follow_sb { 0 } else { cur + 1 }, original: cur, original_follow: self.follow_sb });
     }
 
     fn preview_theme(sel: usize) {
@@ -1278,7 +1286,10 @@ impl App {
                     kv("Native session", r.session.clone().unwrap_or("(none)".into())),
                 ];
                 if let (Some(sid), Some(kind)) = (&r.session, AgentKind::parse(&r.agent)) {
-                    l.push(kv("Resume interactively", crate::adapters::for_agent(kind).interactive_resume_hint(self.cli.for_agent(kind), sid)));
+                    l.push(kv(
+                        "Resume interactively",
+                        crate::adapters::for_agent(kind).interactive_resume_hint(self.cli.for_agent(kind), sid),
+                    ));
                 }
                 l.push(kv("Routing", format!("{} — {}", source_long(&r.source), reason_label(&r.reason))));
                 if let Some(e) = &r.error {
@@ -1293,10 +1304,7 @@ impl App {
                     l.push(Line::from(Span::styled(line.to_string(), Style::new().fg(th::text()))));
                 }
                 l.push(Line::from(""));
-                l.push(Line::from(Span::styled(
-                    "Technical end only: does not prove the task was done.",
-                    Style::new().fg(th::faint()),
-                )));
+                l.push(Line::from(Span::styled("Technical end only: does not prove the task was done.", Style::new().fg(th::faint()))));
                 Pager { title: format!("run {}", r.task_id), lines: l, scroll: 0 }
             }),
             Panel::Models => s.rows.get(cur).map(|r| {
@@ -1666,7 +1674,10 @@ fn draw_help(f: &mut Frame) {
             if v.is_empty() {
                 Line::from(Span::styled(*k, Style::new().fg(th::accent()).add_modifier(Modifier::BOLD)))
             } else {
-                Line::from(vec![Span::styled(format!("  {k:<30}"), Style::new().fg(th::text())), Span::styled(*v, Style::new().fg(th::muted()))])
+                Line::from(vec![
+                    Span::styled(format!("  {k:<30}"), Style::new().fg(th::text())),
+                    Span::styled(*v, Style::new().fg(th::muted())),
+                ])
             }
         })
         .collect();
@@ -1713,7 +1724,10 @@ fn draw_quota_list(f: &mut Frame, app: &App, ql: Vec<QLine>, area: Rect) {
 }
 
 fn stat(label: &str, value: String, color: ratatui::style::Color) -> Line<'static> {
-    Line::from(vec![Span::styled(format!(" {label:<18}"), Style::new().fg(th::muted())), Span::styled(value, Style::new().fg(color).add_modifier(Modifier::BOLD))])
+    Line::from(vec![
+        Span::styled(format!(" {label:<18}"), Style::new().fg(th::muted())),
+        Span::styled(value, Style::new().fg(color).add_modifier(Modifier::BOLD)),
+    ])
 }
 
 fn draw_totals(f: &mut Frame, s: &Summary, area: Rect) {
@@ -1774,7 +1788,10 @@ fn draw_quota_cards(f: &mut Frame, app: &App, body: Rect) {
             let sel = focused && app.cursor.get(&Panel::Card(i)).copied().unwrap_or(0) == j;
             if !r.scope.is_empty() && last_scope.as_deref() != Some(r.scope.as_str()) {
                 lines.push(Line::from(""));
-                lines.push(Line::from(Span::styled(scope_label(&r.scope).to_uppercase(), Style::new().fg(th::agent(&q.agent)).add_modifier(Modifier::BOLD))));
+                lines.push(Line::from(Span::styled(
+                    scope_label(&r.scope).to_uppercase(),
+                    Style::new().fg(th::agent(&q.agent)).add_modifier(Modifier::BOLD),
+                )));
                 last_scope = Some(r.scope.clone());
             } else if r.scope.is_empty() {
                 lines.push(Line::from(""));
@@ -1806,22 +1823,9 @@ fn draw_quota_cards(f: &mut Frame, app: &App, body: Rect) {
 fn draw_models(f: &mut Frame, app: &App, s: &Summary, area: Rect) {
     let focused = app.focus == Panel::Models;
     let now = now();
-    let header = Row::new(vec![
-        "Profile",
-        "Agent",
-        "Model",
-        "Effort",
-        "Runs",
-        "✓",
-        "✗",
-        "■",
-        "Tokens in",
-        "Tokens out",
-        "Cost",
-        "Avg",
-        "Last used",
-    ])
-    .style(header_style());
+    let header =
+        Row::new(vec!["Profile", "Agent", "Model", "Effort", "Runs", "✓", "✗", "■", "Tokens in", "Tokens out", "Cost", "Avg", "Last used"])
+            .style(header_style());
     let rows: Vec<Row> = s
         .rows
         .iter()
@@ -1872,7 +1876,12 @@ fn draw_models(f: &mut Frame, app: &App, s: &Summary, area: Rect) {
     }
     let title = format!("models · sort {} · dimmed = unused in period", app.sort.label());
     f.render_stateful_widget(
-        Table::new(rows, widths).header(header).block(panel(title, focused)).column_spacing(1).row_highlight_style(sel_style()).highlight_symbol("› "),
+        Table::new(rows, widths)
+            .header(header)
+            .block(panel(title, focused))
+            .column_spacing(1)
+            .row_highlight_style(sel_style())
+            .highlight_symbol("› "),
         area,
         &mut st,
     );
@@ -1882,18 +1891,8 @@ fn draw_runs(f: &mut Frame, app: &mut App, s: &Summary, area: Rect) {
     let focused = app.focus == Panel::Runs;
     app.page = area.height.saturating_sub(3).max(1) as usize;
     let now = now();
-    let header = Row::new(vec![
-        "When",
-        "Project",
-        "Agent / model",
-        "Type",
-        "Status",
-        "Time",
-        "Tokens",
-        "Cost",
-        "Last message / error",
-    ])
-    .style(header_style());
+    let header = Row::new(vec!["When", "Project", "Agent / model", "Type", "Status", "Time", "Tokens", "Cost", "Last message / error"])
+        .style(header_style());
     let rows: Vec<Row> = s
         .recent
         .iter()
@@ -1912,7 +1911,10 @@ fn draw_runs(f: &mut Frame, app: &mut App, s: &Summary, area: Rect) {
                 Line::from(Span::styled(dur(r.duration_ms / 1000), Style::new().fg(th::text()))),
                 Line::from(Span::styled(r.tokens.map(num).unwrap_or("?".into()), Style::new().fg(th::text()))),
                 Line::from(Span::styled(money(r.cost), Style::new().fg(th::text()))),
-                Line::from(Span::styled(crate::adapters::short(&msg, 200), Style::new().fg(if r.error.is_some() { th::due() } else { th::muted() }))),
+                Line::from(Span::styled(
+                    crate::adapters::short(&msg, 200),
+                    Style::new().fg(if r.error.is_some() { th::due() } else { th::muted() }),
+                )),
             ]);
             if matches_search(app, &text) {
                 row.style(hit_style())
@@ -2004,7 +2006,14 @@ fn draw_routing(f: &mut Frame, app: &mut App, s: &Summary, body: Rect) {
             }
         })
         .collect();
-    let widths = [Constraint::Length(15), Constraint::Length(14), Constraint::Length(10), Constraint::Length(40), Constraint::Length(5), Constraint::Min(10)];
+    let widths = [
+        Constraint::Length(15),
+        Constraint::Length(14),
+        Constraint::Length(10),
+        Constraint::Length(40),
+        Constraint::Length(5),
+        Constraint::Min(10),
+    ];
     let mut st = TableState::default();
     if !rows.is_empty() {
         st.select(Some(app.cursor.get(&Panel::Decisions).copied().unwrap_or(0).min(rows.len() - 1)));
@@ -2177,7 +2186,16 @@ pub fn run(project: String, profiles: Vec<Profile>, cli: CliPaths, live: bool) -
 
 /// Non-interactive snapshot (plain text) of a view (1–5).
 #[allow(clippy::too_many_arguments)]
-pub fn snapshot(project: String, profiles: Vec<Profile>, cli: CliPaths, live: bool, width: u16, height: u16, all_time: bool, view: usize) -> String {
+pub fn snapshot(
+    project: String,
+    profiles: Vec<Profile>,
+    cli: CliPaths,
+    live: bool,
+    width: u16,
+    height: u16,
+    all_time: bool,
+    view: usize,
+) -> String {
     let mut app = App::new(project, profiles, cli, live, Some(settings_path()));
     app.refresh_live_blocking();
     if all_time {
@@ -2273,7 +2291,12 @@ mod tests {
     #[test]
     fn aggregates_by_reported_model_project_and_period() {
         let tasks = vec![
-            task(0, "/a", Source::Llm, vec![(Status::Finished, Some(0.5), Some("claude-opus-x"), 1000), (Status::Failed, Some(0.25), Some("claude-opus-x"), 2000)]),
+            task(
+                0,
+                "/a",
+                Source::Llm,
+                vec![(Status::Finished, Some(0.5), Some("claude-opus-x"), 1000), (Status::Failed, Some(0.25), Some("claude-opus-x"), 2000)],
+            ),
             task(1, "/b", Source::Fallback("x".into()), vec![(Status::Interrupted, None, None, 3000)]),
         ];
         let cfg = Config::parse(SAMPLE).unwrap();
@@ -2409,7 +2432,13 @@ mod tests {
                 agent: "codex".into(),
                 source: SourceKind::CodexJournal,
                 observed_at: now(),
-                rows: vec![quotas::QuotaRow { scope: "codex".into(), window: Window::FiveHour, used: Some(0.59), resets_at: Some(now() + 3600), reset_text: None }],
+                rows: vec![quotas::QuotaRow {
+                    scope: "codex".into(),
+                    window: Window::FiveHour,
+                    used: Some(0.59),
+                    resets_at: Some(now() + 3600),
+                    reset_text: None,
+                }],
                 extra: vec![Extra::Plan("plus".into())],
                 error: None,
             },
@@ -2417,7 +2446,13 @@ mod tests {
                 agent: "antigravity".into(),
                 source: SourceKind::AgyQuota,
                 observed_at: now(),
-                rows: vec![quotas::QuotaRow { scope: "Gemini Models".into(), window: Window::Week, used: Some(0.0), resets_at: None, reset_text: None }],
+                rows: vec![quotas::QuotaRow {
+                    scope: "Gemini Models".into(),
+                    window: Window::Week,
+                    used: Some(0.0),
+                    resets_at: None,
+                    reset_text: None,
+                }],
                 extra: vec![],
                 error: Some("timeout 45s".into()),
             },

@@ -3,7 +3,7 @@
 //! `-c model_reasoning_effort="<effort>"`. Sandbox/approvals stay those of the
 //! user's Codex config. No App Server, no SDK.
 
-use super::{Capabilities, short, Adapter, Event, Launch};
+use super::{short, Adapter, Capabilities, Event, Launch};
 use serde_json::Value;
 use std::process::Command;
 
@@ -70,14 +70,10 @@ impl Adapter for Codex {
                         title: format!("Shell {}", short(&unwrap_shell(it["command"].as_str().unwrap_or("")), 140)),
                         input: Value::Null,
                     }),
-                    Some("mcp_tool_call") => ev.push(Event::Tool(format!(
-                        "MCP {}.{}",
-                        it["server"].as_str().unwrap_or("?"),
-                        it["tool"].as_str().unwrap_or("?")
-                    ))),
-                    Some("web_search") => {
-                        ev.push(Event::Tool(format!("web search: {}", short(it["query"].as_str().unwrap_or(""), 100))))
+                    Some("mcp_tool_call") => {
+                        ev.push(Event::Tool(format!("MCP {}.{}", it["server"].as_str().unwrap_or("?"), it["tool"].as_str().unwrap_or("?"))))
                     }
+                    Some("web_search") => ev.push(Event::Tool(format!("web search: {}", short(it["query"].as_str().unwrap_or(""), 100)))),
                     _ => {}
                 }
             }
@@ -107,9 +103,7 @@ impl Adapter for Codex {
                             .collect();
                         ev.push(Event::Tool(format!("files: {}", short(&files.join(", "), 160))));
                     }
-                    Some("error") => {
-                        ev.push(Event::Warning(short(it["message"].as_str().unwrap_or("error"), 200)))
-                    }
+                    Some("error") => ev.push(Event::Warning(short(it["message"].as_str().unwrap_or("error"), 200))),
                     _ => {}
                 }
             }
@@ -182,12 +176,12 @@ mod tests {
     #[test]
     fn parses_real_stream() {
         let a = Codex;
-        assert_eq!(
-            a.parse_line(r#"{"type":"thread.started","thread_id":"01a1e44d"}"#),
-            vec![Event::Session("01a1e44d".into())]
-        );
+        assert_eq!(a.parse_line(r#"{"type":"thread.started","thread_id":"01a1e44d"}"#), vec![Event::Session("01a1e44d".into())]);
         let started = r#"{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"/bin/zsh -lc \"printf 'hi' > hello.txt\"","aggregated_output":"","exit_code":null,"status":"in_progress"}}"#;
-        assert_eq!(a.parse_line(started), vec![Event::ToolCall { id: "item_0".into(), title: "Shell printf 'hi' > hello.txt".into(), input: Value::Null }]);
+        assert_eq!(
+            a.parse_line(started),
+            vec![Event::ToolCall { id: "item_0".into(), title: "Shell printf 'hi' > hello.txt".into(), input: Value::Null }]
+        );
         let ok = r#"{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"x","aggregated_output":"hi\n","exit_code":0,"status":"completed"}}"#;
         assert_eq!(a.parse_line(ok), vec![Event::ToolResult { id: "item_0".into(), ok: true, output: "hi\n".into() }]);
         let bad = r#"{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"cargo test","aggregated_output":"a\nerror: boom\n","exit_code":101,"status":"failed"}}"#;
@@ -196,7 +190,8 @@ mod tests {
             a.parse_line(r#"{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"DONE"}}"#),
             vec![Event::Text("DONE".into())]
         );
-        let done = a.parse_line(r#"{"type":"turn.completed","usage":{"input_tokens":36492,"cached_input_tokens":18048,"output_tokens":90}}"#);
+        let done =
+            a.parse_line(r#"{"type":"turn.completed","usage":{"input_tokens":36492,"cached_input_tokens":18048,"output_tokens":90}}"#);
         assert_eq!(done[0], Event::Usage { input_tokens: Some(36492), output_tokens: Some(90), cost_usd: None });
         let failed = a.parse_line(r#"{"type":"turn.failed","error":{"message":"quota"}}"#);
         assert_eq!(failed[0], Event::Result { ok: false, detail: Some("quota".into()), final_text: None });

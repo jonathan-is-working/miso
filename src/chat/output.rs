@@ -2,7 +2,7 @@ use super::*;
 
 impl Chat {
     /// The forced choice, as shown to the user ("claude-opus-high", "codex/gpt-6.2-sol/xhigh").
-    pub(super)     fn forced_label(&self, env: &Env) -> Option<String> {
+    pub(super) fn forced_label(&self, env: &Env) -> Option<String> {
         if let Some((n, m)) = &self.acp {
             return Some(format!("acp:{n}/{}", m.as_deref().unwrap_or("default")));
         }
@@ -32,11 +32,11 @@ impl Chat {
         Some(s)
     }
 
-    pub(super)     fn forced_agent(&self, env: &Env) -> Option<AgentKind> {
+    pub(super) fn forced_agent(&self, env: &Env) -> Option<AgentKind> {
         self.acp.as_ref().map(|_| AgentKind::Acp).or(self.triplet.as_ref().map(|t| t.0)).or(self.profile.map(|i| env.cfg.profiles[i].agent))
     }
 
-    pub(super)     fn manual(&self, env: &Env) -> ManualChoice {
+    pub(super) fn manual(&self, env: &Env) -> ManualChoice {
         if let Some((n, m)) = &self.acp {
             return ManualChoice { profile: None, agent: Some(format!("acp:{n}")), model: m.clone(), effort: None };
         }
@@ -46,12 +46,12 @@ impl Chat {
         }
     }
 
-    pub(super)     fn catalog(&self) -> Option<crate::catalog::Catalog> {
+    pub(super) fn catalog(&self) -> Option<crate::catalog::Catalog> {
         self.catalog.lock().ok().and_then(|g| g.clone())
     }
 
     /// Key that stops a running reply: with vim keys, Esc first leaves Insert mode.
-    pub(super)     fn stop_key(&self) -> &'static str {
+    pub(super) fn stop_key(&self) -> &'static str {
         if self.vim_on && self.vim.mode == vim::Mode::Insert {
             "Ctrl-C"
         } else {
@@ -60,7 +60,7 @@ impl Chat {
     }
 
     /// Block cursor in vim Normal mode, bar in Insert mode, the user's shape otherwise.
-    pub(super)     fn apply_cursor_shape(&mut self) {
+    pub(super) fn apply_cursor_shape(&mut self) {
         let want = self.vim_on.then_some(self.vim.mode == vim::Mode::Normal);
         if want.is_some() != self.cursor_block.is_some() || want != self.cursor_block {
             let st = match want {
@@ -73,7 +73,7 @@ impl Chat {
         }
     }
 
-    pub(super)     fn flush_pending(&mut self, terminal: &mut DefaultTerminal) {
+    pub(super) fn flush_pending(&mut self, terminal: &mut DefaultTerminal) {
         // a closed terminal reports 0 rows, and ratatui's insert_before then loops forever
         // (chunks of min(lines, rows) = 0 lines): nothing to write on, drop the lines
         let _ = terminal.autoresize();
@@ -124,22 +124,22 @@ impl Chat {
         }
     }
 
-    pub(super)     fn emit(&mut self, lines: Vec<Line<'static>>) {
+    pub(super) fn emit(&mut self, lines: Vec<Line<'static>>) {
         self.pending.extend(lines);
     }
 
-    pub(super)     fn info(&mut self, lines: Vec<Line<'static>>) {
+    pub(super) fn info(&mut self, lines: Vec<Line<'static>>) {
         self.pending.push(Line::raw(""));
         self.pending.extend(lines);
     }
 
-    pub(super)     fn w(&self) -> usize {
+    pub(super) fn w(&self) -> usize {
         self.width.max(20) as usize
     }
 
     /// The banner text beside the companion (5 rows).
     /// Three short lines, like Claude Code's: name and version, agents and permissions, folder.
-    pub(super)     fn header_text(&self, env: &Env) -> Vec<Line<'static>> {
+    pub(super) fn header_text(&self, env: &Env) -> Vec<Line<'static>> {
         let mut agents = vec![];
         for (i, a) in ["claude", "codex", "agy"].iter().enumerate() {
             if i > 0 {
@@ -163,7 +163,7 @@ impl Chat {
         ]
     }
 
-    pub(super)     fn header_lines(&self, env: &Env) -> Vec<Line<'static>> {
+    pub(super) fn header_lines(&self, env: &Env) -> Vec<Line<'static>> {
         let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
         let sprite = self.buddy_on && self.width >= companion::MIN_TERM_WIDTH;
         let how = match (sprite, kitty::cell_px().is_some()) {
@@ -174,14 +174,14 @@ impl Chat {
         companion::header(&self.companion_view(), self.buddy_kind, ms, self.header_text(env), self.w(), how)
     }
 
-    pub(super)     fn welcome(&mut self, env: &Env) {
+    pub(super) fn welcome(&mut self, env: &Env) {
         let mut l = self.header_lines(env);
         l.push(Line::raw(""));
         self.emit(l);
     }
 
     /// Repaint the header where it is on screen (animation); only its visible rows.
-    pub(super)     fn paint_header(&mut self, terminal: &mut DefaultTerminal, env: &Env) {
+    pub(super) fn paint_header(&mut self, terminal: &mut DefaultTerminal, env: &Env) {
         let Some(top) = self.header else { return };
         if !self.pending.is_empty() {
             return;
@@ -193,7 +193,8 @@ impl Chat {
         };
         let lines = self.header_lines(env);
         let first = (-top).max(0) as usize;
-        let rows: Vec<Line<'static>> = lines.into_iter().enumerate().filter(|(i, _)| *i >= first && top + (*i as i32) < limit).map(|(_, l)| l).collect();
+        let rows: Vec<Line<'static>> =
+            lines.into_iter().enumerate().filter(|(i, _)| *i >= first && top + (*i as i32) < limit).map(|(_, l)| l).collect();
         if rows.is_empty() {
             return;
         }
@@ -220,7 +221,7 @@ impl Chat {
 
     /// kitty: the companion as a picture over the header's first cells (re-sent only when the
     /// frame changes; left in place, and scrolled by kitty, once the header leaves the screen).
-    pub(super)     fn paint_image(&mut self, top: i32, limit: i32) {
+    pub(super) fn paint_image(&mut self, top: i32, limit: i32) {
         let shown = self.buddy_on && self.width >= companion::MIN_TERM_WIDTH;
         let Some(cell) = kitty::cell_px().filter(|_| shown) else {
             if self.img_key.take().is_some() {
@@ -247,7 +248,7 @@ impl Chat {
         self.img_key = Some(key);
     }
 
-    pub(super)     fn reply_mut(&mut self, entry: usize) -> Option<&mut Reply> {
+    pub(super) fn reply_mut(&mut self, entry: usize) -> Option<&mut Reply> {
         match self.entries.get_mut(entry) {
             Some(Entry::Turn { reply, .. }) => Some(reply),
             _ => None,
@@ -255,7 +256,7 @@ impl Chat {
     }
 
     /// The conversation full screen, `up` lines above its end.
-    pub(super)     fn open_history(&mut self, up: usize) {
+    pub(super) fn open_history(&mut self, up: usize) {
         let rows = self.term_h.saturating_sub(1) as usize;
         let lines = self.conversation_lines(self.w(), false);
         // nothing above the screen: nothing to scroll back to
@@ -264,12 +265,12 @@ impl Chat {
         }
     }
 
-    pub(super)     fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         !matches!(self.phase, Phase::Idle)
     }
 
     /// Write the finished parts of a reply to the scrollback.
-    pub(super)     fn sync(&mut self, entry: usize) {
+    pub(super) fn sync(&mut self, entry: usize) {
         let w = self.w();
         let root = self.root.clone();
         let full = self.tools_full;
@@ -310,7 +311,9 @@ impl Chat {
             }
             match seg {
                 // a text partly written already: only its rest
-                [Part::Text(t)] if reply.text_lines > 0 => out.extend(markdown::render(t, w, "  ", &root).into_iter().skip(reply.text_lines)),
+                [Part::Text(t)] if reply.text_lines > 0 => {
+                    out.extend(markdown::render(t, w, "  ", &root).into_iter().skip(reply.text_lines))
+                }
                 _ => out.extend(render_segment(seg, w, &root, full, None)),
             }
             reply.text_lines = 0;

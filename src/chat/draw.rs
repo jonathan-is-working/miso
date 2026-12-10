@@ -39,8 +39,15 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
         let lines = approval_lines(r, &c.approval_options(), c.approval_sel, width.saturating_sub(4), c.approvals.len() - 1);
         let h = (lines.len() as u16 + 2).min(live.height);
         let rect = Rect { y: live.y + live.height - h, height: h, ..live };
-        let title = Span::styled(format!(" {} wants to {} ", c.agent_running(), approval_verb(&r.tool)), Style::default().fg(th::warn()).add_modifier(Modifier::BOLD));
-        let block = Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(th::warn())).title(title);
+        let title = Span::styled(
+            format!(" {} wants to {} ", c.agent_running(), approval_verb(&r.tool)),
+            Style::default().fg(th::warn()).add_modifier(Modifier::BOLD),
+        );
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(th::warn()))
+            .title(title);
         let inner = block.inner(rect);
         f.render_widget(block, rect);
         f.render_widget(Paragraph::new(lines), inner);
@@ -48,8 +55,13 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
         let lines = switch_lines(ask, width.saturating_sub(4));
         let h = (lines.len() as u16 + 2).min(live.height);
         let rect = Rect { y: live.y + live.height - h, height: h, ..live };
-        let title = Span::styled(" Switch to a model with another context window? ", Style::default().fg(th::warn()).add_modifier(Modifier::BOLD));
-        let block = Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(th::warn())).title(title);
+        let title =
+            Span::styled(" Switch to a model with another context window? ", Style::default().fg(th::warn()).add_modifier(Modifier::BOLD));
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(th::warn()))
+            .title(title);
         let inner = block.inner(rect);
         f.render_widget(block, rect);
         f.render_widget(Paragraph::new(lines), inner);
@@ -58,7 +70,11 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
         let h = (lines.len() as u16 + 2).min(live.height);
         let rect = Rect { y: live.y + live.height - h, height: h, ..live };
         let title = Span::styled(" Do you trust the files in this folder? ", Style::default().fg(th::warn()).add_modifier(Modifier::BOLD));
-        let block = Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(th::warn())).title(title);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(th::warn()))
+            .title(title);
         let inner = block.inner(rect);
         f.render_widget(block, rect);
         f.render_widget(Paragraph::new(lines), inner);
@@ -66,8 +82,13 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
         let lines = worktree::ask_lines(sel, width.saturating_sub(4));
         let h = (lines.len() as u16 + 2).min(live.height);
         let rect = Rect { y: live.y + live.height - h, height: h, ..live };
-        let title = Span::styled(" Run this conversation in its own git worktree? ", Style::default().fg(th::warn()).add_modifier(Modifier::BOLD));
-        let block = Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(th::warn())).title(title);
+        let title =
+            Span::styled(" Run this conversation in its own git worktree? ", Style::default().fg(th::warn()).add_modifier(Modifier::BOLD));
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(th::warn()))
+            .title(title);
         let inner = block.inner(rect);
         f.render_widget(block, rect);
         f.render_widget(Paragraph::new(lines), inner);
@@ -87,7 +108,11 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
         let lw = p.items.iter().map(|i| i.label.width()).max().unwrap_or(0).min(36);
         for (i, it) in p.items.iter().enumerate().skip(first).take(POPUP_ROWS) {
             let selected = i == p.sel;
-            let st = if selected { Style::default().fg(th::text()).bg(th::sel()).add_modifier(Modifier::BOLD) } else { Style::default().fg(th::accent()) };
+            let st = if selected {
+                Style::default().fg(th::text()).bg(th::sel()).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(th::accent())
+            };
             let label = format!(" {} ", pad_w(&truncate_w(&it.label, lw), lw));
             let detail_w = width.saturating_sub(label.width() + 2);
             live_lines.push(Line::from(vec![
@@ -170,9 +195,13 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
                     let stop = if job.interrupt.is_some() { "stopping…".to_string() } else { format!("{} stop", c.stop_key()) };
                     if c.spinner_on {
                         // Miso's verb, in the agent's colour; what really happens stays beside it
-                        let acts = if n_tools > 0 { format!(" · {n_tools} action{}", if n_tools > 1 { "s" } else { "" }) } else { String::new() };
+                        let acts =
+                            if n_tools > 0 { format!(" · {n_tools} action{}", if n_tools > 1 { "s" } else { "" }) } else { String::new() };
                         live_lines.push(Line::from(vec![
-                            Span::styled(format!("{spin} {}…", c.verb(job.entry)), Style::default().fg(th::agent(&agents_text(&[job.kind]))).add_modifier(Modifier::BOLD)),
+                            Span::styled(
+                                format!("{spin} {}…", c.verb(job.entry)),
+                                Style::default().fg(th::agent(&agents_text(&[job.kind]))).add_modifier(Modifier::BOLD),
+                            ),
                             Span::styled(format!(" · {id}"), Style::default().fg(th::text())),
                             Span::styled(format!("{acts} · {} · {stop}", secs(reply.started.elapsed())), dim()),
                         ]));
@@ -196,7 +225,8 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
             live_lines.push(Line::styled(format!("    … {} more queued", c.queue.len() - 3), dim()));
         }
         if !c.queue.is_empty() {
-            live_lines.push(Line::styled("    sent when the agent is done · Alt-↑ edit the last one · Esc stops and gives them back", dim()));
+            live_lines
+                .push(Line::styled("    sent when the agent is done · Alt-↑ edit the last one · Esc stops and gives them back", dim()));
         }
         for p in &c.images {
             live_lines.push(Line::from(vec![
@@ -206,11 +236,20 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
             ]));
         }
         if let Some(q) = &c.search {
-            let found = q.at.map(|i| c.history[i].replace('\n', " ")).unwrap_or_else(|| if q.query.is_empty() { String::new() } else { "no match".into() });
+            let found = q.at.map(|i| c.history[i].replace('\n', " ")).unwrap_or_else(|| {
+                if q.query.is_empty() {
+                    String::new()
+                } else {
+                    "no match".into()
+                }
+            });
             live_lines.push(Line::from(vec![
                 Span::styled("  search history: ", Style::default().fg(th::accent())),
                 Span::styled(format!("{}▏", q.query), bold()),
-                Span::styled(format!("  {}", truncate_w(&found, width.saturating_sub(q.query.width() + 24))), Style::default().fg(th::text())),
+                Span::styled(
+                    format!("  {}", truncate_w(&found, width.saturating_sub(q.query.width() + 24))),
+                    Style::default().fg(th::text()),
+                ),
             ]));
             live_lines.push(Line::styled("    Ctrl-R older · Enter take it · Esc cancel", dim()));
         }
@@ -251,7 +290,9 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
         let normal = c.vim_on && c.vim.mode == vim::Mode::Normal;
         let ph = match c.forced_label(env) {
             _ if !c.approvals.is_empty() => "Answer above with 1 · 2 · 3 (Esc: no), or type your next message".to_string(),
-            _ if matches!(&c.phase, Phase::Running(j) if j.ctl.is_some()) => format!("Enter: tell {} now (added to its turn) · Tab: queue for after", c.agent_running()),
+            _ if matches!(&c.phase, Phase::Running(j) if j.ctl.is_some()) => {
+                format!("Enter: tell {} now (added to its turn) · Tab: queue for after", c.agent_running())
+            }
             _ if c.busy() => "Type your next message: it is queued until the agent is done".to_string(),
             _ if normal => "-- NORMAL --  i insert · : command · k history · Enter send".to_string(),
             None => "Message, /command, @file, $skill or !shell".to_string(),
@@ -298,9 +339,36 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
 /// Miso's words while an agent works: a little screen robot with a plant on its head
 /// (garden and robot verbs, one word each; cosmetic: what really happens stays beside it).
 pub(super) const VERBS: [&str; 30] = [
-    "Watering", "Budding", "Unfurling", "Rooting", "Pruning", "Grafting", "Repotting", "Mulching", "Composting", "Leafing",
-    "Blossoming", "Ripening", "Foraging", "Weeding", "Seeding", "Trellising", "Soldering", "Rewiring", "Pixeling", "Defragging",
-    "Recharging", "Calibrating", "Beeping", "Whirring", "Blinking", "Humming", "Tidying", "Fiddling", "Nudging", "Polishing",
+    "Watering",
+    "Budding",
+    "Unfurling",
+    "Rooting",
+    "Pruning",
+    "Grafting",
+    "Repotting",
+    "Mulching",
+    "Composting",
+    "Leafing",
+    "Blossoming",
+    "Ripening",
+    "Foraging",
+    "Weeding",
+    "Seeding",
+    "Trellising",
+    "Soldering",
+    "Rewiring",
+    "Pixeling",
+    "Defragging",
+    "Recharging",
+    "Calibrating",
+    "Beeping",
+    "Whirring",
+    "Blinking",
+    "Humming",
+    "Tidying",
+    "Fiddling",
+    "Nudging",
+    "Polishing",
 ];
 
 /// Items of the status line: name, what it shows.
@@ -359,7 +427,9 @@ pub(super) fn status_text(c: &Chat, env: &Env, items: &[String]) -> (String, Str
     let mut right = String::new();
     for it in items {
         let v = match it.as_str() {
-            "folder" => Some(std::path::Path::new(&env.project).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(env.project.clone())),
+            "folder" => {
+                Some(std::path::Path::new(&env.project).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(env.project.clone()))
+            }
             "branch" => c.branch.clone(),
             "model" => Some(match (&c.lock, c.mode_text(env)) {
                 (_, Some(f)) => f,

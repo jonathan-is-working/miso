@@ -2,10 +2,10 @@
 //! Headings, emphasis, inline code, links, nested lists, task lists, block quotes,
 //! fenced code, rules and tables (box-drawn, columns shrunk and wrapped to fit).
 
+use crate::theme as th;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use crate::theme as th;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 type Tok = (String, Style);

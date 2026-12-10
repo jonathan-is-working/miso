@@ -1,14 +1,14 @@
 use super::*;
 
 impl Chat {
-    pub(super)     fn submit(&mut self, env: &Env) -> Act {
+    pub(super) fn submit(&mut self, env: &Env) -> Act {
         let a = self.submit_inner(env);
         // only for the message this submit sent (a command may send nothing)
         self.display_once = None;
         a
     }
 
-    pub(super)     fn submit_inner(&mut self, env: &Env) -> Act {
+    pub(super) fn submit_inner(&mut self, env: &Env) -> Act {
         let text = self.input_str().trim().to_string();
         if text.is_empty() {
             return Act::None;
@@ -68,7 +68,7 @@ impl Chat {
         Act::None
     }
 
-    pub(super)     fn send(&mut self, env: &Env, msg: String, skill: Option<Skill>) {
+    pub(super) fn send(&mut self, env: &Env, msg: String, skill: Option<Skill>) {
         let once = self.oneshot.take().unwrap_or_default();
         let images = std::mem::take(&mut self.images);
         let shown = match &skill {
@@ -91,7 +91,11 @@ impl Chat {
         // only claude and codex read images
         let mut only = once.agents.clone();
         if !images.is_empty() {
-            only = if only.is_empty() { vec![AgentKind::Claude, AgentKind::Codex] } else { only.into_iter().filter(|a| *a != AgentKind::Antigravity).collect() };
+            only = if only.is_empty() {
+                vec![AgentKind::Claude, AgentKind::Codex]
+            } else {
+                only.into_iter().filter(|a| *a != AgentKind::Antigravity).collect()
+            };
         }
         if !only.is_empty() && cfg.profiles.iter().any(|p| p.enabled && only.contains(&p.agent)) {
             restrict(&mut cfg, &only);
@@ -152,13 +156,16 @@ impl Chat {
         self.phase = Phase::Routing { gen, entry };
     }
 
-    pub(super)     fn run_shell(&mut self, cmd: &str, env: &Env) {
+    pub(super) fn run_shell(&mut self, cmd: &str, env: &Env) {
         if cmd.is_empty() {
             return;
         }
         self.emit(vec![
             Line::raw(""),
-            Line::from(vec![Span::styled("! ", Style::default().fg(th::tone()).add_modifier(Modifier::BOLD)), Span::styled(cmd.to_string(), bold())]),
+            Line::from(vec![
+                Span::styled("! ", Style::default().fg(th::tone()).add_modifier(Modifier::BOLD)),
+                Span::styled(cmd.to_string(), bold()),
+            ]),
         ]);
         let spawned = std::process::Command::new("sh")
             .args(["-c", cmd])
@@ -198,7 +205,7 @@ impl Chat {
         }));
     }
 
-    pub(super)     fn command(&mut self, name: &str, arg: &str, env: &Env) -> Act {
+    pub(super) fn command(&mut self, name: &str, arg: &str, env: &Env) -> Act {
         let w = self.w();
         match name {
             "exit" | "quit" => return Act::Quit,
@@ -779,7 +786,7 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
     }
 
     /// Run `f` when no turn is running.
-    pub(super)     fn guard_idle_then(&mut self, env: &Env, f: impl FnOnce(&mut Self, &Env), what: &str) -> Act {
+    pub(super) fn guard_idle_then(&mut self, env: &Env, f: impl FnOnce(&mut Self, &Env), what: &str) -> Act {
         if self.busy() {
             self.flash = Some((format!("Wait for the reply to finish (or press Esc) to {what}."), true));
         } else {
@@ -789,14 +796,20 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
     }
 
     /// `/undo`: the files go back to the snapshot taken before the last turn not undone yet.
-    pub(super)     fn undo(&mut self, env: &Env, all: bool) {
+    pub(super) fn undo(&mut self, env: &Env, all: bool) {
         let warn = Style::default().fg(th::due());
         let last = self.entries.iter().enumerate().rev().find_map(|(i, e)| match e {
-            Entry::Turn { reply, .. } if reply.snap.is_some() && !reply.undone => Some((i, reply.snap.clone().unwrap_or_default(), reply.snap_end.clone())),
+            Entry::Turn { reply, .. } if reply.snap.is_some() && !reply.undone => {
+                Some((i, reply.snap.clone().unwrap_or_default(), reply.snap_end.clone()))
+            }
             _ => None,
         });
         let Some((i, snap, snap_end)) = last else {
-            let why = if snapshot::root(&self.cwd(env)).is_none() { "not a git repository: no snapshots" } else { "no turn to undo (read-only turns change nothing)" };
+            let why = if snapshot::root(&self.cwd(env)).is_none() {
+                "not a git repository: no snapshots"
+            } else {
+                "no turn to undo (read-only turns change nothing)"
+            };
             self.info(vec![Line::styled(format!("  {why}"), dim())]);
             return;
         };
@@ -828,9 +841,18 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
                 }
                 l.extend(files_lines(&files));
                 if !kept.is_empty() {
-                    l.push(Line::styled(format!("    kept (edited since the turn ended, /undo all takes them too): {}", adapters::short(&kept.join(", "), 200)), Style::default().fg(th::due())));
+                    l.push(Line::styled(
+                        format!(
+                            "    kept (edited since the turn ended, /undo all takes them too): {}",
+                            adapters::short(&kept.join(", "), 200)
+                        ),
+                        Style::default().fg(th::due()),
+                    ));
                 }
-                l.push(Line::styled("    the conversation stays; the next agent is told · /redo cancels · /undo again goes one turn further back", dim()));
+                l.push(Line::styled(
+                    "    the conversation stays; the next agent is told · /redo cancels · /undo again goes one turn further back",
+                    dim(),
+                ));
                 self.info(l);
                 self.persist(env);
             }
@@ -838,7 +860,7 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
         }
     }
 
-    pub(super)     fn redo_last(&mut self, env: &Env) {
+    pub(super) fn redo_last(&mut self, env: &Env) {
         let Some((snap, i)) = self.redo.pop() else {
             self.info(vec![Line::styled("  nothing to redo", dim())]);
             return;
@@ -859,7 +881,7 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
 
     /// `/compact`: summarize the last agent's native session (claude: `/compact`, codex:
     /// `thread/compact/start`).
-    pub(super)     fn compact(&mut self, env: &Env, focus: &str) {
+    pub(super) fn compact(&mut self, env: &Env, focus: &str) {
         let last = self.entries.iter().rev().find_map(|e| match e {
             Entry::Turn { reply, .. } if !reply.aside => reply.decision.as_ref().map(|d| d.profile.agent),
             _ => None,
@@ -893,7 +915,10 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
                             if o.status.success() && v["is_error"] != true {
                                 Ok(v["session_id"].as_str().map(String::from))
                             } else {
-                                Err(v["result"].as_str().map(String::from).unwrap_or_else(|| String::from_utf8_lossy(&o.stderr).trim().to_string()))
+                                Err(v["result"]
+                                    .as_str()
+                                    .map(String::from)
+                                    .unwrap_or_else(|| String::from_utf8_lossy(&o.stderr).trim().to_string()))
                             }
                         })
                 }
@@ -905,18 +930,26 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
     }
 
     /// `/export [file]`: the conversation as Markdown.
-    pub(super)     fn export(&mut self, env: &Env, arg: &str) {
+    pub(super) fn export(&mut self, env: &Env, arg: &str) {
         let turns: Vec<extras::ExportTurn> = self
             .entries
             .iter()
             .map(|e| match e {
                 Entry::Turn { user, reply, .. } => extras::ExportTurn {
                     user: user.clone(),
-                    agent: reply.decision.as_ref().map(|d| format!("{} · {}", d.profile.id, reply.model.clone().unwrap_or_else(|| d.profile.label()))),
+                    agent: reply
+                        .decision
+                        .as_ref()
+                        .map(|d| format!("{} · {}", d.profile.id, reply.model.clone().unwrap_or_else(|| d.profile.label()))),
                     text: reply.text(),
                     tools: reply.parts.iter().filter_map(|p| if let Part::Tool(t) = p { Some(t.title.clone()) } else { None }).collect(),
                 },
-                Entry::Shell { cmd, output, .. } => extras::ExportTurn { user: format!("!{cmd}"), agent: None, text: format!("```\n{}\n```", output.trim_end()), tools: vec![] },
+                Entry::Shell { cmd, output, .. } => extras::ExportTurn {
+                    user: format!("!{cmd}"),
+                    agent: None,
+                    text: format!("```\n{}\n```", output.trim_end()),
+                    tools: vec![],
+                },
             })
             .collect();
         if turns.is_empty() {
@@ -924,7 +957,11 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
             return;
         }
         let title = self.title.clone().unwrap_or_else(|| turns[0].user.lines().next().map(|l| adapters::short(l, 80)).unwrap_or_default());
-        let name = if arg.is_empty() { format!("sr-{}.md", self.chat_id.clone().unwrap_or_else(|| sessions::now().to_string())) } else { arg.to_string() };
+        let name = if arg.is_empty() {
+            format!("sr-{}.md", self.chat_id.clone().unwrap_or_else(|| sessions::now().to_string()))
+        } else {
+            arg.to_string()
+        };
         let path = self.cwd(env).join(name);
         match std::fs::write(&path, extras::markdown(&title, &env.project, &turns)) {
             Ok(()) => self.info(vec![Line::styled(format!("  conversation saved to {}", path.display()), Style::default().fg(th::ok()))]),

@@ -81,7 +81,8 @@ pub fn listen(to_chat: impl Fn(Request) + Send + Sync + 'static) -> Option<PathB
             let name = e.file_name().to_string_lossy().to_string();
             let pid = name.strip_prefix("approve-").and_then(|r| r.strip_suffix(".sock")).and_then(|p| p.parse::<i32>().ok());
             // SAFETY: kill with signal 0 only checks that the process exists
-            if pid.is_some_and(|p| unsafe { libc::kill(p, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)) {
+            if pid.is_some_and(|p| unsafe { libc::kill(p, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH))
+            {
                 let _ = std::fs::remove_file(e.path());
             }
         }
@@ -105,7 +106,12 @@ fn serve(conn: UnixStream, to_chat: &dyn Fn(Request)) {
     }
     let Ok(v) = serde_json::from_str::<Value>(&line) else { return };
     let (tx, rx) = channel();
-    to_chat(Request { tool: v["tool_name"].as_str().unwrap_or("?").to_string(), input: v["input"].clone(), reply: tx, asker: Asker::Claude });
+    to_chat(Request {
+        tool: v["tool_name"].as_str().unwrap_or("?").to_string(),
+        input: v["input"].clone(),
+        reply: tx,
+        asker: Asker::Claude,
+    });
     let answer = rx.recv().unwrap_or_else(|_| json!({"behavior": "deny", "message": "miso closed the request"}));
     let _ = writeln!(w, "{answer}");
 }
@@ -132,9 +138,9 @@ pub fn mcp_server(socket: &Path) -> Result<(), String> {
                 }, "required": ["tool_name", "input"]}
             }]}),
             Some("tools/call") => {
-                let answer = ask(socket, &m["params"]["arguments"]).unwrap_or_else(|e| {
-                    json!({"behavior": "deny", "message": format!("miso could not ask the user ({e}); the action was not run")})
-                });
+                let answer = ask(socket, &m["params"]["arguments"]).unwrap_or_else(
+                    |e| json!({"behavior": "deny", "message": format!("miso could not ask the user ({e}); the action was not run")}),
+                );
                 json!({"content": [{"type": "text", "text": answer.to_string()}]})
             }
             _ => json!({}),
@@ -175,9 +181,7 @@ pub fn covered(rules: &[(String, Option<String>)], tool: &str, input: &Value) ->
 
 /// Programs of a shell line: `cd x && go test ./... | head` → [cd, go, head].
 fn segments(cmd: &str) -> Vec<String> {
-    cmd.split(['&', '|', ';', '\n'])
-        .filter_map(|seg| seg.split_whitespace().find(|w| !w.contains('=')).map(String::from))
-        .collect()
+    cmd.split(['&', '|', ';', '\n']).filter_map(|seg| seg.split_whitespace().find(|w| !w.contains('=')).map(String::from)).collect()
 }
 
 #[cfg(test)]

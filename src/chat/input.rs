@@ -1,7 +1,7 @@
 use super::*;
 
 impl Chat {
-    pub(super)     fn on_event(&mut self, ev: Event, env: &Env) -> Act {
+    pub(super) fn on_event(&mut self, ev: Event, env: &Env) -> Act {
         if let Some(h) = self.hist.as_mut() {
             let out = match &ev {
                 Event::Key(k) if k.kind != KeyEventKind::Release => h.key(k),
@@ -64,7 +64,7 @@ impl Chat {
         Act::None
     }
 
-    pub(super)     fn on_key(&mut self, k: KeyEvent, env: &Env) -> Act {
+    pub(super) fn on_key(&mut self, k: KeyEvent, env: &Env) -> Act {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         self.flash = None;
         let ctrl_c = ctrl && k.code == KeyCode::Char('c');
@@ -291,7 +291,7 @@ impl Chat {
         Act::None
     }
 
-    pub(super)     fn guard_idle(&mut self, a: Act, what: &str) -> Act {
+    pub(super) fn guard_idle(&mut self, a: Act, what: &str) -> Act {
         if self.busy() {
             self.flash = Some((format!("Wait for the reply to finish (or press Esc) to {what}."), true));
             Act::None
@@ -300,30 +300,30 @@ impl Chat {
         }
     }
 
-    pub(super)     fn insert(&mut self, ch: char) {
+    pub(super) fn insert(&mut self, ch: char) {
         self.input.insert(self.cursor, ch);
         self.cursor += 1;
         self.hist_pos = None;
     }
 
     /// The paste marker of the input (char positions start..end) matching `f`.
-    pub(super)     fn marker_at(&self, f: impl Fn(usize, usize) -> bool) -> Option<(usize, usize)> {
+    pub(super) fn marker_at(&self, f: impl Fn(usize, usize) -> bool) -> Option<(usize, usize)> {
         let text = self.input_str();
         let ch = |b: usize| text[..b].chars().count();
         extras::paste_markers(&text).into_iter().map(|(s, e, _)| (ch(s), ch(e))).find(|&(s, e)| f(s, e))
     }
 
-    pub(super)     fn input_str(&self) -> String {
+    pub(super) fn input_str(&self) -> String {
         self.input.iter().collect()
     }
 
-    pub(super)     fn set_input(&mut self, s: &str) {
+    pub(super) fn set_input(&mut self, s: &str) {
         self.input = s.chars().collect();
         self.cursor = self.input.len();
     }
 
     /// Queue the input: sent when the agent is done (Alt-↑ takes the last one back).
-    pub(super)     fn enqueue(&mut self) {
+    pub(super) fn enqueue(&mut self) {
         let text = self.input_str().trim().to_string();
         if text.is_empty() {
             return;
@@ -335,7 +335,7 @@ impl Chat {
     }
 
     /// Send `text` into the running codex turn (`turn/steer`); false when not possible.
-    pub(super)     fn steer(&mut self, text: &str) -> bool {
+    pub(super) fn steer(&mut self, text: &str) -> bool {
         let Phase::Running(job) = &self.phase else { return false };
         if job.interrupt.is_some() || !job.ctl.as_ref().is_some_and(|c| c.steer(text)) {
             return false;
@@ -349,17 +349,23 @@ impl Chat {
         true
     }
 
-    pub(super)     fn attach(&mut self, p: PathBuf) {
+    pub(super) fn attach(&mut self, p: PathBuf) {
         if self.images.len() >= 8 {
             self.flash = Some(("8 images at most per message".into(), true));
             return;
         }
-        self.flash = Some((format!("image attached: {} (Backspace on an empty line removes it)", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()), false));
+        self.flash = Some((
+            format!(
+                "image attached: {} (Backspace on an empty line removes it)",
+                p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+            ),
+            false,
+        ));
         self.images.push(p);
     }
 
     /// Shift-Tab: all → plan (read-only) → edits → auto → all.
-    pub(super)     fn cycle_mode(&mut self) {
+    pub(super) fn cycle_mode(&mut self) {
         if !self.trusted {
             self.flash = Some(("This folder is not trusted yet: /trust to let agents edit it.".into(), true));
             return;
@@ -374,7 +380,7 @@ impl Chat {
         self.flash = Some((format!("mode: {}", mode_label(&self.permissions)), self.permissions == "all"));
     }
 
-    pub(super)     fn search_step(&mut self, older: bool) {
+    pub(super) fn search_step(&mut self, older: bool) {
         let Some(q) = self.search.as_mut() else { return };
         let before = match (q.at, older) {
             (Some(i), true) => i,
@@ -387,7 +393,7 @@ impl Chat {
         }
     }
 
-    pub(super)     fn search_key(&mut self, k: &KeyEvent) {
+    pub(super) fn search_key(&mut self, k: &KeyEvent) {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         match k.code {
             KeyCode::Char('r') if ctrl => self.search_step(true),
@@ -421,7 +427,7 @@ impl Chat {
         }
     }
 
-    pub(super)     fn history_move(&mut self, d: isize) {
+    pub(super) fn history_move(&mut self, d: isize) {
         if self.history.is_empty() {
             return;
         }
@@ -441,7 +447,7 @@ impl Chat {
     }
 
     /// Maj-Tab: auto → each enabled profile → auto.
-    pub(super)     fn cycle_profile(&mut self, env: &Env) {
+    pub(super) fn cycle_profile(&mut self, env: &Env) {
         let next = |from: usize| (from..env.cfg.profiles.len()).find(|&i| env.cfg.profiles[i].enabled);
         self.triplet = None;
         self.acp = None;
@@ -451,7 +457,7 @@ impl Chat {
         };
     }
 
-    pub(super)     fn refresh_popup(&mut self, env: &Env) {
+    pub(super) fn refresh_popup(&mut self, env: &Env) {
         let input = self.input_str();
         if self.popup_dismissed.as_deref() == Some(input.as_str()) {
             self.popup = None;
@@ -469,13 +475,22 @@ impl Chat {
         let arg_of = |cmd: &str| before.strip_prefix(&format!("/{cmd} ")).filter(|r| !r.contains(char::is_whitespace)).map(String::from);
         if let Some(q) = arg_of("model") {
             kind = PopKind::Arg;
-            let mut all = vec![PopItem { insert: "auto".into(), label: "auto".into(), detail: "automatic routing (selector + quotas)".into() }];
-            all.extend(env.cfg.profiles.iter().filter(|p| p.enabled).map(|p| PopItem { insert: p.id.clone(), label: p.id.clone(), detail: format!("profile · {}", p.label()) }));
+            let mut all =
+                vec![PopItem { insert: "auto".into(), label: "auto".into(), detail: "automatic routing (selector + quotas)".into() }];
+            all.extend(env.cfg.profiles.iter().filter(|p| p.enabled).map(|p| PopItem {
+                insert: p.id.clone(),
+                label: p.id.clone(),
+                detail: format!("profile · {}", p.label()),
+            }));
             // every native model × effort, as in the CLIs' own /model menus
             if let Some(cat) = self.catalog() {
                 for m in &cat.models {
                     let a = agents_text(&[m.agent]);
-                    let desc = if m.description.is_empty() || m.description == m.label { m.label.clone() } else { format!("{} — {}", m.label, m.description) };
+                    let desc = if m.description.is_empty() || m.description == m.label {
+                        m.label.clone()
+                    } else {
+                        format!("{} — {}", m.label, m.description)
+                    };
                     if m.efforts.is_empty() {
                         all.push(PopItem { insert: format!("{a}/{}", m.id), label: format!("{a}/{}", m.id), detail: desc });
                     } else {
@@ -556,7 +571,11 @@ impl Chat {
                 label: format!("/{}", s.name),
                 detail: format!("skill · {} · {}", agents_text(&s.agents), s.description),
             }));
-            all.extend(self.commands.iter().map(|c| PopItem { insert: format!("/{}", c.name), label: format!("/{}", c.name), detail: format!("prompt · {}", c.description) }));
+            all.extend(self.commands.iter().map(|c| PopItem {
+                insert: format!("/{}", c.name),
+                label: format!("/{}", c.name),
+                detail: format!("prompt · {}", c.description),
+            }));
             items = complete::best(q, &all, |i| &i.insert[1..], 50).into_iter().cloned().collect();
         } else if let Some(q) = token.strip_prefix('$') {
             kind = PopKind::Skill;
@@ -591,7 +610,7 @@ impl Chat {
     }
 
     /// Insert the selected completion; true when it is a command to run now.
-    pub(super)     fn accept_popup(&mut self) -> bool {
+    pub(super) fn accept_popup(&mut self) -> bool {
         let Some(p) = self.popup.take() else { return false };
         let Some(it) = p.items.get(p.sel) else { return false };
         let mut ins = it.insert.clone();

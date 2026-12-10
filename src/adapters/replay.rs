@@ -128,10 +128,15 @@ fn acp_agy_prompt_turn() {
     let text: String = ev.iter().filter_map(|e| if let Event::TextDelta(t) = e { Some(t.as_str()) } else { None }).collect();
     assert_eq!(text, "Content of [a.txt](file:///tmp/work/a.txt): `hello`\n\nCreated [b.txt](file:///tmp/work/b.txt) containing `x`.");
     // two tool calls, each with its result, matched by id
-    let calls: Vec<(&str, &str)> = ev.iter().filter_map(|e| if let Event::ToolCall { id, title, .. } = e { Some((id.as_str(), title.as_str())) } else { None }).collect();
+    let calls: Vec<(&str, &str)> = ev
+        .iter()
+        .filter_map(|e| if let Event::ToolCall { id, title, .. } = e { Some((id.as_str(), title.as_str())) } else { None })
+        .collect();
     assert_eq!(calls, [("call_1", "File a.txt"), ("call_2", "File b.txt")]);
-    let results: Vec<(&str, bool, &str)> =
-        ev.iter().filter_map(|e| if let Event::ToolResult { id, ok, output } = e { Some((id.as_str(), *ok, output.as_str())) } else { None }).collect();
+    let results: Vec<(&str, bool, &str)> = ev
+        .iter()
+        .filter_map(|e| if let Event::ToolResult { id, ok, output } = e { Some((id.as_str(), *ok, output.as_str())) } else { None })
+        .collect();
     assert_eq!(results.len(), 2);
     assert_eq!(results[0], ("call_1", true, "Showing lines 1-1 of 1\n1: hello"));
     assert_eq!(results[1].0, "call_2");

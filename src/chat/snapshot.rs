@@ -19,7 +19,10 @@ fn git(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<String, Strin
     if let Some(i) = index {
         c.env("GIT_INDEX_FILE", i);
     }
-    c.env("GIT_AUTHOR_NAME", "miso").env("GIT_AUTHOR_EMAIL", "miso@localhost").env("GIT_COMMITTER_NAME", "miso").env("GIT_COMMITTER_EMAIL", "miso@localhost");
+    c.env("GIT_AUTHOR_NAME", "miso")
+        .env("GIT_AUTHOR_EMAIL", "miso@localhost")
+        .env("GIT_COMMITTER_NAME", "miso")
+        .env("GIT_COMMITTER_EMAIL", "miso@localhost");
     let o = c.output().map_err(|e| e.to_string())?;
     if o.status.success() {
         Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())

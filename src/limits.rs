@@ -222,7 +222,14 @@ mod tests {
     fn picks_matching_windows_and_lowest_remaining() {
         let later = now() + 7200;
         let qs = vec![
-            q("claude", vec![("", Window::Session, 0.12, Some(later)), ("all models", Window::Week, 0.36, None), ("Sonnet only", Window::Week, 0.9, None)]),
+            q(
+                "claude",
+                vec![
+                    ("", Window::Session, 0.12, Some(later)),
+                    ("all models", Window::Week, 0.36, None),
+                    ("Sonnet only", Window::Week, 0.9, None),
+                ],
+            ),
             q("antigravity", vec![("Gemini Models", Window::FiveHour, 0.0, None), ("Claude and GPT models", Window::Week, 0.97, None)]),
             q("codex", vec![("codex", Window::FiveHour, 0.5, Some(now() - 10))]),
         ];
@@ -240,7 +247,10 @@ mod tests {
         assert!(for_agent_model(AgentKind::Codex, None, &[]).is_none());
 
         let g = gauges(&qs[1]);
-        assert_eq!(g.iter().map(|g| (g.group.as_str(), g.window.as_str())).collect::<Vec<_>>(), [("Claude & GPT", "week"), ("Gemini", "5h")]);
+        assert_eq!(
+            g.iter().map(|g| (g.group.as_str(), g.window.as_str())).collect::<Vec<_>>(),
+            [("Claude & GPT", "week"), ("Gemini", "5h")]
+        );
         assert!((g[0].left - 0.03).abs() < 1e-9);
         let g = gauges(&qs[0]);
         assert_eq!((g[0].group.as_str(), g[0].window.as_str()), ("", "5h"));

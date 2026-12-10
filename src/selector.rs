@@ -73,11 +73,7 @@ impl ManualChoice {
 }
 
 /// Explicit user choice. Never calls the selector; never substitutes silently.
-pub fn resolve_manual(
-    cfg: &Config,
-    choice: &ManualChoice,
-    exe_available: &dyn Fn(AgentKind) -> bool,
-) -> Result<Decision, String> {
+pub fn resolve_manual(cfg: &Config, choice: &ManualChoice, exe_available: &dyn Fn(AgentKind) -> bool) -> Result<Decision, String> {
     let profile = if let Some(id) = &choice.profile {
         if choice.agent.is_some() || choice.model.is_some() || choice.effort.is_some() {
             return Err("--profile cannot be combined with --agent/--model/--effort".into());
@@ -91,10 +87,7 @@ pub fn resolve_manual(
         }
         p.clone()
     } else {
-        let agent_s = choice
-            .agent
-            .as_deref()
-            .ok_or("--model/--effort require --agent (or use --profile)")?;
+        let agent_s = choice.agent.as_deref().ok_or("--model/--effort require --agent (or use --profile)")?;
         let acp = agent_s.strip_prefix("acp:").map(String::from);
         if let Some(n) = &acp {
             if cfg.acp_agent(n).is_none() {
@@ -104,7 +97,9 @@ pub fn resolve_manual(
         let agent = if acp.is_some() {
             AgentKind::Acp
         } else {
-            AgentKind::parse(agent_s).filter(|a| *a != AgentKind::Acp).ok_or_else(|| format!("unknown agent \"{agent_s}\" (claude | codex | antigravity/agy | acp:<name>)"))?
+            AgentKind::parse(agent_s)
+                .filter(|a| *a != AgentKind::Acp)
+                .ok_or_else(|| format!("unknown agent \"{agent_s}\" (claude | codex | antigravity/agy | acp:<name>)"))?
         };
         if let Some(e) = &choice.effort {
             registry::validate_effort(agent, e)?;
@@ -146,14 +141,15 @@ pub fn resolve_manual(
             },
             _ => {
                 let ids: Vec<_> = matches.iter().map(|p| p.id.as_str()).collect();
-                return Err(format!(
-                    "several profiles match ({}): give --model/--effort or --profile",
-                    ids.join(", ")
-                ));
+                return Err(format!("several profiles match ({}): give --model/--effort or --profile", ids.join(", ")));
             }
         }
     };
-    let found = if profile.agent == AgentKind::Acp { registry::resolve_exe(&cfg.exe_for(&profile)).is_some() } else { exe_available(profile.agent) };
+    let found = if profile.agent == AgentKind::Acp {
+        registry::resolve_exe(&cfg.exe_for(&profile)).is_some()
+    } else {
+        exe_available(profile.agent)
+    };
     if !found {
         return Err(format!("executable \"{}\" for {} not found", cfg.exe_for(&profile), profile.agent_name()));
     }
@@ -204,10 +200,7 @@ pub fn select_auto(
                 selector_usage: usage,
                 selector_called: false,
             }),
-            None => Err(format!(
-                "{why}; and the reference configuration \"{}\" is not admissible",
-                cfg.reference
-            )),
+            None => Err(format!("{why}; and the reference configuration \"{}\" is not admissible", cfg.reference)),
         }
     };
     let Some(llm) = llm else {
@@ -227,13 +220,7 @@ pub fn select_auto(
             if let Some(e) = effort.filter(|e| cfg.efforts.get(&p.id).is_some_and(|l| l.contains(e))) {
                 profile.effort = Some(e);
             }
-            Ok(Decision {
-                profile,
-                source: Source::Llm,
-                reason,
-                selector_usage: reply.usage,
-                selector_called: true,
-            })
+            Ok(Decision { profile, source: Source::Llm, reason, selector_usage: reply.usage, selector_called: true })
         }
         Err(why) => fallback(why, reply.usage),
     })
@@ -299,20 +286,12 @@ pub fn parse_reply(text: &str, admissible: &[&Profile]) -> Result<(String, Strin
         (Some(s), Some(e)) if e > s => &text[s..=e],
         _ => return Err("selector reply is not JSON".into()),
     };
-    let out: SelectorOutput =
-        serde_json::from_str(json).map_err(|_| "invalid selector JSON".to_string())?;
+    let out: SelectorOutput = serde_json::from_str(json).map_err(|_| "invalid selector JSON".to_string())?;
     if !admissible.iter().any(|p| p.id == out.selected_config_id) {
-        return Err(format!(
-            "the selector proposed \"{}\", which is not an admissible candidate",
-            clean(&out.selected_config_id, 60)
-        ));
+        return Err(format!("the selector proposed \"{}\", which is not an admissible candidate", clean(&out.selected_config_id, 60)));
     }
     if out.uncertain {
-        return Err(format!(
-            "selector uncertain (proposed {}: {})",
-            out.selected_config_id,
-            clean(&out.reason, 160)
-        ));
+        return Err(format!("selector uncertain (proposed {}: {})", out.selected_config_id, clean(&out.reason, 160)));
     }
     let reason = clean(&out.reason, 240);
     let effort = out.effort.map(|e| clean(&e, 20).to_lowercase()).filter(|e| !e.is_empty());
@@ -490,7 +469,10 @@ pub fn parse_cli_reply(agent: AgentKind, out: &str) -> Result<LlmReply, String> 
                 return Err(format!("agy: status {}", clean(v["status"].as_str().unwrap_or("?"), 40)));
             }
             let u = &v["usage"];
-            Ok(LlmReply { text: v["response"].as_str().unwrap_or_default().to_string(), usage: usage(u["input_tokens"].as_u64(), u["output_tokens"].as_u64()) })
+            Ok(LlmReply {
+                text: v["response"].as_str().unwrap_or_default().to_string(),
+                usage: usage(u["input_tokens"].as_u64(), u["output_tokens"].as_u64()),
+            })
         }
         AgentKind::Codex => {
             use crate::adapters::{Adapter, Event};
@@ -522,10 +504,7 @@ pub fn parse_cli_reply(agent: AgentKind, out: &str) -> Result<LlmReply, String> 
 pub fn call_llm(sc: &SelectorConfig, api_key: &str, system: &str, user: &str) -> Result<LlmReply, String> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(sc.timeout_secs)).build();
     let (text, usage) = if sc.provider == "anthropic" {
-        let url = format!(
-            "{}/v1/messages",
-            sc.base_url.as_deref().unwrap_or("https://api.anthropic.com").trim_end_matches('/')
-        );
+        let url = format!("{}/v1/messages", sc.base_url.as_deref().unwrap_or("https://api.anthropic.com").trim_end_matches('/'));
         let body = serde_json::json!({
             "model": sc.model,
             "max_tokens": sc.max_tokens,
@@ -540,17 +519,12 @@ pub fn call_llm(sc: &SelectorConfig, api_key: &str, system: &str, user: &str) ->
             .map_err(http_err)?
             .into_json()
             .map_err(|e| format!("unreadable reply: {e}"))?;
-        let text = v["content"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join(""))
-            .unwrap_or_default();
+        let text =
+            v["content"].as_array().map(|a| a.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default();
         let usage = v["usage"]["input_tokens"].as_u64().map(|i| (i, v["usage"]["output_tokens"].as_u64().unwrap_or(0)));
         (text, usage)
     } else {
-        let url = format!(
-            "{}/chat/completions",
-            sc.base_url.as_deref().unwrap_or("https://api.openai.com/v1").trim_end_matches('/')
-        );
+        let url = format!("{}/chat/completions", sc.base_url.as_deref().unwrap_or("https://api.openai.com/v1").trim_end_matches('/'));
         let body = serde_json::json!({
             "model": sc.model,
             "max_tokens": sc.max_tokens,
@@ -614,13 +588,19 @@ mod tests {
         assert_eq!(d.source, Source::Manual);
         let d = resolve_manual(
             &c,
-            &ManualChoice { agent: Some("codex".into()), model: Some("other-model".into()), effort: Some("high".into()), ..Default::default() },
+            &ManualChoice {
+                agent: Some("codex".into()),
+                model: Some("other-model".into()),
+                effort: Some("high".into()),
+                ..Default::default()
+            },
             &all,
         )
         .unwrap();
         assert_eq!(d.profile.id, "manual:codex/other-model/high");
         // incompatible option → error, no substitution
-        let e = resolve_manual(&c, &ManualChoice { agent: Some("claude".into()), effort: Some("turbo".into()), ..Default::default() }, &all);
+        let e =
+            resolve_manual(&c, &ManualChoice { agent: Some("claude".into()), effort: Some("turbo".into()), ..Default::default() }, &all);
         assert!(e.is_err());
         let e = resolve_manual(&c, &ManualChoice { profile: Some("agy-off".into()), ..Default::default() }, &all);
         assert!(e.unwrap_err().contains("disabled"));
@@ -647,7 +627,11 @@ model = "m2"
 "#,
         )
         .unwrap();
-        let by = |model: Option<&str>| resolve_manual(&c, &ManualChoice { agent: Some("acp:x".into()), model: model.map(Into::into), ..Default::default() }, &all).unwrap().profile;
+        let by = |model: Option<&str>| {
+            resolve_manual(&c, &ManualChoice { agent: Some("acp:x".into()), model: model.map(Into::into), ..Default::default() }, &all)
+                .unwrap()
+                .profile
+        };
         // two profiles with models, none without: no "several profiles match", no borrowed model or mode
         let p = by(None);
         assert_eq!((p.id.as_str(), p.model, p.mode, p.acp.as_deref()), ("manual:acp:x/default/default", None, None, Some("x")));
