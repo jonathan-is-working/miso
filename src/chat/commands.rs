@@ -444,6 +444,7 @@ impl Chat {
                 self.title = None;
                 self.redo.clear();
                 self.undo_note = false;
+                self.note_changes_left();
                 self.set_work(env, None);
                 self.emit(vec![Line::raw(""), Line::styled(format!("─── new conversation {}", "─".repeat(30)), dim())]);
                 self.worktree_start(env);
