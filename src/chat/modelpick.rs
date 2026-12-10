@@ -16,6 +16,8 @@ const AGY_EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 pub struct Row {
     /// None: automatic routing
     pub agent: Option<AgentKind>,
+    /// ACP agents: the `[[acp]]` name
+    pub acp: Option<String>,
     /// the model id (agy: the family, without its effort suffix)
     pub model: String,
     pub label: String,
@@ -54,7 +56,7 @@ impl Row {
 pub struct ModelPick {
     pub rows: Vec<Row>,
     /// the agents with models, in tab order
-    pub tabs: Vec<AgentKind>,
+    pub tabs: Vec<(AgentKind, Option<String>)>,
     pub tab: usize,
     /// "More models" opened (in the current tab)
     pub expanded: bool,
@@ -73,11 +75,14 @@ pub enum Pick {
     Use(AgentKind, String, Option<String>),
     /// `/lock` it: (agent, model id); the router picks the effort
     Lock(AgentKind, String),
+    /// an ACP agent by name, with a model id (None: the agent's default)
+    Acp(String, Option<String>),
 }
 
 /// The current choice: Some((agent, model, effort)) forced or locked, None = auto.
 pub struct Current {
     pub agent: AgentKind,
+    pub acp: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
 }
@@ -115,6 +120,7 @@ fn strip_effort_label(l: &str) -> String {
 pub fn build(cat: &Catalog, profiles: &[Profile], cur: Option<&Current>) -> ModelPick {
     let mut rows: Vec<Row> = vec![Row {
         agent: None,
+        acp: None,
         model: String::new(),
         label: "Auto (recommended)".into(),
         desc: "the router picks the model and effort for each message".into(),
@@ -134,6 +140,7 @@ pub fn build(cat: &Catalog, profiles: &[Profile], cur: Option<&Current>) -> Mode
             }
             rows.push(Row {
                 agent: Some(m.agent),
+                acp: None,
                 model: base.to_string(),
                 label: strip_effort_label(&m.label),
                 desc: String::new(),
@@ -146,6 +153,7 @@ pub fn build(cat: &Catalog, profiles: &[Profile], cur: Option<&Current>) -> Mode
             let desc = if m.description == m.label { String::new() } else { m.description.clone() };
             rows.push(Row {
                 agent: Some(m.agent),
+                acp: m.acp.clone(),
                 model: m.id.clone(),
                 label: m.label.clone(),
                 desc: if m.default { format!("CLI default · {desc}") } else { desc },
@@ -169,7 +177,7 @@ pub fn build(cat: &Catalog, profiles: &[Profile], cur: Option<&Current>) -> Mode
     for p in profiles.iter().filter(|p| p.enabled) {
         if let Some(m) = &p.model {
             let m = if p.agent == AgentKind::Antigravity { split_agy(m).0 } else { m.as_str() };
-            for r in rows.iter_mut().filter(|r| r.agent == Some(p.agent) && r.model == m) {
+            for r in rows.iter_mut().filter(|r| r.agent == Some(p.agent) && r.acp == p.acp && r.model == m) {
                 r.primary = true;
             }
         }
@@ -197,9 +205,9 @@ pub fn build(cat: &Catalog, profiles: &[Profile], cur: Option<&Current>) -> Mode
             }
             (_, m) => (m.map(String::from), c.effort.clone()),
         };
-        let found = rows.iter().position(|r| r.agent == Some(c.agent) && Some(&r.model) == base.as_ref()).or_else(|| {
+        let found = rows.iter().position(|r| r.agent == Some(c.agent) && r.acp == c.acp && Some(&r.model) == base.as_ref()).or_else(|| {
             // the CLI's default model (profile without a model)
-            base.is_none().then(|| rows.iter().position(|r| r.agent == Some(c.agent) && r.desc.starts_with("CLI default"))).flatten()
+            base.is_none().then(|| rows.iter().position(|r| r.agent == Some(c.agent) && r.acp == c.acp && r.desc.starts_with("CLI default"))).flatten()
         });
         if let Some(i) = found {
             current = i;
@@ -211,13 +219,14 @@ pub fn build(cat: &Catalog, profiles: &[Profile], cur: Option<&Current>) -> Mode
         }
     }
     let expanded = !rows[current].primary;
-    let mut tabs: Vec<AgentKind> = vec![];
-    for a in rows.iter().filter_map(|r| r.agent) {
-        if !tabs.contains(&a) {
-            tabs.push(a);
+    let mut tabs: Vec<(AgentKind, Option<String>)> = vec![];
+    for r in rows.iter().filter(|r| r.agent.is_some()) {
+        let t = (r.agent.unwrap_or(AgentKind::Claude), r.acp.clone());
+        if !tabs.contains(&t) {
+            tabs.push(t);
         }
     }
-    let tab = rows[current].agent.and_then(|a| tabs.iter().position(|t| *t == a)).unwrap_or(0);
+    let tab = rows[current].agent.and_then(|a| tabs.iter().position(|t| t.0 == a && t.1 == rows[current].acp)).unwrap_or(0);
     let mut mp = ModelPick { rows, tabs, tab, expanded, sel: 0, eff, current };
     mp.sel = mp.visible().iter().position(|v| *v == Some(current)).unwrap_or(0);
     mp
@@ -226,8 +235,7 @@ pub fn build(cat: &Catalog, profiles: &[Profile], cur: Option<&Current>) -> Mode
 impl ModelPick {
     /// The rows shown, in order: Auto, then the current tab's models; None is "More models".
     pub fn visible(&self) -> Vec<Option<usize>> {
-        let agent = self.tabs.get(self.tab).copied();
-        let mine = |i: usize| self.rows[i].agent.is_some() && self.rows[i].agent == agent;
+        let mine = |i: usize| self.in_tab(i);
         let mut v: Vec<Option<usize>> = (0..self.rows.len())
             .filter(|&i| self.rows[i].agent.is_none() || (mine(i) && (self.expanded || self.rows[i].primary)))
             .map(Some)
@@ -238,10 +246,16 @@ impl ModelPick {
         v
     }
 
+    /// Whether row `i` belongs to the current tab.
+    fn in_tab(&self, i: usize) -> bool {
+        let r = &self.rows[i];
+        self.tabs.get(self.tab).is_some_and(|t| r.agent == Some(t.0) && r.acp == t.1)
+    }
+
     fn switch_tab(&mut self, d: i32) {
         let n = self.tabs.len().max(1) as i32;
         self.tab = ((self.tab as i32 + d).rem_euclid(n)) as usize;
-        self.expanded = !self.rows[self.current].primary && self.rows[self.current].agent == self.tabs.get(self.tab).copied();
+        self.expanded = !self.rows[self.current].primary && self.in_tab(self.current);
         let vis = self.visible();
         // land on the model in use when it is in this tab, else on the first model
         self.sel = vis.iter().position(|v| *v == Some(self.current)).filter(|&k| k > 0).unwrap_or(if vis.len() > 1 { 1 } else { 0 });
@@ -299,6 +313,10 @@ impl ModelPick {
         };
         let r = &self.rows[i];
         let Some(a) = r.agent else { return Some(Some(Pick::Auto)) };
+        if let (AgentKind::Acp, Some(n)) = (a, &r.acp) {
+            // an ACP agent is forced, not locked
+            return Some(Some(Pick::Acp(n.clone(), Some(r.model.clone()).filter(|m| !m.is_empty()))));
+        }
         Some(Some(if lock {
             // agy: the effort is part of the id, so the lock keeps it
             Pick::Lock(a, if a == AgentKind::Antigravity { r.model_id(self.eff[i]) } else { r.model.clone() })
@@ -341,13 +359,14 @@ pub fn lines(mp: &ModelPick, height: usize, width: usize) -> Vec<Line<'static>> 
     let list_h = height.saturating_sub(3).max(3).min(n);
     let first = mp.sel.saturating_sub(list_h.saturating_sub(1)).min(n - list_h);
     let mut title = vec![Span::styled(" Select model  ", Style::default().fg(th::text()).add_modifier(Modifier::BOLD))];
-    for (k, a) in mp.tabs.iter().enumerate() {
+    for (k, (a, acp)) in mp.tabs.iter().enumerate() {
         let name = agent_name(*a);
+        let label = acp.as_ref().map_or(name.to_string(), |n| format!("acp:{n}"));
         let st = Style::default().fg(th::agent(name));
         title.push(if k == mp.tab {
-            Span::styled(format!(" {name} "), st.add_modifier(Modifier::BOLD | Modifier::REVERSED))
+            Span::styled(format!(" {label} "), st.add_modifier(Modifier::BOLD | Modifier::REVERSED))
         } else {
-            Span::styled(format!(" {name} "), st)
+            Span::styled(format!(" {label} "), st)
         });
         title.push(Span::raw(" "));
     }
@@ -362,7 +381,7 @@ pub fn lines(mp: &ModelPick, height: usize, width: usize) -> Vec<Line<'static>> 
         let Some(i) = *v else {
             out.push(Line::from(vec![
                 Span::styled(format!(" {mark} "), st),
-                Span::styled(format!("▸   More models ({})", (0..mp.rows.len()).filter(|&i| !mp.rows[i].primary && mp.rows[i].agent == mp.tabs.get(mp.tab).copied()).count()), st),
+                Span::styled(format!("▸   More models ({})", (0..mp.rows.len()).filter(|&i| !mp.rows[i].primary && mp.in_tab(i)).count()), st),
             ]));
             continue;
         };
@@ -429,6 +448,14 @@ mod tests {
             description: String::new(),
             default,
             legacy: id.starts_with("old-"),
+            acp: None,
+        }
+    }
+
+    impl ModelInfo {
+        fn with_label(mut self, l: &str) -> ModelInfo {
+            self.label = l.into();
+            self
         }
     }
 
@@ -456,7 +483,7 @@ mod tests {
     #[test]
     fn groups_agy_families_and_hides_older_models() {
         let mut mp = build(&cat(), &[], None);
-        assert_eq!(mp.tabs, vec![AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity]);
+        assert_eq!(mp.tabs.iter().map(|t| t.0).collect::<Vec<_>>(), vec![AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity]);
         let gem = mp.rows.iter().find(|r| r.model == "gem").expect("family");
         assert_eq!(gem.efforts, vec!["low", "medium", "high"]);
         assert_eq!(gem.model_id(Some(2)), "gem-high");
@@ -474,8 +501,31 @@ mod tests {
     }
 
     #[test]
+    fn each_acp_agent_has_its_own_tab_and_picking_a_row_names_it() {
+        let acp = |n: &str, id: &str, label: &str, default: bool| ModelInfo { agent: AgentKind::Acp, acp: Some(n.into()), default, ..m(AgentKind::Acp, id, &[], default) }.with_label(label);
+        let mut c = cat();
+        c.models.extend([acp("agy", "", "Agent default", true), acp("agy", "g-1", "G one", false), acp("zed", "", "Agent default", true)]);
+        let mut mp = build(&c, &[], Some(&Current { agent: AgentKind::Acp, acp: Some("agy".into()), model: Some("g-1".into()), effort: None }));
+        assert!(mp.tabs.contains(&(AgentKind::Acp, Some("agy".into()))) && mp.tabs.contains(&(AgentKind::Acp, Some("zed".into()))));
+        assert_eq!(mp.tabs[mp.tab], (AgentKind::Acp, Some("agy".into())), "opens on the agent in use");
+        assert_eq!(mp.rows[mp.current].model, "g-1");
+        // Enter on the model in use
+        match mp.key(&key(KeyCode::Enter)) {
+            Some(Some(Pick::Acp(n, m))) => assert_eq!((n.as_str(), m.as_deref()), ("agy", Some("g-1"))),
+            _ => panic!("expected an ACP pick"),
+        }
+        // the agent's default model is a pick without a model
+        let mut mp = build(&c, &[], Some(&Current { agent: AgentKind::Acp, acp: Some("zed".into()), model: None, effort: None }));
+        assert_eq!(mp.tabs[mp.tab], (AgentKind::Acp, Some("zed".into())));
+        match mp.key(&key(KeyCode::Char('l'))) {
+            Some(Some(Pick::Acp(n, m))) => assert_eq!((n.as_str(), m), ("zed", None), "an ACP agent is forced, not locked"),
+            _ => panic!("expected an ACP pick"),
+        }
+    }
+
+    #[test]
     fn effort_and_choice() {
-        let cur = Current { agent: AgentKind::Claude, model: Some("sonnet".into()), effort: Some("high".into()) };
+        let cur = Current { agent: AgentKind::Claude, acp: None, model: Some("sonnet".into()), effort: Some("high".into()) };
         let mut mp = build(&cat(), &[], Some(&cur));
         assert_eq!(mp.rows[mp.current].model, "sonnet");
         mp.key(&key(KeyCode::Left));
@@ -494,7 +544,7 @@ mod tests {
         assert_eq!(mp.rows[mp.visible()[mp.sel].unwrap()].model, "old-opus");
         assert!(matches!(mp.key(&key(KeyCode::Char('1'))), Some(Some(Pick::Auto))));
         // the current older model opens its tab expanded
-        let cur = Current { agent: AgentKind::Claude, model: Some("old-opus".into()), effort: None };
+        let cur = Current { agent: AgentKind::Claude, acp: None, model: Some("old-opus".into()), effort: None };
         let mp = build(&cat(), &[], Some(&cur));
         assert!(mp.expanded && mp.rows[mp.visible()[mp.sel].unwrap()].model == "old-opus");
     }

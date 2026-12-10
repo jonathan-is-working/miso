@@ -3,6 +3,9 @@ use super::*;
 impl Chat {
     /// The forced choice, as shown to the user ("claude-opus-high", "codex/gpt-6.2-sol/xhigh").
     pub(super)     fn forced_label(&self, env: &Env) -> Option<String> {
+        if let Some((n, m)) = &self.acp {
+            return Some(format!("acp:{n}/{}", m.as_deref().unwrap_or("default")));
+        }
         if let Some((a, m, e)) = &self.triplet {
             return Some(format!("{}/{m}{}", agents_text(&[*a]), e.as_deref().map(|e| format!("/{e}")).unwrap_or_default()));
         }
@@ -11,6 +14,9 @@ impl Chat {
 
     /// The routing mode for the status line: "agent: codex · gpt-x · high" when forced.
     pub(super) fn mode_text(&self, env: &Env) -> Option<String> {
+        if let Some((n, m)) = &self.acp {
+            return Some(format!("agent: acp:{n}{}", m.as_ref().map(|m| format!(" · {m}")).unwrap_or_default()));
+        }
         let (a, m, e) = match (&self.triplet, self.profile) {
             (Some((a, m, e)), _) => (*a, Some(m.clone()), e.clone()),
             (None, Some(i)) => {
@@ -27,10 +33,13 @@ impl Chat {
     }
 
     pub(super)     fn forced_agent(&self, env: &Env) -> Option<AgentKind> {
-        self.triplet.as_ref().map(|t| t.0).or(self.profile.map(|i| env.cfg.profiles[i].agent))
+        self.acp.as_ref().map(|_| AgentKind::Acp).or(self.triplet.as_ref().map(|t| t.0)).or(self.profile.map(|i| env.cfg.profiles[i].agent))
     }
 
     pub(super)     fn manual(&self, env: &Env) -> ManualChoice {
+        if let Some((n, m)) = &self.acp {
+            return ManualChoice { profile: None, agent: Some(format!("acp:{n}")), model: m.clone(), effort: None };
+        }
         match &self.triplet {
             Some((a, m, e)) => ManualChoice { profile: None, agent: Some(a.to_string()), model: Some(m.clone()), effort: e.clone() },
             None => ManualChoice { profile: self.profile.map(|i| env.cfg.profiles[i].id.clone()), agent: None, model: None, effort: None },

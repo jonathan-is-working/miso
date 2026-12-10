@@ -257,15 +257,16 @@ impl Chat {
                 if arg.is_empty() {
                     // the model menu, as in Claude Code's /model
                     let cur = match (&self.triplet, self.profile, &self.lock) {
-                        (Some((a, m, e)), _, _) => Some(modelpick::Current { agent: *a, model: Some(m.clone()), effort: e.clone() }),
+                        _ if self.acp.is_some() => self.acp.as_ref().map(|(n, m)| modelpick::Current { agent: AgentKind::Acp, acp: Some(n.clone()), model: m.clone(), effort: None }),
+                        (Some((a, m, e)), _, _) => Some(modelpick::Current { agent: *a, acp: None, model: Some(m.clone()), effort: e.clone() }),
                         (None, Some(i), _) => {
                             let p = &env.cfg.profiles[i];
-                            Some(modelpick::Current { agent: p.agent, model: p.model.clone(), effort: p.effort.clone() })
+                            Some(modelpick::Current { agent: p.agent, acp: p.acp.clone(), model: p.model.clone(), effort: p.effort.clone() })
                         }
-                        (None, None, Some((a, m))) => Some(modelpick::Current { agent: *a, model: m.clone(), effort: None }),
+                        (None, None, Some((a, m))) => Some(modelpick::Current { agent: *a, acp: None, model: m.clone(), effort: None }),
                         _ => None,
                     };
-                    match self.catalog() {
+                    match self.catalog_with_acp(env) {
                         Some(cat) => self.model_pick = Some(modelpick::build(&cat, &env.cfg.profiles, cur.as_ref())),
                         None => {
                             self.set_input("/model ");
@@ -276,6 +277,16 @@ impl Chat {
                     self.request_switch(env, Switch::Auto);
                 } else if let Some(i) = env.cfg.profiles.iter().position(|p| p.id == arg && p.enabled) {
                     self.request_switch(env, Switch::Profile(i));
+                } else if let Some(rest) = arg.strip_prefix("acp:") {
+                    let (n, m) = match rest.split_once('/') {
+                        Some((n, m)) => (n, Some(m.to_string())),
+                        None => (rest, None),
+                    };
+                    if env.cfg.acp_agent(n).is_none() {
+                        self.info(vec![Line::styled(format!("  no [[acp]] named {n}"), Style::default().fg(th::due()))]);
+                        return Act::None;
+                    }
+                    self.request_switch(env, Switch::Acp(n.to_string(), m));
                 } else if let Some((a, rest)) = arg.split_once('/') {
                     let (m, e) = match rest.rsplit_once('/') {
                         Some((m, e)) => (m.to_string(), Some(e.to_string())),

@@ -19,22 +19,27 @@ pub struct Acp {
 
 /// What the agent said about itself in its `initialize` answer, kept between runs so that
 /// capabilities can be declared before the next one.
-#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Learned {
     pub load_session: bool,
     pub image: bool,
+    /// Session modes (ids) and models (id, name) the agent advertised in `session/new`.
+    #[serde(default)]
+    pub modes: Vec<String>,
+    #[serde(default)]
+    pub models: Vec<(String, String)>,
 }
 
 fn cache_path(name: &str) -> std::path::PathBuf {
     crate::sessions::default_dir().join("acp").join(format!("{name}.json"))
 }
 
-pub fn learn(name: &str, l: Learned) {
+pub fn learn(name: &str, l: &Learned) {
     let p = cache_path(name);
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    if let Ok(t) = serde_json::to_string(&l) {
+    if let Ok(t) = serde_json::to_string(l) {
         let _ = std::fs::write(p, t);
     }
 }

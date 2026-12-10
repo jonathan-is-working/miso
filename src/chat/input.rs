@@ -117,6 +117,12 @@ impl Chat {
                         }
                         self.request_switch(env, Switch::Triplet(a, m, e, String::new()))
                     }
+                    Some(modelpick::Pick::Acp(n, m)) => {
+                        if from_picker {
+                            self.remember_acp(env, &n, m.clone());
+                        }
+                        self.request_switch(env, Switch::Acp(n, m))
+                    }
                     Some(modelpick::Pick::Lock(a, m)) => self.request_switch(env, Switch::Lock(a, Some(m))),
                 }
             }
@@ -438,6 +444,7 @@ impl Chat {
     pub(super)     fn cycle_profile(&mut self, env: &Env) {
         let next = |from: usize| (from..env.cfg.profiles.len()).find(|&i| env.cfg.profiles[i].enabled);
         self.triplet = None;
+        self.acp = None;
         self.profile = match self.profile {
             None => next(0),
             Some(i) => next(i + 1),

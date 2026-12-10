@@ -196,8 +196,8 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
                             continue;
                         }
                         let c = &r["agentCapabilities"];
-                        learned = Learned { load_session: c["loadSession"].as_bool().unwrap_or(false), image: c["promptCapabilities"]["image"].as_bool().unwrap_or(false) };
-                        learn(&p.name, learned);
+                        learned = Learned { load_session: c["loadSession"].as_bool().unwrap_or(false), image: c["promptCapabilities"]["image"].as_bool().unwrap_or(false), ..crate::adapters::acp::learned(&p.name) };
+                        learn(&p.name, &learned);
                         match &p.resume {
                             Some(id) if learned.load_session => {
                                 loading = true;
@@ -236,6 +236,11 @@ pub fn spawn(mut cmd: Command, p: Params, hooks: Hooks) -> std::io::Result<(Chil
                         }
                         let modes: Option<Vec<String>> = r["modes"]["availableModes"].as_array().map(|a| a.iter().filter_map(|x| x["id"].as_str().map(String::from)).collect());
                         let models: Option<Vec<String>> = r["models"]["availableModels"].as_array().map(|a| a.iter().filter_map(|x| x["modelId"].as_str().map(String::from)).collect());
+                        learn(&p.name, &Learned {
+                            modes: modes.clone().unwrap_or_default(),
+                            models: r["models"]["availableModels"].as_array().into_iter().flatten().filter_map(|x| x["modelId"].as_str().map(|i| (i.to_string(), x["name"].as_str().unwrap_or(i).to_string()))).collect(),
+                            ..learned.clone()
+                        });
                         let current_model = r["models"]["currentModelId"].as_str().map(String::from);
                         let current_mode = r["modes"]["currentModeId"].as_str().map(String::from);
                         if let Some(mo) = p.mode.as_ref().or(p.level_mode.as_ref()).filter(|x| Some(*x) != current_mode.as_ref()) {
@@ -391,7 +396,7 @@ pub fn probe(mut cmd: Command, cwd: &std::path::Path, name: &str, timeout: std::
                 let c = &r["agentCapabilities"];
                 pr.load_session = c["loadSession"].as_bool().unwrap_or(false);
                 pr.image = c["promptCapabilities"]["image"].as_bool().unwrap_or(false);
-                learn(name, Learned { load_session: pr.load_session, image: pr.image });
+                learn(name, &Learned { load_session: pr.load_session, image: pr.image, ..Default::default() });
                 send(json!({"jsonrpc": "2.0", "id": SESSION, "method": "session/new", "params": {"cwd": cwd.display().to_string(), "mcpServers": []}}));
             }
             Some(SESSION) => {
@@ -402,6 +407,7 @@ pub fn probe(mut cmd: Command, cwd: &std::path::Path, name: &str, timeout: std::
                     .flatten()
                     .filter_map(|x| x["modelId"].as_str().map(|i| (i.to_string(), x["name"].as_str().unwrap_or(i).to_string())))
                     .collect();
+                learn(name, &Learned { load_session: pr.load_session, image: pr.image, modes: pr.modes.clone(), models: pr.models.clone() });
                 break;
             }
             _ => {}
