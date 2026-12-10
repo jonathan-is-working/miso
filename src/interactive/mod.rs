@@ -731,6 +731,8 @@ fn source_short(s: &Source) -> &'static str {
         Source::Fallback(_) => "reference",
         Source::Manual => "manual",
         Source::SingleCandidate => "single candidate",
+        Source::Rule => "rule",
+        Source::Quota => "quota",
         Source::Llm => "selector",
         Source::Continue => "continued",
     }

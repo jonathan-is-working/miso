@@ -614,6 +614,7 @@ pub(crate) fn decide_with(
     }
 
     let quota_text = |p: &registry::Profile| limits::for_profile(p, &quotas).map(|q| q.text);
+    let quota_left = |p: &registry::Profile| limits::for_profile(p, &quotas).map(|q| q.min_remaining);
     let used_selector = std::cell::RefCell::new(None::<String>);
     let sel = cfg.selector.clone();
     let key = sel.as_ref().filter(|s| s.provider != "cli").and_then(|s| std::env::var(&s.api_key_env).ok()).filter(|k| !k.is_empty());
@@ -662,7 +663,7 @@ pub(crate) fn decide_with(
     if candidates.len() > 1 && llm.is_some() {
         say("  selecting (1 selector call)…");
     }
-    let d = selector::select_auto(&cfg, &candidates, prompt, &ctx.summary(), llm, &quota_text)?;
+    let d = selector::select_auto(&cfg, &candidates, prompt, &ctx.summary(), llm, &quota_text, &quota_left)?;
     if let Some(s) = used_selector.into_inner() {
         notes.push(format!("selector: {s}"));
     } else if candidates.len() > 1 && sel.as_ref().is_some_and(|s| s.provider == "cli") && chain.is_empty() {

@@ -102,6 +102,8 @@ pub(super) fn source_short(s: &Source) -> &'static str {
         Source::SingleCandidate => "single candidate",
         Source::Llm => "selector",
         Source::Continue => "continued",
+        Source::Rule => "rule",
+        Source::Quota => "quota",
     }
 }
 

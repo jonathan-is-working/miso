@@ -176,6 +176,13 @@ pub struct Config {
     /// left in one of its quota windows.
     #[serde(default = "d_min_remaining")]
     pub min_remaining_pct: f64,
+    /// When exactly one admissible candidate has at least this percentage left in every
+    /// quota window, it is chosen without calling the selector LLM (the others are "avoided").
+    #[serde(default = "d_avoid_below")]
+    pub avoid_below_pct: f64,
+    /// Deterministic routing rules, checked in order before the selector LLM.
+    #[serde(default, rename = "rule")]
+    pub rules: Vec<Rule>,
     #[serde(default)]
     pub chat: ChatConfig,
     /// Reasoning efforts each profile's model accepts (filled from the native catalogue,
@@ -188,6 +195,17 @@ pub struct Config {
 
 fn d_min_remaining() -> f64 {
     3.0
+}
+
+fn d_avoid_below() -> f64 {
+    20.0
+}
+
+/// `[[rule]]`: a request containing any of `contains` (case-insensitive) goes to `profile`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Rule {
+    pub contains: Vec<String>,
+    pub profile: String,
 }
 
 /// Unified conversation (`miso` without sub-command).
@@ -339,6 +357,17 @@ impl Config {
         }
         if !self.profiles.iter().any(|p| p.id == self.reference) {
             return Err(format!("reference \"{}\" is not a defined profile", self.reference));
+        }
+        for (i, r) in self.rules.iter().enumerate() {
+            if r.contains.iter().all(|c| c.trim().is_empty()) {
+                return Err(format!("rule #{}: `contains` needs at least one non-empty text", i + 1));
+            }
+            if !self.profiles.iter().any(|p| p.id == r.profile) {
+                return Err(format!("rule #{}: profile \"{}\" is not defined", i + 1, r.profile));
+            }
+        }
+        if !(0.0..=100.0).contains(&self.avoid_below_pct) {
+            return Err("avoid_below_pct must be between 0 and 100".into());
         }
         let wd = std::path::Path::new(&self.chat.work_dir);
         if self.chat.work_dir.is_empty() || wd.is_absolute() || wd.components().any(|c| matches!(c, std::path::Component::ParentDir)) {

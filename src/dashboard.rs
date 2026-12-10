@@ -208,7 +208,7 @@ pub fn summarize(tasks: &[Task], configured: &[Profile], project: Option<&str>, 
             s.tasks += 1;
             match t.decision.source {
                 Source::Manual => s.manual += 1,
-                Source::SingleCandidate | Source::Continue => s.single += 1,
+                Source::SingleCandidate | Source::Continue | Source::Rule | Source::Quota => s.single += 1,
                 Source::Llm => s.llm += 1,
                 Source::Fallback(_) => s.fallback += 1,
             }
@@ -440,6 +440,8 @@ fn source_short(s: &Source) -> &'static str {
         Source::Manual => "manual",
         Source::SingleCandidate => "single",
         Source::Continue => "continued",
+        Source::Rule => "rule",
+        Source::Quota => "quota",
         Source::Llm => "selector",
         Source::Fallback(_) => "reference",
     }
@@ -450,6 +452,8 @@ fn source_long(s: &Source) -> String {
         Source::Manual => "manual choice (no selector call)".into(),
         Source::SingleCandidate => "single admissible candidate".into(),
         Source::Continue => "same configuration as the previous message".into(),
+        Source::Rule => "configured rule (no selector call)".into(),
+        Source::Quota => "quota dominance (no selector call)".into(),
         Source::Llm => "LLM selector (1 call)".into(),
         Source::Fallback(_) => "reference configuration (fallback)".into(),
     }

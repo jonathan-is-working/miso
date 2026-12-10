@@ -10,6 +10,10 @@ use std::time::Duration;
 pub enum Source {
     Manual,
     SingleCandidate,
+    /// A configured `[[rule]]` matched; the reason names it.
+    Rule,
+    /// Only one agent is above the quota threshold; the reason says so.
+    Quota,
     Llm,
     /// Reference configuration used; detail = why.
     Fallback(String),
@@ -23,6 +27,8 @@ impl Source {
         match self {
             Source::Manual => "manual choice (no selector call)".into(),
             Source::SingleCandidate => "single admissible candidate (no selector call)".into(),
+            Source::Rule => "configured rule (no selector call)".into(),
+            Source::Quota => "quota dominance (no selector call)".into(),
             Source::Llm => "LLM selector (1 call)".into(),
             Source::Fallback(_) => "reference configuration (fallback)".into(),
             Source::Continue => "same configuration as the previous message (no selector call)".into(),
@@ -159,6 +165,8 @@ pub fn select_auto(
     project_summary: &str,
     llm: Option<LlmFn>,
     quota: &dyn Fn(&Profile) -> Option<String>,
+    // fraction left (0..1) in the tightest quota window, None when unknown
+    quota_left: &dyn Fn(&Profile) -> Option<f64>,
 ) -> Result<Decision, String> {
     if admissible.is_empty() {
         return Err("no admissible configuration (see `miso profiles`)".into());
@@ -172,6 +180,9 @@ pub fn select_auto(
             selector_usage: None,
             selector_called: false,
         });
+    }
+    if let Some(d) = resolve_local(cfg, admissible, request, quota_left) {
+        return Ok(d);
     }
     let fallback = |why: String, usage: Option<LlmUsage>| -> Result<Decision, String> {
         match admissible.iter().find(|p| p.id == cfg.reference) {
@@ -215,6 +226,47 @@ pub fn select_auto(
         }
         Err(why) => fallback(why, reply.usage),
     })
+}
+
+fn local(profile: &Profile, source: Source, reason: String) -> Decision {
+    Decision { profile: profile.clone(), source, reason, selector_usage: None, selector_called: false }
+}
+
+/// Deterministic stage between admissibility and the LLM: first matching rule whose profile is
+/// admissible, then quota dominance. None = ask the LLM.
+pub fn resolve_local(
+    cfg: &Config,
+    admissible: &[&Profile],
+    request: &str,
+    quota_left: &dyn Fn(&Profile) -> Option<f64>,
+) -> Option<Decision> {
+    let lower = request.to_lowercase();
+    for r in &cfg.rules {
+        let Some(hit) = r.contains.iter().find(|c| !c.trim().is_empty() && lower.contains(&c.to_lowercase())) else {
+            continue;
+        };
+        if let Some(p) = admissible.iter().find(|p| p.id == r.profile) {
+            return Some(local(p, Source::Rule, format!("rule: contains \"{}\"", clean(hit, 40))));
+        }
+    }
+    // Quota dominance needs a known quota everywhere: an unknown one could be the better pick.
+    let threshold = cfg.avoid_below_pct / 100.0;
+    if admissible.len() < 2 {
+        return None;
+    }
+    let mut above = None;
+    let mut n = 0;
+    for p in admissible {
+        let left = quota_left(p)?;
+        if left >= threshold {
+            n += 1;
+            above = Some(*p);
+        }
+    }
+    match (n, above) {
+        (1, Some(p)) => Some(local(p, Source::Quota, format!("only agent with quota above {:.0}%", cfg.avoid_below_pct))),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]
@@ -528,6 +580,7 @@ fn http_err(e: ureq::Error) -> String {
 mod tests {
     use super::*;
     use crate::registry::tests::SAMPLE;
+    use crate::registry::Rule;
     use std::cell::Cell;
 
     fn cfg() -> Config {
@@ -571,7 +624,7 @@ mod tests {
             reply("{}")
         };
         let cands = vec![&c.profiles[1]];
-        let d = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None).unwrap();
+        let d = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None, &|_| None).unwrap();
         assert_eq!(d.source, Source::SingleCandidate);
         assert_eq!(calls.get(), 0);
     }
@@ -585,7 +638,7 @@ mod tests {
             reply("```json\n{\"selected_config_id\":\"codex-fast\",\"reason\":\"simple task\",\"uncertain\":false}\n```")
         };
         let cands = vec![&c.profiles[0], &c.profiles[1]];
-        let d = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None).unwrap();
+        let d = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None, &|_| None).unwrap();
         assert_eq!((d.profile.id.as_str(), d.source), ("codex-fast", Source::Llm));
         assert_eq!(d.reason, "simple task");
         assert_eq!(calls.get(), 1);
@@ -600,7 +653,7 @@ mod tests {
         let pick = |e: &str| {
             let text = format!("{{\"selected_config_id\":\"codex-fast\",\"effort\":\"{e}\",\"reason\":\"r\",\"uncertain\":false}}");
             let llm = move |_: &str, _: &str| reply(&text);
-            select_auto(&c, &cands, "x", "", Some(&llm), &|_| None).unwrap().profile.effort
+            select_auto(&c, &cands, "x", "", Some(&llm), &|_| None, &|_| None).unwrap().profile.effort
         };
         assert_eq!(pick("XHIGH").as_deref(), Some("xhigh"));
         let before = c.profiles[1].effort.clone();
@@ -623,7 +676,7 @@ mod tests {
         for (needle, r) in cases {
             let cell = std::cell::RefCell::new(Some(r));
             let llm = |_: &str, _: &str| cell.borrow_mut().take().unwrap();
-            let d = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None).unwrap();
+            let d = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None, &|_| None).unwrap();
             assert_eq!(d.profile.id, "claude-main", "case {needle}");
             assert!(d.selector_called, "a call was made in case {needle}");
             match d.source {
@@ -632,7 +685,7 @@ mod tests {
             }
         }
         // no selector configured → reference, no call
-        let d = select_auto(&c, &cands, "x", "", None, &|_| None).unwrap();
+        let d = select_auto(&c, &cands, "x", "", None, &|_| None, &|_| None).unwrap();
         assert!(matches!(d.source, Source::Fallback(_)));
         assert!(!d.selector_called);
     }
@@ -643,7 +696,7 @@ mod tests {
         let p2 = Profile { id: "codex-2".into(), ..c.profiles[1].clone() };
         let cands = vec![&c.profiles[1], &p2];
         let llm = |_: &str, _: &str| reply("garbage");
-        let e = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None).unwrap_err();
+        let e = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None, &|_| None).unwrap_err();
         assert!(e.contains("reference"));
     }
 
@@ -655,5 +708,103 @@ mod tests {
         assert!(user.contains("quota_left=5h 80% restant"));
         assert!(user.contains("id=claude-main") && user.contains("id=codex-fast"));
         assert!(!user.contains("agy-off"));
+    }
+
+    fn three() -> Config {
+        let t = format!("{SAMPLE}\n[[profile]]\nid = \"codex-high\"\nagent = \"codex\"\neffort = \"high\"\n");
+        Config::parse(&t).unwrap()
+    }
+    fn counting_llm(calls: &Cell<u32>) -> impl Fn(&str, &str) -> Result<LlmReply, String> + '_ {
+        move |_, _| {
+            calls.set(calls.get() + 1);
+            reply("{\"selected_config_id\":\"claude-main\",\"reason\":\"r\",\"uncertain\":false}")
+        }
+    }
+
+    #[test]
+    fn rules_first_match_wins_case_insensitive() {
+        let mut c = three();
+        c.rules = vec![
+            Rule { contains: vec!["deploy".into()], profile: "codex-fast".into() },
+            Rule { contains: vec!["relis".into(), "REVIEW".into()], profile: "codex-high".into() },
+            Rule { contains: vec!["review".into()], profile: "claude-main".into() },
+        ];
+        let cands: Vec<&Profile> = c.profiles.iter().filter(|p| p.enabled).collect();
+        let calls = Cell::new(0);
+        let llm = counting_llm(&calls);
+        let d = select_auto(&c, &cands, "Please Review this diff", "", Some(&llm), &|_| None, &|_| None).unwrap();
+        assert_eq!((d.profile.id.as_str(), &d.source), ("codex-high", &Source::Rule));
+        assert_eq!(d.reason, "rule: contains \"REVIEW\"");
+        assert!(!d.selector_called);
+        let d = select_auto(&c, &cands, "RELIS ca", "", Some(&llm), &|_| None, &|_| None).unwrap();
+        assert_eq!(d.profile.id, "codex-high");
+        assert_eq!(calls.get(), 0);
+        // an earlier rule wins over a later one
+        let d = select_auto(&c, &cands, "review before deploy", "", Some(&llm), &|_| None, &|_| None).unwrap();
+        assert_eq!(d.profile.id, "codex-fast");
+        // no match goes to the LLM
+        let d = select_auto(&c, &cands, "hello", "", Some(&llm), &|_| None, &|_| None).unwrap();
+        assert_eq!(d.source, Source::Llm);
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn rule_on_inadmissible_profile_is_skipped() {
+        let mut c = three();
+        c.rules = vec![
+            Rule { contains: vec!["review".into()], profile: "codex-fast".into() },
+            Rule { contains: vec!["review".into()], profile: "codex-high".into() },
+        ];
+        // codex-fast is not among the candidates: the next rule applies
+        let cands = vec![&c.profiles[0], &c.profiles[3]];
+        let d = resolve_local(&c, &cands, "review", &|_| None).unwrap();
+        assert_eq!(d.profile.id, "codex-high");
+        // none of the rule profiles admissible: no local decision
+        let cands = vec![&c.profiles[0]];
+        assert!(resolve_local(&c, &cands, "review", &|_| None).is_none());
+    }
+
+    #[test]
+    fn rules_parse_and_reject_unknown_profile() {
+        let c = cfg();
+        assert!(c.rules.is_empty());
+        assert_eq!(c.avoid_below_pct, 20.0);
+        let ok = SAMPLE.replacen("[cli]", "[[rule]]\ncontains = [\"a\"]\nprofile = \"codex-fast\"\n\n[cli]", 1);
+        assert_eq!(Config::parse(&ok).unwrap().rules.len(), 1);
+        assert!(Config::parse(&ok.replace("profile = \"codex-fast\"\n\n[cli]", "profile = \"nope\"\n\n[cli]")).is_err());
+    }
+
+    #[test]
+    fn quota_dominance_zero_one_two_above() {
+        let c = three();
+        let cands = vec![&c.profiles[0], &c.profiles[1], &c.profiles[3]];
+        let q = |left: [f64; 3]| {
+            move |p: &Profile| {
+                Some(match p.id.as_str() {
+                    "claude-main" => left[0],
+                    "codex-fast" => left[1],
+                    _ => left[2],
+                })
+            }
+        };
+        let calls = Cell::new(0);
+        let llm = counting_llm(&calls);
+        // zero above: LLM
+        let d = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None, &q([0.1, 0.05, 0.19])).unwrap();
+        assert_eq!(d.source, Source::Llm);
+        // two above: LLM
+        let d = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None, &q([0.9, 0.5, 0.1])).unwrap();
+        assert_eq!(d.source, Source::Llm);
+        assert_eq!(calls.get(), 2);
+        // exactly one above: local
+        let d = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None, &q([0.1, 0.2, 0.05])).unwrap();
+        assert_eq!((d.profile.id.as_str(), &d.source), ("codex-fast", &Source::Quota));
+        assert_eq!(d.reason, "only agent with quota above 20%");
+        assert!(!d.selector_called);
+        assert_eq!(calls.get(), 2);
+        // unknown quota somewhere: LLM
+        let partial = |p: &Profile| (p.id != "codex-high").then_some(if p.id == "codex-fast" { 0.9 } else { 0.1 });
+        let d = select_auto(&c, &cands, "x", "", Some(&llm), &|_| None, &partial).unwrap();
+        assert_eq!(d.source, Source::Llm);
     }
 }
