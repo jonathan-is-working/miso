@@ -115,3 +115,41 @@ fn every_fixture_line_parses_without_panic() {
         }
     }
 }
+
+fn acp(case: &str) -> Vec<Event> {
+    replay(AgentKind::Acp, "acp", case)
+}
+
+#[test]
+fn acp_agy_prompt_turn() {
+    let ev = acp("agy_prompt");
+    assert_eq!(session(&ev), Some("00000000-0000-4000-8000-000000000001"));
+    assert!(ev.contains(&Event::Model("gemini-4-neon-high".into())));
+    let text: String = ev.iter().filter_map(|e| if let Event::TextDelta(t) = e { Some(t.as_str()) } else { None }).collect();
+    assert_eq!(text, "Content of [a.txt](file:///tmp/work/a.txt): `hello`\n\nCreated [b.txt](file:///tmp/work/b.txt) containing `x`.");
+    // two tool calls, each with its result, matched by id
+    let calls: Vec<(&str, &str)> = ev.iter().filter_map(|e| if let Event::ToolCall { id, title, .. } = e { Some((id.as_str(), title.as_str())) } else { None }).collect();
+    assert_eq!(calls, [("call_1", "File a.txt"), ("call_2", "File b.txt")]);
+    let results: Vec<(&str, bool, &str)> =
+        ev.iter().filter_map(|e| if let Event::ToolResult { id, ok, output } = e { Some((id.as_str(), *ok, output.as_str())) } else { None }).collect();
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0], ("call_1", true, "Showing lines 1-1 of 1\n1: hello"));
+    assert_eq!(results[1].0, "call_2");
+    assert!(results[1].1 && results[1].2.contains("edited /tmp/work/b.txt"), "{results:?}");
+    // context window and token usage of the turn; thoughts are not shown
+    assert!(ev.contains(&Event::Context { used: Some(12532), window: Some(1_048_576) }));
+    assert_eq!(usage(&ev), Some((Some(16410), Some(836))));
+    assert_eq!(result(&ev), Some((true, None)));
+}
+
+#[test]
+fn acp_gemini_account_error_is_a_failed_result() {
+    let ev = acp("gemini_session_error");
+    // initialize alone says nothing to show; the refused session ends the turn as a failure
+    match result(&ev) {
+        Some((false, _)) => {}
+        other => panic!("{other:?}"),
+    }
+    let detail = ev.iter().find_map(|e| if let Event::Result { detail: Some(d), .. } = e { Some(d.as_str()) } else { None });
+    assert!(detail.is_some_and(|d| d.contains("no longer supported")), "{detail:?}");
+}
