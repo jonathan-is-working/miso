@@ -18,7 +18,9 @@ pub enum Event {
     Session(String),
     /// Model actually used, as reported by the CLI (resolves aliases like "sonnet").
     Model(String),
-    /// Quota windows reported natively by the CLI (Claude Code only today).
+    /// Quota windows reported natively by the CLI in its event stream. Only Claude Code does
+    /// (checked against recorded output): `codex exec --json` and `agy` stream-json carry none,
+    /// Codex quotas come from `codex app-server` (see `quotas.rs`).
     RateLimits(Vec<LimitWindow>),
     /// Complete assistant message.
     Text(String),
