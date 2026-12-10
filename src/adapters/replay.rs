@@ -1,0 +1,117 @@
+//! Replays real CLI outputs recorded in `tests/fixtures/` (see the README there) through the
+//! adapters, to catch drift between the parsers and what the CLIs really print.
+
+use super::{for_agent, Event};
+use crate::registry::AgentKind;
+
+fn replay(kind: AgentKind, dir: &str, case: &str) -> Vec<Event> {
+    let path = format!("{}/tests/fixtures/{dir}/{case}.jsonl", env!("CARGO_MANIFEST_DIR"));
+    let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let adapter = for_agent(kind);
+    let mut all = vec![];
+    for line in raw.lines() {
+        all.extend(adapter.parse_line(line));
+    }
+    all
+}
+
+fn session(ev: &[Event]) -> Option<&str> {
+    ev.iter().find_map(|e| if let Event::Session(s) = e { Some(s.as_str()) } else { None })
+}
+fn texts(ev: &[Event]) -> Vec<&str> {
+    ev.iter().filter_map(|e| if let Event::Text(t) = e { Some(t.as_str()) } else { None }).collect()
+}
+fn result(ev: &[Event]) -> Option<(bool, Option<&str>)> {
+    ev.iter().rev().find_map(|e| match e {
+        Event::Result { ok, final_text, .. } => Some((*ok, final_text.as_deref())),
+        _ => None,
+    })
+}
+fn usage(ev: &[Event]) -> Option<(Option<u64>, Option<u64>)> {
+    ev.iter().find_map(|e| match e {
+        Event::Usage { input_tokens, output_tokens, .. } => Some((*input_tokens, *output_tokens)),
+        _ => None,
+    })
+}
+
+#[test]
+fn claude_reply_ok() {
+    let ev = replay(AgentKind::Claude, "claude", "reply_ok");
+    assert_eq!(session(&ev), Some("b968a044-c5e1-4010-9a6a-cf3b4c5dae64"));
+    assert!(ev.iter().any(|e| matches!(e, Event::Model(m) if m.starts_with("claude-"))));
+    assert_eq!(texts(&ev), ["ok"]);
+    assert!(matches!(result(&ev), Some((true, _))));
+    assert!(usage(&ev).is_some_and(|(i, o)| i.is_some_and(|i| i > 0) && o == Some(4)));
+    assert!(ev.iter().any(|e| matches!(e, Event::RateLimits(w) if w.iter().any(|x| x.window == "five_hour"))));
+}
+
+#[test]
+fn claude_read_file() {
+    let ev = replay(AgentKind::Claude, "claude", "read_file");
+    assert!(session(&ev).is_some());
+    assert!(ev.iter().any(|e| match e {
+        Event::ToolCall { title, .. } | Event::Tool(title) => title.contains("hello.txt"),
+        _ => false,
+    }));
+    assert!(ev.iter().any(|e| matches!(e, Event::ToolResult { ok: true, output, .. } if output.contains("banana"))));
+    assert!(texts(&ev).iter().any(|t| t.contains("banana")));
+    assert!(matches!(result(&ev), Some((true, _))));
+    assert!(usage(&ev).is_some());
+    let limits: Vec<_> = ev.iter().filter_map(|e| if let Event::RateLimits(w) = e { Some(w) } else { None }).collect();
+    assert_eq!(limits.len(), 2);
+    let seven = limits[0].iter().find(|w| w.window == "seven_day").expect("seven_day window");
+    assert_eq!(seven.utilization, Some(0.76));
+    assert_eq!(seven.resets_at, Some(1797001200));
+}
+
+#[test]
+fn codex_reply_ok() {
+    let ev = replay(AgentKind::Codex, "codex", "reply_ok");
+    assert_eq!(session(&ev), Some("01a26087-96c8-7c41-9092-fd79050697c2"));
+    assert_eq!(texts(&ev), ["ok"]);
+    assert_eq!(usage(&ev), Some((Some(20800), Some(5))));
+    assert!(matches!(result(&ev), Some((true, _))));
+    // `codex exec --json` carries no quota information: nothing may be invented
+    assert!(!ev.iter().any(|e| matches!(e, Event::RateLimits(_))));
+}
+
+#[test]
+fn codex_read_file() {
+    let ev = replay(AgentKind::Codex, "codex", "read_file");
+    assert!(session(&ev).is_some());
+    assert!(ev.iter().any(|e| matches!(e, Event::ToolCall { title, .. } if title == "Shell head -n 1 hello.txt")));
+    assert!(ev.iter().any(|e| matches!(e, Event::ToolResult { ok: true, output, .. } if output.contains("banana"))));
+    assert_eq!(texts(&ev).last().copied(), Some("banana"));
+    assert!(usage(&ev).is_some());
+    assert!(matches!(result(&ev), Some((true, _))));
+}
+
+#[test]
+fn agy_reply_ok() {
+    let ev = replay(AgentKind::Antigravity, "antigravity", "reply_ok");
+    assert_eq!(session(&ev), Some("85532921-2db2-4fca-a17d-5b0984cc0ffb"));
+    assert!(ev.iter().any(|e| matches!(e, Event::TextDelta(_))));
+    let (ok, text) = result(&ev).expect("result");
+    assert!(ok);
+    assert!(text.is_some_and(|t| !t.is_empty()));
+    assert!(usage(&ev).is_some_and(|(i, o)| i.is_some() && o.is_some()));
+    assert!(!ev.iter().any(|e| matches!(e, Event::RateLimits(_))));
+}
+
+#[test]
+fn agy_read_file() {
+    let ev = replay(AgentKind::Antigravity, "antigravity", "read_file");
+    assert_eq!(session(&ev), Some("13e20b68-d5f5-4f3a-9252-fdd880232e36"));
+    assert!(ev.iter().any(|e| matches!(e, Event::Tool(t) if t.starts_with("run_command ls"))));
+    assert!(matches!(result(&ev), Some((true, Some(_)))));
+    assert!(usage(&ev).is_some());
+}
+
+#[test]
+fn every_fixture_line_parses_without_panic() {
+    for (kind, dir) in [(AgentKind::Claude, "claude"), (AgentKind::Codex, "codex"), (AgentKind::Antigravity, "antigravity")] {
+        for case in ["reply_ok", "read_file"] {
+            assert!(!replay(kind, dir, case).is_empty(), "{dir}/{case} produced no event");
+        }
+    }
+}
