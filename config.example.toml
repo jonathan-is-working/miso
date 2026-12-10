@@ -57,6 +57,10 @@ state_file = true
 # add_dirs = ["~"]
 # Let codex use the network in its sandbox (git clone, gh, package managers).
 # network = false
+# Ask which agent to use when a new conversation opens: Auto (the router picks per message) or
+# one installed agent and its model. The last choice is preselected; /agent reopens the panel,
+# `miso --agent codex` skips it. false = always start in Auto.
+picker = true
 
 # Executables: a name resolved through PATH, or an absolute path.
 [cli]

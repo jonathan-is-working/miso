@@ -248,6 +248,9 @@ pub struct ChatConfig {
     /// claude and agy ask for network commands through the approval panel.
     #[serde(default)]
     pub network: bool,
+    /// Ask which agent to use when a new conversation opens (`/agent` reopens the panel).
+    #[serde(default = "d_true")]
+    pub picker: bool,
 }
 
 impl Default for ChatConfig {
@@ -262,6 +265,7 @@ impl Default for ChatConfig {
             state_file: true,
             add_dirs: vec![],
             network: false,
+            picker: true,
         }
     }
 }

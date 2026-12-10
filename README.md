@@ -44,6 +44,7 @@ _A local-first Rust router and terminal UI that picks, runs, and supervises your
 
 - **Three ways to work** - Use one unified chat (`miso`), jump into an agent's native terminal UI (`miso embed`), or run one-shot scripts (`miso run`).
 - **Automatic model routing** - Picks the right agent and model for each prompt based on your live remaining quotas.
+- **Agent picker** - A new conversation starts with a panel: Auto, or one installed agent and its model, with quota left. Your last choice is preselected, `/agent` reopens it, `chat.picker = false` turns it off.
 - **Seamless handoffs** - Keeps your active session going and carries context over whenever you switch agents.
 - **Rich terminal chat** - Live Markdown, colored diffs, approval prompts, `/undo` snapshots, and vim keybindings.
 - **Live quota dashboard** - Track usage across Claude, Codex, and Antigravity locally without sharing credentials.
@@ -76,6 +77,7 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 | Command | Description |
 | :--- | :--- |
 | `miso` | Start a unified multi-agent conversation in the current directory |
+| `miso --agent <agent[/model[/effort]]>` | Start on that agent and skip the start panel |
 | `miso --resume [id]` | Resume the latest (or specified) saved conversation and native sessions |
 | `miso sessions [--all \| --list]` | Browse or list saved conversations across projects |
 | `miso embed` | Route once, then run the selected native CLI inside an embedded terminal |
@@ -87,7 +89,7 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 | `miso profiles` · `miso doctor` | Inspect configured profiles and verify installed CLIs and selector |
 | `miso status` · `miso history` | Inspect the current project's task state and recent runs |
 
-Inside `miso`, type `/help` for slash commands (`/model`, `/lock`, `/usage`, `/review`, `/undo`, `/context`, `/compact`, `/theme`, `/companion`, `/vim`), `@` for fuzzy file completion, `$` for skills, `!` for inline shell commands, `Shift-Tab` to cycle permission modes, `Ctrl-S` for sessions, `Ctrl-D` for the dashboard, and `Ctrl-O` to jump into the active agent's native TUI.
+Inside `miso`, type `/help` for slash commands (`/agent`, `/model`, `/lock`, `/usage`, `/review`, `/undo`, `/context`, `/compact`, `/theme`, `/companion`, `/vim`), `@` for fuzzy file completion, `$` for skills, `!` for inline shell commands, `Shift-Tab` to cycle permission modes, `Ctrl-S` for sessions, `Ctrl-D` for the dashboard, and `Ctrl-O` to jump into the active agent's native TUI.
 
 ---
 

@@ -89,16 +89,30 @@ impl Chat {
             self.status_key(&k);
             return Act::None;
         }
+        if self.agent_pick.is_some() && !ctrl_c {
+            self.agent_pick_key(&k, env);
+            return Act::None;
+        }
         if let Some(mp) = self.model_pick.as_mut() {
             if let Some(done) = mp.key(&k) {
                 self.model_pick = None;
+                let from_picker = std::mem::take(&mut self.picker_flow);
                 match done {
+                    None if from_picker => self.open_agent_picker(env),
                     None => {}
                     Some(modelpick::Pick::Auto) => {
                         self.lock = None;
+                        if from_picker {
+                            self.remember(env, None);
+                        }
                         self.request_switch(env, Switch::Auto);
                     }
-                    Some(modelpick::Pick::Use(a, m, e)) => self.request_switch(env, Switch::Triplet(a, m, e, String::new())),
+                    Some(modelpick::Pick::Use(a, m, e)) => {
+                        if from_picker {
+                            self.remember(env, Some((a, Some(m.clone()), e.clone())));
+                        }
+                        self.request_switch(env, Switch::Triplet(a, m, e, String::new()))
+                    }
                     Some(modelpick::Pick::Lock(a, m)) => self.request_switch(env, Switch::Lock(a, Some(m))),
                 }
             }
