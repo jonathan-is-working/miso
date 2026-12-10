@@ -95,8 +95,17 @@ pub fn resolve_manual(
             .agent
             .as_deref()
             .ok_or("--model/--effort require --agent (or use --profile)")?;
-        let agent = AgentKind::parse(agent_s)
-            .ok_or_else(|| format!("unknown agent \"{agent_s}\" (claude | codex | antigravity/agy)"))?;
+        let acp = agent_s.strip_prefix("acp:").map(String::from);
+        if let Some(n) = &acp {
+            if cfg.acp_agent(n).is_none() {
+                return Err(format!("no [[acp]] named \"{n}\" in the configuration"));
+            }
+        }
+        let agent = if acp.is_some() {
+            AgentKind::Acp
+        } else {
+            AgentKind::parse(agent_s).filter(|a| *a != AgentKind::Acp).ok_or_else(|| format!("unknown agent \"{agent_s}\" (claude | codex | antigravity/agy | acp:<name>)"))?
+        };
         if let Some(e) = &choice.effort {
             registry::validate_effort(agent, e)?;
         }
@@ -108,7 +117,7 @@ pub fn resolve_manual(
         let matches: Vec<&Profile> = cfg
             .profiles
             .iter()
-            .filter(|p| p.enabled && p.agent == agent)
+            .filter(|p| p.enabled && p.agent == agent && p.acp == acp)
             .filter(|p| choice.model.is_none() || p.model == choice.model)
             .filter(|p| choice.effort.is_none() || p.effort == choice.effort)
             .collect();
@@ -117,11 +126,14 @@ pub fn resolve_manual(
             0 => Profile {
                 // Explicit ad-hoc triplet: passed as-is to the CLI, availability unverified.
                 id: format!(
-                    "manual:{agent}/{}/{}",
+                    "manual:{}/{}/{}",
+                    acp.as_ref().map_or(agent.to_string(), |n| format!("acp:{n}")),
                     choice.model.as_deref().unwrap_or("default"),
                     choice.effort.as_deref().unwrap_or("default")
                 ),
                 agent,
+                acp,
+                mode: None,
                 model: choice.model.clone(),
                 effort: choice.effort.clone(),
                 enabled: true,
@@ -139,12 +151,9 @@ pub fn resolve_manual(
             }
         }
     };
-    if !exe_available(profile.agent) {
-        return Err(format!(
-            "executable \"{}\" for {} not found",
-            cfg.cli.for_agent(profile.agent),
-            profile.agent
-        ));
+    let found = if profile.agent == AgentKind::Acp { registry::resolve_exe(&cfg.exe_for(&profile)).is_some() } else { exe_available(profile.agent) };
+    if !found {
+        return Err(format!("executable \"{}\" for {} not found", cfg.exe_for(&profile), profile.agent_name()));
     }
     Ok(Decision {
         profile,
@@ -419,6 +428,7 @@ pub fn call_cli(exe: &std::path::Path, a: &SelectorAgent, timeout_secs: u64, sys
             cmd.arg("-");
             stdin_text = Some(format!("{system}\n\n{user}"));
         }
+        AgentKind::Acp => return Err("an ACP agent cannot be the selector".into()),
     }
     let mut child = cmd
         .current_dir(std::env::temp_dir())
@@ -502,6 +512,7 @@ pub fn parse_cli_reply(agent: AgentKind, out: &str) -> Result<LlmReply, String> 
             }
             Ok(LlmReply { text, usage: usage(i, o) })
         }
+        AgentKind::Acp => Err("an ACP agent cannot be the selector".into()),
     }
 }
 

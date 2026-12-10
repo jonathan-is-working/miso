@@ -2,13 +2,14 @@
 //! for its CLI and how to read its structured output. Process supervision
 //! (spawn, stream, cancel, status) is shared in `supervisor.rs`.
 
+pub mod acp;
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
 #[cfg(test)]
 mod replay;
 
-use crate::registry::{AgentKind, Profile};
+use crate::registry::{AgentKind, Config, Profile};
 use std::process::Command;
 
 /// Normalized events extracted from a CLI's output.
@@ -126,6 +127,28 @@ pub fn for_agent(kind: AgentKind) -> Box<dyn Adapter> {
         AgentKind::Claude => Box::new(claude::Claude),
         AgentKind::Codex => Box::new(codex::Codex),
         AgentKind::Antigravity => Box::new(antigravity::Antigravity),
+        AgentKind::Acp => Box::new(acp::Acp::default()),
+    }
+}
+
+/// The adapter of a profile: for an ACP agent it knows the `[[acp]]` entry.
+pub fn for_profile(cfg: &Config, p: &Profile) -> Box<dyn Adapter> {
+    match (&p.acp, p.agent) {
+        (Some(n), AgentKind::Acp) => Box::new(acp::Acp { def: cfg.acp_agent(n).cloned() }),
+        _ => for_agent(p.agent),
+    }
+}
+
+/// How the profile's agent honours the permission level.
+pub fn profile_fit(cfg: &Config, p: &Profile, level: &str) -> Fit {
+    resolve_level(for_profile(cfg, p).capabilities().permission_levels, level)
+}
+
+/// Visible warning when the profile's agent would run looser than `level`.
+pub fn profile_permission_warning(cfg: &Config, p: &Profile, level: &str) -> Option<String> {
+    match profile_fit(cfg, p, level) {
+        Fit::Looser(to) => Some(format!("{} has no '{level}' mode: it runs as '{to}' and may do more than asked (for instance run commands)", p.agent_name())),
+        _ => None,
     }
 }
 
@@ -167,6 +190,7 @@ pub fn permission_fit(kind: AgentKind, level: &str) -> Fit {
 }
 
 /// Visible warning when `kind` would run looser than `level`.
+#[cfg(test)]
 pub fn permission_warning(kind: AgentKind, level: &str) -> Option<String> {
     let name = if kind == AgentKind::Antigravity { "agy".to_string() } else { kind.to_string() };
     match permission_fit(kind, level) {
@@ -198,6 +222,7 @@ pub fn headless_permission_args(kind: AgentKind, level: &str) -> Vec<String> {
         // agy settings). `--mode=auto` is not available on every account: not relied on.
         (AgentKind::Antigravity, "read") => &["--mode=plan"],
         (AgentKind::Antigravity, "edits") => &["--mode=accept-edits"],
+        // ACP: the level is applied by the client (session mode, answers to permission requests)
         _ => &[],
     };
     v.iter().map(|s| s.to_string()).collect()
@@ -235,6 +260,7 @@ pub fn native_resume_args(p: &Profile, session: &str) -> Vec<String> {
             }
             a.push(format!("--conversation={session}"));
         }
+        AgentKind::Acp => {}
     }
     a
 }
@@ -265,6 +291,8 @@ mod interactive_tests {
         Profile {
             id: "x".into(),
             agent,
+            acp: None,
+            mode: None,
             model: Some("m1".into()),
             effort: Some("high".into()),
             enabled: true,
@@ -341,6 +369,38 @@ mod interactive_tests {
         assert_eq!(session_to_adopt(&Fake(true), "u1").as_deref(), Some("u1"));
         assert_eq!(session_to_adopt(&Fake(false), "u1"), None);
         assert_eq!(session_to_adopt(for_agent(AgentKind::Claude).as_ref(), "u1").as_deref(), Some("u1"));
+    }
+
+    #[test]
+    fn acp_enforces_only_the_levels_with_a_configured_mode() {
+        let cfg = crate::registry::Config::parse(
+            r#"reference = "a"
+[[acp]]
+name = "x"
+command = ["x"]
+modes = { read = "plan", edits = "accept-edits" }
+[[acp]]
+name = "bare"
+command = ["bare"]
+[[profile]]
+id = "a"
+agent = "acp:x"
+[[profile]]
+id = "b"
+agent = "acp:bare"
+"#,
+        )
+        .unwrap();
+        let (a, b) = (cfg.profile("a").unwrap(), cfg.profile("b").unwrap());
+        assert_eq!(for_profile(&cfg, a).capabilities().permission_levels, ["read", "edits", "all"]);
+        assert_eq!(profile_fit(&cfg, a, "auto"), Fit::Stricter("edits"));
+        // without modes only `all` is claimed: asking for less warns instead of pretending
+        assert_eq!(for_profile(&cfg, b).capabilities().permission_levels, ["all"]);
+        assert_eq!(profile_fit(&cfg, b, "read"), Fit::Looser("all"));
+        assert!(profile_permission_warning(&cfg, b, "read").unwrap().contains("acp:bare"));
+        assert!(profile_permission_warning(&cfg, a, "read").is_none());
+        let c = for_profile(&cfg, a).capabilities();
+        assert!(c.live_approvals && c.interrupt && !c.steer && !c.app_server && !c.choose_session_id && !c.compact);
     }
 
     #[test]

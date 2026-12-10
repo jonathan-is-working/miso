@@ -65,6 +65,7 @@ enum Line {
 
 const GRACE: Duration = Duration::from_secs(5);
 
+#[allow(clippy::too_many_arguments)]
 pub fn execute(
     adapter: &dyn Adapter,
     launch: &Launch,
@@ -73,6 +74,7 @@ pub fn execute(
     interrupted: &AtomicBool,
     on_session: &mut dyn FnMut(&str),
     on_running: &mut dyn FnMut(),
+    acp: Option<crate::acp_client::Params>,
 ) -> Outcome {
     let st = Style::detect();
     let start = Instant::now();
@@ -93,7 +95,31 @@ pub fn execute(
     cmd.current_dir(cwd).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.stdin(if adapter.prompt_on_stdin() { Stdio::piped() } else { Stdio::null() });
 
-    let mut child = match cmd.spawn() {
+    let (tx, rx) = mpsc::channel::<Line>();
+    // ACP: a driver speaks the protocol with the agent and forwards its messages as lines
+    let mut acp_ctl = None;
+    let spawned = match acp {
+        Some(params) => {
+            let otx = tx.clone();
+            crate::acp_client::spawn(
+                cmd,
+                params,
+                crate::acp_client::Hooks {
+                    out: Box::new(move |l| {
+                        let _ = otx.send(Line::Out(l));
+                    }),
+                    approve: None,
+                    eof: Box::new(|| {}),
+                },
+            )
+            .map(|(c, ctl)| {
+                acp_ctl = Some(ctl);
+                c
+            })
+        }
+        None => cmd.spawn(),
+    };
+    let mut child = match spawned {
         Ok(c) => c,
         Err(e) => {
             out.error = Some(if e.kind() == std::io::ErrorKind::NotFound {
@@ -113,7 +139,6 @@ pub fn execute(
             let _ = stdin.write_all(prompt.as_bytes());
         });
     }
-    let (tx, rx) = mpsc::channel::<Line>();
     if let Some(stdout) = child.stdout.take() {
         let tx = tx.clone();
         std::thread::spawn(move || read_lines(stdout, |l| tx.send(Line::Out(l)).is_ok()));
@@ -241,6 +266,9 @@ pub fn execute(
         // kill it if it does not stop within the grace period.
         if interrupted.load(Ordering::SeqCst) && interrupt_at.is_none() {
             interrupt_at = Some(Instant::now());
+            if let Some(c) = &acp_ctl {
+                c.interrupt();
+            }
             newline(&mut at_line_start);
             eprintln!("{}", st.yellow("■ interrupt requested — stopping the agent…"));
         }

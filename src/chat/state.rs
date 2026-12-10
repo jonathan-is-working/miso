@@ -212,6 +212,8 @@ pub(super) struct Job {
     /// codex through app-server (its own line format), and its control of the running turn
     pub(super) app: bool,
     pub(super) ctl: Option<codex_app::Control>,
+    /// an ACP agent's control of the running turn (interrupt only)
+    pub(super) acp_ctl: Option<crate::acp_client::Control>,
     /// Last line received from the agent (stdout or stderr), for the stall warning.
     pub(super) last_event: Instant,
     pub(super) stall_warned: bool,
@@ -272,7 +274,7 @@ pub(super) struct Popup {
 
 pub(super) struct Chat {
     pub(super) entries: Vec<Entry>,
-    pub(super) sessions: [Option<AgentSession>; 3],
+    pub(super) sessions: [Option<AgentSession>; 4],
     pub(super) phase: Phase,
     pub(super) gen: u64,
     pub(super) tx: Sender<Msg>,
@@ -370,9 +372,9 @@ pub(super) struct Chat {
     /// The window has the focus, for the clipboard watcher (unknown counts as focused).
     pub(super) clip_focus: std::sync::Arc<AtomicBool>,
     /// Agents that have not been told about the extra directories yet (`/add-dir`).
-    pub(super) dirs_untold: [bool; 3],
+    pub(super) dirs_untold: [bool; 4],
     /// Agents whose permission-level warning was already shown in this conversation.
-    pub(super) perm_warned: [bool; 3],
+    pub(super) perm_warned: [bool; 4],
     /// `/lock`: the router keeps this model family (agent, model; None = the CLI default).
     pub(super) lock: Option<(AgentKind, Option<String>)>,
     /// A model change to confirm: the context windows differ.

@@ -207,6 +207,8 @@ mod tests {
         let p = Profile {
             id: "x".into(),
             agent: AgentKind::Codex,
+            acp: None,
+            mode: None,
             model: Some("m1".into()),
             effort: Some("high".into()),
             enabled: true,

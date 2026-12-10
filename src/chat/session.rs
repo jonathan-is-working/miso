@@ -160,7 +160,7 @@ impl Chat {
             })
             .collect();
         // native sessions belong to the directory they were created in
-        self.sessions = [None, None, None];
+        self.sessions = [None, None, None, None];
         if same_dir {
             for s in &c.sessions {
                 self.sessions[s.agent as usize] = Some(AgentSession { id: s.id.clone(), profile: s.profile.clone(), seen: s.seen.min(self.entries.len()), ctx: (None, None) });

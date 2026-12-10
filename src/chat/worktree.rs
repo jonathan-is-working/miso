@@ -339,7 +339,7 @@ impl Chat {
                 match remove(&wt, flag == "--force") {
                     Ok(m) => {
                         // native sessions belonged to the removed folder
-                        self.sessions = [None, None, None];
+                        self.sessions = [None, None, None, None];
                         self.set_work(env, None);
                         self.note(format!("{m}; back in {}", tilde(&env.cwd)), true);
                     }

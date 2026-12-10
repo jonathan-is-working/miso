@@ -169,6 +169,8 @@ mod tests {
         let p = Profile {
             id: "a".into(),
             agent: AgentKind::Antigravity,
+            acp: None,
+            mode: None,
             model: None,
             effort: None,
             enabled: true,

@@ -21,11 +21,16 @@ pub struct ProfileQuota {
 pub fn gather(cfg: &Config, agents: &[AgentKind]) -> Vec<AgentQuota> {
     let mut handles = vec![];
     for &a in agents {
+        // ACP agents report no quota
+        if a == AgentKind::Acp {
+            continue;
+        }
         let Some(exe) = registry::resolve_exe(cfg.cli.for_agent(a)) else { continue };
         handles.push(std::thread::spawn(move || match a {
             AgentKind::Claude => quotas::claude_live(&exe),
             AgentKind::Antigravity => quotas::agy_quota_live(&exe),
             AgentKind::Codex => quotas::codex_live(&exe),
+            AgentKind::Acp => unreachable!("skipped above"),
         }));
     }
     handles.into_iter().filter_map(|h| h.join().ok()).collect()
@@ -36,6 +41,7 @@ fn agent_name(a: AgentKind) -> &'static str {
         AgentKind::Claude => "claude",
         AgentKind::Codex => "codex",
         AgentKind::Antigravity => "antigravity",
+        AgentKind::Acp => "acp",
     }
 }
 
@@ -63,7 +69,7 @@ fn applicable<'a>(agent: AgentKind, model: Option<&str>, q: &'a AgentQuota) -> V
                 rows
             }
         }
-        AgentKind::Codex => q.rows.iter().collect(),
+        AgentKind::Codex | AgentKind::Acp => q.rows.iter().collect(),
     }
 }
 

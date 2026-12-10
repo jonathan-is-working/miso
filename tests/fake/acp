@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Fake ACP agent for tests: JSON-RPC 2.0 over stdio, one scripted prompt turn.
+
+Records every message it receives in $FAKE_LOG. FAKE_MODE=cancel makes the turn wait for
+session/cancel; FAKE_MODE=noload hides loadSession; FAKE_MODE=autherr fails session/new.
+"""
+import json, os, sys
+
+LOG = os.environ.get("FAKE_LOG")
+MODE = os.environ.get("FAKE_MODE", "")
+
+
+def send(o):
+    sys.stdout.write(json.dumps(o) + "\n")
+    sys.stdout.flush()
+
+
+def recv():
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            sys.exit(0)
+        if LOG:
+            with open(LOG, "a") as f:
+                f.write(line)
+        if line.strip():
+            return json.loads(line)
+
+
+def update(sid, u):
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": u}})
+
+
+while True:
+    m = recv()
+    meth, mid = m.get("method"), m.get("id")
+    if meth == "initialize":
+        send({"jsonrpc": "2.0", "id": mid, "result": {
+            "protocolVersion": 1,
+            "agentInfo": {"name": "fake-acp", "version": "0.0.1"},
+            "agentCapabilities": {"loadSession": MODE != "noload", "promptCapabilities": {"image": True}}}})
+    elif meth == "session/new":
+        if MODE == "autherr":
+            send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "please log in"}})
+            continue
+        send({"jsonrpc": "2.0", "id": mid, "result": {
+            "sessionId": "fake-acp-1",
+            "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"}]},
+            "models": {"currentModelId": "m-a", "availableModels": [{"modelId": "m-a", "name": "A"}, {"modelId": "m-b", "name": "B"}]}}})
+    elif meth == "session/load":
+        sid = m["params"]["sessionId"]
+        update(sid, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "OLD HISTORY"}})
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    elif meth in ("session/set_mode", "session/set_model"):
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    elif meth == "session/prompt":
+        sid = m["params"]["sessionId"]
+        text = m["params"]["prompt"][0]["text"]
+        update(sid, {"sessionUpdate": "plan", "entries": [{"content": "do it", "priority": "high", "status": "in_progress"}]})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "echo: " + text}})
+        if MODE == "cancel":
+            while True:
+                n = recv()
+                if n.get("method") == "session/cancel":
+                    break
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "cancelled"}})
+            continue
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Write b.txt", "kind": "edit",
+                     "status": "pending", "locations": [{"path": "/tmp/work/b.txt"}], "rawInput": {"path": "b.txt"}})
+        send({"jsonrpc": "2.0", "id": 900, "method": "session/request_permission", "params": {
+            "sessionId": sid,
+            "toolCall": {"toolCallId": "t1", "title": "Write b.txt", "kind": "edit", "locations": [{"path": "/tmp/work/b.txt"}]},
+            "options": [{"optionId": "yes", "name": "Allow", "kind": "allow_once"}, {"optionId": "no", "name": "Reject", "kind": "reject_once"}]}})
+        # other messages may come first; wait for the answer
+        while True:
+            a = recv()
+            if a.get("id") == 900:
+                break
+        out = a["result"]["outcome"]
+        ok = out.get("outcome") == "selected" and out.get("optionId") == "yes"
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed" if ok else "failed",
+                     "content": [{"type": "content", "content": {"type": "text", "text": "written" if ok else "refused"}}]})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": " done" if ok else " refused"}})
+        send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 7, "outputTokens": 3}}})

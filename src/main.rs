@@ -1,3 +1,4 @@
+mod acp_client;
 mod adapters;
 mod catalog;
 mod chat;
@@ -232,6 +233,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             for e in &cat.errors {
                 println!("{}", st.yellow(&format!("! {e}")));
             }
+            acp_report(&st, &cfg, &cwd, true);
             println!("{}", st.dim(&format!("◆ CLI default · * default effort · listed {} · use: miso run --agent <a> --model <m> --effort <e>, or /model a/m/e in miso", sessions::fmt_ts(cat.fetched_at))));
             Ok(ExitCode::SUCCESS)
         }
@@ -306,7 +308,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             let cfg = load_cfg()?;
             let (decision, _) = decide(&cfg, &cwd, &prompt, &ManualChoice::default(), true)?;
             print_decision(&st, &decision);
-            if let Some(w) = adapters::permission_warning(decision.profile.agent, &cfg.chat.permissions) {
+            if let Some(w) = adapters::profile_permission_warning(&cfg, &decision.profile, &cfg.chat.permissions) {
                 println!("  {}", st.yellow(&format!("Permissions: {w}")));
             }
             Ok(ExitCode::SUCCESS)
@@ -727,8 +729,26 @@ fn launch(
     }
     let store = RefCell::new(store);
     let profile = store.borrow_mut().task_mut(task_id).ok_or("task not found")?.profile.clone();
-    let adapter = adapters::for_agent(profile.agent);
-    let exe = cfg.cli.for_agent(profile.agent).to_string();
+    let adapter = adapters::for_profile(cfg, &profile);
+    let exe = cfg.exe_for(&profile);
+    let acp = (profile.agent == AgentKind::Acp).then(|| {
+        let level = cfg.chat.permissions.clone();
+        let def = profile.acp.as_deref().and_then(|n| cfg.acp_agent(n));
+        if level == "all" {
+            println!("{}", st.dim("  (permissions = all: this ACP agent's permission requests are approved)"));
+        }
+        acp_client::Params {
+            name: profile.acp.clone().unwrap_or_default(),
+            cwd: cwd.to_path_buf(),
+            prompt: prompt.to_string(),
+            images: vec![],
+            model: profile.model.clone(),
+            mode: profile.mode.clone(),
+            level_mode: def.and_then(|d| d.modes.get(&level).cloned()),
+            resume: resume.clone(),
+            permissions: level,
+        }
+    });
     let launch = adapters::Launch { exe: &exe, profile: &profile, prompt, resume: resume.as_deref() };
     let kind = if resume.is_some() { "continue" } else { "run" };
     let started_at = sessions::now();
@@ -752,8 +772,8 @@ fn launch(
         }
         let _ = s.save();
     };
-    println!("{}", st.dim(&format!("── {} started ({kind}) ──", profile.agent)));
-    let out = supervisor::execute(adapter.as_ref(), &launch, cwd, verbose, &interrupted, &mut on_session, &mut on_running);
+    println!("{}", st.dim(&format!("── {} started ({kind}) ──", profile.agent_name())));
+    let out = supervisor::execute(adapter.as_ref(), &launch, cwd, verbose, &interrupted, &mut on_session, &mut on_running, acp);
 
     let mut s = store.into_inner();
     let t = s.task_mut(task_id).ok_or("task not found")?;
@@ -820,7 +840,7 @@ fn launch(
 fn print_status(st: &Style, t: &sessions::Task, cfg: Option<&Config>) {
     println!("Project   : {}", t.project);
     println!("Task      : {}  (created {}, updated {})", t.id, sessions::fmt_ts(t.created_at), sessions::fmt_ts(t.updated_at));
-    println!("Agent     : {}", t.profile.agent);
+    println!("Agent     : {}", t.profile.agent_name());
     println!("Config    : {}  [{}]", t.profile.label(), t.profile.id);
     println!("Choice    : {} — {}", t.decision.source.describe(), t.decision.reason);
     println!("Session   : {}", t.native_session_id.as_deref().unwrap_or("(none)"));
@@ -855,8 +875,8 @@ fn print_status(st: &Style, t: &sessions::Task, cfg: Option<&Config>) {
         }
     }
     if let (Some(cfg), Some(id)) = (cfg, &t.native_session_id) {
-        let exe = cfg.cli.for_agent(t.profile.agent);
-        println!("Interactive resume: {}", adapters::for_agent(t.profile.agent).interactive_resume_hint(exe, id));
+        let exe = cfg.exe_for(&t.profile);
+        println!("Interactive resume: {}", adapters::for_profile(cfg, &t.profile).interactive_resume_hint(&exe, id));
     }
 }
 
@@ -884,6 +904,62 @@ fn probe(exe: &Path, args: &[&str], secs: u64) -> Option<(bool, String)> {
     }
     let o = child.wait_with_output().ok()?;
     Some((o.status.success(), String::from_utf8_lossy(&o.stdout).to_string()))
+}
+
+/// The `[[acp]]` agents: executable, and what the agent says about itself (`initialize` and
+/// `session/new`, no prompt, so no quota). `models`: also list the models and modes it offers.
+fn acp_report(st: &Style, cfg: &Config, cwd: &Path, models: bool) {
+    if cfg.acp.is_empty() {
+        return;
+    }
+    println!("{}", st.bold(if models { "ACP agents" } else { "ACP agents (Agent Client Protocol)" }));
+    let probes: Vec<_> = cfg
+        .acp
+        .iter()
+        .map(|a| {
+            let found = registry::resolve_exe(&a.command[0]);
+            let handle = found.is_some().then(|| {
+                let p = registry::Profile { id: String::new(), agent: AgentKind::Acp, acp: Some(a.name.clone()), mode: None, model: None, effort: None, enabled: true, strengths: vec![], notes: None, cost_tier: None, extra_args: vec![] };
+                let cmd = adapters::for_profile(cfg, &p).command(&adapters::Launch { exe: &a.command[0], profile: &p, prompt: "", resume: None });
+                let (cwd, name) = (cwd.to_path_buf(), a.name.clone());
+                std::thread::spawn(move || acp_client::probe(cmd, &cwd, &name, std::time::Duration::from_secs(20)))
+            });
+            (a, found, handle)
+        })
+        .collect();
+    for (a, found, handle) in probes {
+        let label = format!("acp:{}", a.name);
+        let Some(path) = found else {
+            println!("  {} {label}: \"{}\" not found", st.red("✗"), a.command[0]);
+            continue;
+        };
+        match handle.and_then(|h| h.join().ok()) {
+            Some(p) if p.error.is_none() => {
+                println!(
+                    "  {} {label}: {} — {}{}{}",
+                    st.green("✓"),
+                    path.display(),
+                    p.agent.as_deref().unwrap_or("agent"),
+                    if p.load_session { ", resume" } else { "" },
+                    if p.image { ", images" } else { "" }
+                );
+                if models {
+                    if !p.modes.is_empty() {
+                        println!("    modes: {}", p.modes.join(" "));
+                    }
+                    for (id, name) in &p.models {
+                        println!("    {id:<32}{}", if *name == *id { String::new() } else { name.clone() });
+                    }
+                    if p.models.is_empty() {
+                        println!("    (the agent does not list models: its default is used)");
+                    }
+                    println!("    use: agent = \"{label}\" in a [[profile]], model = one of the ids above");
+                }
+            }
+            Some(p) => println!("  {} {label}: {} — {}", st.yellow("!"), path.display(), p.error.unwrap_or_default()),
+            None => println!("  {} {label}: {} — did not answer", st.yellow("!"), path.display()),
+        }
+    }
 }
 
 fn doctor(st: &Style, cfg: &Config) {
@@ -917,6 +993,7 @@ fn doctor(st: &Style, cfg: &Config) {
             }
         }
     }
+    acp_report(st, cfg, &std::env::current_dir().unwrap_or_else(|_| ".".into()), false);
     println!("{}", st.bold(&format!("Permission levels (chat.permissions = \"{}\")", cfg.chat.permissions)));
     println!("  {:<12}{}", "", adapters::LEVELS.iter().map(|l| format!("{l:<18}")).collect::<String>());
     for k in [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity] {
@@ -932,6 +1009,21 @@ fn doctor(st: &Style, cfg: &Config) {
             })
             .collect();
         println!("  {:<12}{row}", k.to_string());
+    }
+    for a in &cfg.acp {
+        let p = registry::Profile { id: String::new(), agent: AgentKind::Acp, acp: Some(a.name.clone()), mode: None, model: None, effort: None, enabled: true, strengths: vec![], notes: None, cost_tier: None, extra_args: vec![] };
+        let row: String = adapters::LEVELS
+            .iter()
+            .map(|l| {
+                let cell = match adapters::profile_fit(cfg, &p, l) {
+                    adapters::Fit::Native => "native".to_string(),
+                    adapters::Fit::Stricter(to) => format!("stricter ({to})"),
+                    adapters::Fit::Looser(to) => format!("looser ({to})"),
+                };
+                format!("{cell:<18}")
+            })
+            .collect();
+        println!("  {:<12}{row}", format!("acp:{}", a.name));
     }
     println!("{}", st.bold("Profile models"));
     for p in &cfg.profiles {

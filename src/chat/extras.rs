@@ -342,6 +342,7 @@ pub fn model_key(agent: crate::registry::AgentKind, model: Option<&str>) -> Stri
         crate::registry::AgentKind::Claude => "claude",
         crate::registry::AgentKind::Codex => "codex",
         crate::registry::AgentKind::Antigravity => "agy",
+        crate::registry::AgentKind::Acp => "acp",
     };
     format!("{a}/{}", model.unwrap_or("default"))
 }

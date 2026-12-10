@@ -427,7 +427,7 @@ impl Chat {
             }
             "new" | "clear" => {
                 self.entries.clear();
-                self.sessions = [None, None, None];
+                self.sessions = [None, None, None, None];
                 self.chat_id = None;
                 self.created_at = sessions::now();
                 self.title = None;
@@ -713,7 +713,7 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
                         if !self.add_dirs.contains(&d) {
                             self.add_dirs.push(d);
                             // agents with a session are told on their next turn
-                            self.dirs_untold = [true; 3];
+                            self.dirs_untold = [true; 4];
                         }
                     }
                     _ => self.info(vec![Line::styled(format!("  not a directory: {}", p.display()), Style::default().fg(th::due()))]),
@@ -737,7 +737,7 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
                 let old = self.chat_id.take();
                 self.created_at = sessions::now();
                 // the agents' native sessions stay with the original: here they get an excerpt
-                self.sessions = [None, None, None];
+                self.sessions = [None, None, None, None];
                 let base = self.title.clone().unwrap_or_else(|| store::load(old.as_deref().unwrap_or("")).map(|c| c.title).unwrap_or_else(|_| "conversation".into()));
                 self.title = Some(format!("{} (fork)", adapters::short(&base, 80)));
                 self.persist(env);
