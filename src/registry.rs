@@ -459,8 +459,12 @@ impl Config {
         let mut seen = std::collections::HashSet::new();
         for p in &self.profiles {
             if let Some(n) = &p.acp {
-                if !self.acp.iter().any(|a| &a.name == n) {
+                let Some(def) = self.acp_agent(n) else {
                     return Err(format!("profile {}: no [[acp]] named \"{n}\"", p.id));
+                };
+                // the permission level's mode must not be overridden by a profile's mode
+                if p.mode.is_some() && !def.modes.is_empty() {
+                    return Err(format!("profile {}: `mode` conflicts with the `modes` of [[acp]] {n} (the permission level sets the mode): remove one", p.id));
                 }
             }
             if p.id.trim().is_empty() {
@@ -670,7 +674,6 @@ reference = "g"
 name = "gem"
 command = ["/nonexistent/gem", "--acp"]
 env = { A = "1" }
-modes = { read = "plan" }
 [[profile]]
 id = "g"
 agent = "acp:gem"
@@ -700,7 +703,9 @@ agent = "claude"
         assert!(Config::parse(&ACP.replace("acp:gem", "acp:other")).unwrap_err().contains("no [[acp]] named"));
         assert!(Config::parse(&ACP.replace("agent = \"claude\"", "agent = \"claude\"\nmode = \"plan\"")).unwrap_err().contains("only apply"));
         assert!(Config::parse(&ACP.replace("command = [\"/nonexistent/gem\", \"--acp\"]", "command = []")).unwrap_err().contains("argv"));
-        assert!(Config::parse(&ACP.replace("read = \"plan\"", "all = \"x\"")).unwrap_err().contains("modes key"));
+        assert!(Config::parse(&ACP.replace("env = { A = \"1\" }", "modes = { all = \"x\" }")).unwrap_err().contains("modes key"));
+        // a profile's mode would override the permission level's mode: refused
+        assert!(Config::parse(&ACP.replace("env = { A = \"1\" }", "modes = { read = \"plan\" }")).unwrap_err().contains("conflicts"));
         assert!(Config::parse(&ACP.replace("\"--acp\"", "\"--yolo\"")).unwrap_err().contains("refused"));
     }
 
