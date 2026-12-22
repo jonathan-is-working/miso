@@ -25,30 +25,46 @@ pub struct Failure {
     pub detail: String,
 }
 
-const RATE_WORDS: &[&str] = &[
-    "rate limit",
-    "rate_limit",
-    "ratelimit",
+/// Messages only a CLI or an API prints when a limit is hit. A bare word ("quota", "limit")
+/// is not enough: a task about a rate limiter must not put its agent on cooldown.
+const RATE_PHRASES: &[&str] = &[
     "usage limit",
-    "limit reached",
-    "quota",
+    "rate_limit_error",
     "too many requests",
     "resource_exhausted",
     "exhausted your capacity",
-    "overloaded_error",
+    "quota exceeded",
+    "exceeded your quota",
+    "exceeded your current quota",
+    "quota will reset",
+    "limit reached",
 ];
-const AUTH_WORDS: &[&str] = &[
+/// "rate limit" counts only with a word saying it was hit.
+const RATE_WITH: &[&str] = &["exceeded", "reached", "try again", "hit your", "retry after", "retry-after"];
+const AUTH_PHRASES: &[&str] = &[
     "unauthorized",
     "not logged in",
-    "login",
-    "log in",
-    "authenticate",
-    "authentication",
+    "please log in",
+    "please run /login",
+    "please sign in",
     "invalid api key",
     "invalid x-api-key",
-    "sign in",
-    "credentials",
+    "authentication failed",
+    "authentication_error",
+    "failed to authenticate",
 ];
+/// A bare status code counts only next to a word that makes it an HTTP error.
+const STATUS_WITH: &[&str] = &["status", "error", "http", "code", "too many", "unauthorized"];
+
+fn rate_limited(text: &str) -> bool {
+    RATE_PHRASES.iter().any(|w| text.contains(w))
+        || (text.contains("rate limit") && RATE_WITH.iter().any(|w| text.contains(w)))
+        || (has_number(text, "429") && STATUS_WITH.iter().any(|w| text.contains(w)))
+}
+
+fn unauthenticated(text: &str) -> bool {
+    AUTH_PHRASES.iter().any(|w| text.contains(w)) || (has_number(text, "401") && STATUS_WITH.iter().any(|w| text.contains(w)))
+}
 
 /// Is `num` in `text` as a whole number (429, not 14290)?
 fn has_number(text: &str, num: &str) -> bool {
@@ -90,10 +106,10 @@ pub fn classify_failure(agent: AgentKind, exit_code: Option<i32>, stderr_tail: &
     if let Some(w) = ev.limits.iter().find(|w| exhausted(w)) {
         return fail(FailKind::RateLimit, w.resets_at);
     }
-    if RATE_WORDS.iter().any(|w| text.contains(w)) || has_number(&text, "429") {
+    if rate_limited(&text) {
         return fail(FailKind::RateLimit, reset_in_text(&text));
     }
-    if AUTH_WORDS.iter().any(|w| text.contains(w)) || has_number(&text, "401") {
+    if unauthenticated(&text) {
         return fail(FailKind::Auth, None);
     }
     match exit_code {
@@ -172,6 +188,24 @@ mod tests {
         for (agent, msg) in cases {
             assert_eq!(kind(agent, Some(1), msg, &ev(None)), FailKind::Auth, "{msg}");
             assert_eq!(kind(agent, Some(1), "", &ev(Some(msg))), FailKind::Auth, "{msg}");
+        }
+    }
+
+    #[test]
+    fn ordinary_task_failures_are_not_availability_failures() {
+        let cases = [
+            "tests failed: login form validation (3 failed)",
+            "I implemented a rate limiter but the quota tests fail",
+            "error: src/auth/login.rs:12: cannot find value `credentials`",
+            "failed to parse the config: no authentication section",
+            "AssertionError: expected 4290 got 4010",
+            "the task asks to handle 429 responses: not done yet",
+            "please log out and ask again",
+        ];
+        for msg in cases {
+            assert_eq!(kind(Claude, Some(1), msg, &ev(None)), FailKind::Crash, "stderr: {msg}");
+            assert_eq!(kind(Codex, Some(1), "", &ev(Some(msg))), FailKind::Crash, "result: {msg}");
+            assert_eq!(kind(Antigravity, Some(0), "", &ev(Some(msg))), FailKind::Other, "exit 0: {msg}");
         }
     }
 
