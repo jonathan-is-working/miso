@@ -500,8 +500,12 @@ fn d_context_chars() -> usize {
     24000
 }
 
+/// Default working folder. A project that already has the former `.sr` folder and no `.miso`
+/// keeps using `.sr` (see `chat::prompt::ensure_work_dir`).
+pub const DEFAULT_WORK_DIR: &str = ".miso";
+
 fn d_work_dir() -> String {
-    ".sr".into()
+    DEFAULT_WORK_DIR.into()
 }
 
 /// Flags that disable the agents' native safety; refused in `extra_args` (the `all`
@@ -824,6 +828,21 @@ enabled = false
         assert!(Config::parse(&bad).unwrap_err().contains("critics + 2"));
         let ok = format!("{SAMPLE}\n[routing]\nmax_passes = 5\ncritics = 3\n");
         assert!(Config::parse(&ok).is_ok());
+    }
+
+    #[test]
+    fn example_config_parses_and_matches_the_defaults() {
+        let text = include_str!("../config.example.toml");
+        let c = Config::parse(text).expect("config.example.toml must parse");
+        let d = RoutingConfig::default();
+        let r = &c.routing;
+        assert_eq!((r.mode.as_str(), r.tier.as_str()), (d.mode.as_str(), d.tier.as_str()));
+        assert_eq!((r.review_min_lines, r.review_rounds, r.max_passes), (d.review_min_lines, d.review_rounds, d.max_passes));
+        assert_eq!((r.review_diff_chars, r.critics), (d.review_diff_chars, d.critics));
+        assert_eq!((r.parallel_critics, r.headless_review, r.learn), (d.parallel_critics, d.headless_review, d.learn));
+        assert_eq!(c.chat.work_dir, DEFAULT_WORK_DIR);
+        assert!(!c.chat.notify);
+        assert!(c.profiles.iter().all(|p| !p.class_defaulted));
     }
 
     #[test]
