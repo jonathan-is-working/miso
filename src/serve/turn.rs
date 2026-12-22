@@ -312,40 +312,41 @@ impl Runner for ServeRunner<'_> {
 
 /// The main pass of the turn is recorded as a task of its own.
 fn record_main(project: &str, decision: &Decision, tier: Tier, request: &str, out: &PassOut) -> Option<String> {
-    let mut store = Store::open(&sessions::default_dir()).ok()?;
-    let rec = DecisionRecord {
-        source: decision.source.clone(),
-        reason: decision.reason.clone(),
-        selector_usage: decision.selector_usage.clone(),
-        selector_called: decision.selector_called,
-    };
-    let id = store.create_task(project, decision.profile.clone(), rec);
-    if let Some(t) = store.task_mut(&id) {
-        t.tier = Some(tier.to_string());
-        t.pattern = Some("single".into());
-        t.kind = Some(fusion::signals::signals(request, 0).kind.to_string());
-        t.class_rule = decision.class_rule.clone();
-        t.native_session_id = out.session.clone();
-        t.status = out.status;
-        t.runs.push(RunRecord {
-            kind: "run".into(),
-            started_at: sessions::now().saturating_sub(out.duration_ms / 1000),
-            duration_ms: out.duration_ms,
-            status: out.status,
-            exit_code: None,
-            usage: out.usage.clone(),
-            summary: Some(adapters::short(out.text.trim(), 300)).filter(|s| !s.is_empty()),
-            blockers: out.blockers.clone(),
-            error: out.error.clone(),
-            model: out.model.clone(),
-            role: Some("main".into()),
-            verdict: None,
-            issues: None,
-            wrote_during_review: false,
-        });
-    }
-    store.save().ok()?;
-    Some(id)
+    Store::update(&sessions::default_dir(), |store| {
+        let rec = DecisionRecord {
+            source: decision.source.clone(),
+            reason: decision.reason.clone(),
+            selector_usage: decision.selector_usage.clone(),
+            selector_called: decision.selector_called,
+        };
+        let id = store.create_task(project, decision.profile.clone(), rec);
+        if let Some(t) = store.task_mut(&id) {
+            t.tier = Some(tier.to_string());
+            t.pattern = Some("single".into());
+            t.kind = Some(fusion::signals::signals(request, 0).kind.to_string());
+            t.class_rule = decision.class_rule.clone();
+            t.native_session_id = out.session.clone();
+            t.status = out.status;
+            t.runs.push(RunRecord {
+                kind: "run".into(),
+                started_at: sessions::now().saturating_sub(out.duration_ms / 1000),
+                duration_ms: out.duration_ms,
+                status: out.status,
+                exit_code: None,
+                usage: out.usage.clone(),
+                summary: Some(adapters::short(out.text.trim(), 300)).filter(|s| !s.is_empty()),
+                blockers: out.blockers.clone(),
+                error: out.error.clone(),
+                model: out.model.clone(),
+                role: Some("main".into()),
+                verdict: None,
+                issues: None,
+                wrote_during_review: false,
+            });
+        }
+        id
+    })
+    .ok()
 }
 
 pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &str, cwd: &Path, run: &Arc<exec::Running>, send: &Out<'_>) {

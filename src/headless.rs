@@ -626,39 +626,39 @@ pub struct RecordCtx<'a> {
 
 /// Writes one pass of a reviewed turn to `tasks.json` (role, verdict, chain id, tier).
 pub fn record_pass(c: &RecordCtx, spec: &PassSpec, res: &PassResult, pass: &PassJson) {
-    let Ok(mut store) = Store::open(&sessions::default_dir()) else { return };
-    let rec = DecisionRecord {
-        source: Source::Manual,
-        reason: format!("fusion {}", word(spec.role)),
-        selector_usage: None,
-        selector_called: false,
-    };
-    let id = store.create_task(c.project, spec.profile.clone(), rec);
-    if let Some(t) = store.task_mut(&id) {
-        t.tier = Some(c.tier.to_string());
-        t.pattern = Some(c.pattern.to_string());
-        t.kind = Some(c.kind.to_string());
-        t.chain_id = Some(c.chain_id.to_string());
-        t.native_session_id = res.session.clone();
-        t.status = res.status;
-        t.runs.push(RunRecord {
-            kind: if spec.resume.is_some() { "continue" } else { "run" }.into(),
-            started_at: sessions::now().saturating_sub(res.duration_ms / 1000),
-            duration_ms: res.duration_ms,
-            status: res.status,
-            exit_code: res.exit_code,
-            usage: res.usage.clone(),
-            summary: Some(adapters::short(res.text.trim(), 300)).filter(|s| !s.is_empty()),
-            blockers: res.blockers.clone(),
-            error: res.error.clone(),
-            model: res.model.clone(),
-            role: Some(pass.role.clone()),
-            verdict: pass.verdict.clone(),
-            issues: pass.verdict.as_ref().map(|_| pass.issues.len() as u32),
-            wrote_during_review: res.wrote_in_review,
-        });
-    }
-    let _ = store.save();
+    let _ = Store::update(&sessions::default_dir(), |store| {
+        let rec = DecisionRecord {
+            source: Source::Manual,
+            reason: format!("fusion {}", word(spec.role)),
+            selector_usage: None,
+            selector_called: false,
+        };
+        let id = store.create_task(c.project, spec.profile.clone(), rec);
+        if let Some(t) = store.task_mut(&id) {
+            t.tier = Some(c.tier.to_string());
+            t.pattern = Some(c.pattern.to_string());
+            t.kind = Some(c.kind.to_string());
+            t.chain_id = Some(c.chain_id.to_string());
+            t.native_session_id = res.session.clone();
+            t.status = res.status;
+            t.runs.push(RunRecord {
+                kind: if spec.resume.is_some() { "continue" } else { "run" }.into(),
+                started_at: sessions::now().saturating_sub(res.duration_ms / 1000),
+                duration_ms: res.duration_ms,
+                status: res.status,
+                exit_code: res.exit_code,
+                usage: res.usage.clone(),
+                summary: Some(adapters::short(res.text.trim(), 300)).filter(|s| !s.is_empty()),
+                blockers: res.blockers.clone(),
+                error: res.error.clone(),
+                model: res.model.clone(),
+                role: Some(pass.role.clone()),
+                verdict: pass.verdict.clone(),
+                issues: pass.verdict.as_ref().map(|_| pass.issues.len() as u32),
+                wrote_during_review: res.wrote_in_review,
+            });
+        }
+    });
 }
 
 #[cfg(test)]

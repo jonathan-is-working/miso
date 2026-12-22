@@ -156,6 +156,37 @@ struct Data {
     limits: Vec<LimitSnapshot>,
 }
 
+/// Exclusive access to `tasks.json`: a mutex for the threads of this process and an advisory
+/// `flock` on `tasks.json.lock` for the other processes. Released on drop.
+struct FileLock {
+    _guard: std::sync::MutexGuard<'static, ()>,
+    file: Option<std::fs::File>,
+}
+
+impl FileLock {
+    fn take(tasks: &Path) -> FileLock {
+        static PROCESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let guard = PROCESS.lock().unwrap_or_else(|e| e.into_inner());
+        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(tasks.with_extension("json.lock")).ok();
+        if let Some(f) = &file {
+            use std::os::fd::AsRawFd;
+            // SAFETY: flock(2) on a descriptor we own.
+            unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) };
+        }
+        FileLock { _guard: guard, file }
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        if let Some(f) = &self.file {
+            use std::os::fd::AsRawFd;
+            // SAFETY: as above.
+            unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_UN) };
+        }
+    }
+}
+
 pub struct Store {
     path: PathBuf,
     data: Data,
@@ -234,18 +265,42 @@ impl Store {
         Ok(Store { path, data, warning })
     }
 
-    /// Atomic write (temp file + rename).
+    /// Atomic write (temp file + rename), under the file lock.
     pub fn save(&mut self) -> Result<(), String> {
+        let _lock = FileLock::take(&self.path);
+        self.save_unlocked()
+    }
+
+    /// Open, change and save in one step under the file lock, so that concurrent writers (the
+    /// passes of a reviewed turn, several threads, another `miso`) never lose each other's records.
+    pub fn update<R>(dir: &Path, f: impl FnOnce(&mut Store) -> R) -> Result<R, String> {
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        let _lock = FileLock::take(&dir.join("tasks.json"));
+        let mut store = Store::open(dir)?;
+        let r = f(&mut store);
+        store.save_unlocked()?;
+        Ok(r)
+    }
+
+    fn save_unlocked(&mut self) -> Result<(), String> {
         self.data.version = 1;
-        let tmp = self.path.with_extension("json.tmp");
+        // a temp name of its own: two writers never share (and truncate) one file
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let tmp =
+            self.path.with_extension(format!("json.tmp.{}.{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
         let text = serde_json::to_string_pretty(&self.data).map_err(|e| e.to_string())?;
         std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| format!("cannot write {}: {e}", self.path.display()))
+        std::fs::rename(&tmp, &self.path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("cannot write {}: {e}", self.path.display())
+        })
     }
 
     pub fn create_task(&mut self, project: &str, profile: Profile, decision: DecisionRecord) -> String {
         let millis = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-        let id = format!("t{millis:x}");
+        // the counter keeps two tasks created in the same millisecond apart
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = format!("t{millis:x}{:02x}", SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % 256);
         let t = now();
         self.data.tasks.push(Task {
             id: id.clone(),
@@ -273,11 +328,11 @@ impl Store {
 
     /// Change one task in place and save (learning marks set after the run ended).
     pub fn annotate(dir: &Path, task_id: &str, f: impl FnOnce(&mut Task)) {
-        let Ok(mut store) = Store::open(dir) else { return };
-        if let Some(t) = store.task_mut(task_id) {
-            f(t);
-            let _ = store.save();
-        }
+        let _ = Store::update(dir, |store| {
+            if let Some(t) = store.task_mut(task_id) {
+                f(t);
+            }
+        });
     }
 
     /// Copy `tasks.json` to `tasks.json.bak` (replacing an older copy). Nothing to copy: Ok(None).
@@ -399,6 +454,54 @@ mod tests {
         let d = std::env::temp_dir().join(format!("sr-store-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn concurrent_writers_lose_no_record_and_never_reset_the_history() {
+        let dir = tmpdir("concurrent");
+        let cfg = Config::parse(SAMPLE).unwrap();
+        let profile = cfg.profiles[0].clone();
+        let hs: Vec<_> = (0..8)
+            .map(|i| {
+                let (dir, profile) = (dir.clone(), profile.clone());
+                std::thread::spawn(move || {
+                    for j in 0..10 {
+                        let (p, rec) = (
+                            profile.clone(),
+                            DecisionRecord {
+                                source: crate::selector::Source::Manual,
+                                reason: format!("{i}-{j}"),
+                                selector_usage: None,
+                                selector_called: false,
+                            },
+                        );
+                        let id = Store::update(&dir, |s| s.create_task("proj", p, rec)).unwrap();
+                        Store::annotate(&dir, &id, |t| t.tier = Some("high".into()));
+                    }
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        let s = Store::open(&dir).unwrap();
+        assert!(s.warning.is_none(), "{:?}", s.warning);
+        assert_eq!(s.tasks().len(), 80);
+        assert!(s.tasks().iter().all(|t| t.tier.as_deref() == Some("high")));
+        let ids: std::collections::HashSet<&str> = s.tasks().iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids.len(), 80, "task ids are unique");
+        // no temp file is left behind
+        assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains(".tmp")));
+    }
+
+    #[test]
+    fn a_corrupt_file_is_kept_aside_not_lost() {
+        let dir = tmpdir("corrupt-kept");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tasks.json"), "{ not json").unwrap();
+        let s = Store::open(&dir).unwrap();
+        assert!(s.warning.is_some());
+        assert!(std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("tasks.json.corrupt-")));
     }
 
     #[test]
