@@ -1955,6 +1955,36 @@ fn draw_runs(f: &mut Frame, app: &mut App, s: &Summary, area: Rect) {
     );
 }
 
+/// Period of the fusion panel, in days.
+const FUSION_DAYS: u64 = 30;
+
+/// The fusion panel: per pattern the turns, the share of reviewer verdicts that accepted, the
+/// escalations and revisions, and the average extra cost of a turn. Fits 34 columns.
+fn fusion_lines(st: &crate::fusion::stats::Stats) -> Vec<Line<'static>> {
+    let mut out = vec![];
+    for p in &st.patterns {
+        out.push(Line::from(vec![
+            Span::styled(format!(" {:<9}", p.pattern), Style::new().fg(th::text()).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("{} turn{}", p.turns, if p.turns == 1 { "" } else { "s" }), Style::new().fg(th::muted())),
+        ]));
+        if p.pattern == "single" {
+            continue;
+        }
+        let accept = p.accept_pct.map_or("—".to_string(), |a| format!("{a:.0} %"));
+        out.push(Line::styled(format!("   accepted {accept} · esc {} · rev {}", p.escalations, p.revisions), Style::new().fg(th::text())));
+        let extra = if p.turns > 0 && p.extra_cost_usd > 0.0 {
+            format!("${:.3} / turn", p.extra_cost_usd / p.turns as f64)
+        } else {
+            "—".to_string()
+        };
+        out.push(Line::styled(format!("   extra cost {extra}"), Style::new().fg(th::muted())));
+    }
+    if out.is_empty() {
+        out.push(Line::styled(" no reviewed turn yet", Style::new().fg(th::muted())));
+    }
+    out
+}
+
 fn draw_routing(f: &mut Frame, app: &mut App, s: &Summary, body: Rect) {
     let [left, right] = Layout::horizontal([Constraint::Length(36), Constraint::Min(40)]).areas(body);
     let mut lines = vec![
@@ -1972,6 +2002,18 @@ fn draw_routing(f: &mut Frame, app: &mut App, s: &Summary, body: Rect) {
         lines.push(Line::from(Span::styled(" ! mostly fallback: check the", Style::new().fg(th::warn()))));
         lines.push(Line::from(Span::styled("   selector key (miso doctor)", Style::new().fg(th::warn()))));
     }
+    // the fusion panel goes under the counters when the terminal is tall enough for both
+    let fusion =
+        fusion_lines(&crate::fusion::stats::aggregate(&app.tasks, now(), FUSION_DAYS, (!app.all_projects).then_some(app.project.as_str())));
+    let want = fusion.len() as u16 + 2;
+    let need = lines.len() as u16 + 2;
+    let left = if left.height >= need + want {
+        let [top, bottom] = Layout::vertical([Constraint::Length(need), Constraint::Min(want)]).areas(left);
+        f.render_widget(Paragraph::new(fusion).block(panel(format!("fusion · {FUSION_DAYS} d"), false)), bottom);
+        top
+    } else {
+        left
+    };
     f.render_widget(Paragraph::new(lines).block(panel("routing".into(), false)), left);
 
     let focused = app.focus == Panel::Decisions;
@@ -2481,6 +2523,44 @@ mod tests {
         a.set_view(View::Quotas);
         let out = render(&mut a, 170, 45);
         assert!(out.contains("41.00 %") && out.contains("timeout 45s"));
+    }
+
+    #[test]
+    fn the_fusion_panel_lists_each_pattern_with_accept_rate_and_extra_cost() {
+        use crate::fusion::stats::{PatternStats, Stats};
+        let text = |ls: Vec<Line>| ls.iter().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect::<String>()).collect::<Vec<_>>();
+        let empty = Stats { days: 30, tasks: 0, profiles: vec![], patterns: vec![], kinds: vec![] };
+        assert_eq!(text(fusion_lines(&empty)), vec![" no reviewed turn yet"]);
+        let st = Stats {
+            patterns: vec![
+                PatternStats {
+                    pattern: "cascade".into(),
+                    turns: 4,
+                    accept_pct: Some(75.0),
+                    escalations: 1,
+                    revisions: 0,
+                    extra_cost_usd: 0.2,
+                    main_cost_usd: 0.4,
+                },
+                PatternStats {
+                    pattern: "single".into(),
+                    turns: 9,
+                    accept_pct: None,
+                    escalations: 0,
+                    revisions: 0,
+                    extra_cost_usd: 0.0,
+                    main_cost_usd: 0.0,
+                },
+            ],
+            ..empty
+        };
+        let t = text(fusion_lines(&st));
+        assert_eq!(t[0], " cascade  4 turns");
+        assert_eq!(t[1], "   accepted 75 % · esc 1 · rev 0");
+        assert_eq!(t[2], "   extra cost $0.050 / turn");
+        assert_eq!(t[3], " single   9 turns");
+        assert_eq!(t.len(), 4);
+        assert!(t.iter().all(|l| l.chars().count() <= 34));
     }
 
     #[test]
