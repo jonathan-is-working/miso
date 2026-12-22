@@ -1,5 +1,8 @@
 //! Fusion routing: modes, tiers and the shape of a turn. Pure types, no I/O.
 
+#[allow(dead_code)] // used by the routing policy (next commit)
+pub mod signals;
+
 use crate::registry::RoutingConfig;
 use serde::{Deserialize, Serialize};
 use std::fmt;

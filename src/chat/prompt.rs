@@ -233,43 +233,7 @@ pub(super) fn handover(state: Option<&str>, files: &[(char, String)], excerpt: &
     (out, n)
 }
 
-/// A short follow-up that needs no new routing: same configuration as the previous message.
-pub(super) fn is_continuation(msg: &str) -> bool {
-    let m: String = msg.trim().trim_end_matches(['.', '!', '…']).to_lowercase();
-    const WORDS: [&str; 30] = [
-        "continue",
-        "go",
-        "go on",
-        "keep going",
-        "ok",
-        "okay",
-        "yes",
-        "y",
-        "do it",
-        "proceed",
-        "next",
-        "carry on",
-        "sure",
-        "yep",
-        "oui",
-        "ouais",
-        "vas-y",
-        "vas y",
-        "go go",
-        "continue stp",
-        "fais-le",
-        "fais le",
-        "ok go",
-        "d'accord",
-        "dac",
-        "parfait",
-        "suite",
-        "on continue",
-        "lance",
-        "c'est bon",
-    ];
-    WORDS.contains(&m.as_str())
-}
+pub(super) use crate::fusion::signals::is_continuation;
 
 /// Message sent to the agent: skill invocation first (claude and agy only expand a slash
 /// skill at the start of the message), then the context excerpt, then the message.
