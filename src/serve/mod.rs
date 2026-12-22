@@ -25,6 +25,8 @@ use tungstenite::Message;
 
 type Rpc = Result<Value, (i64, String)>;
 
+/// The Codex release whose app-server protocol this follows.
+const CODEX_PROTOCOL: &str = "0.179.0";
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
@@ -124,6 +126,7 @@ fn connection(stream: TcpStream, sh: Arc<Shared>) {
     let (tx, rx): (Sender<Value>, Receiver<Value>) = channel();
     loop {
         while let Ok(v) = rx.try_recv() {
+            trace(&sh, "s2c", &v);
             if ws.send(Message::text(v.to_string())).is_err() {
                 return;
             }
@@ -135,6 +138,7 @@ fn connection(stream: TcpStream, sh: Arc<Shared>) {
         match ws.read() {
             Ok(Message::Text(t)) => {
                 if let Ok(v) = serde_json::from_str::<Value>(t.as_str()) {
+                    trace(&sh, "c2s", &v);
                     handle_message(&sh, &tx, v);
                 }
             }
@@ -155,6 +159,16 @@ fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, v: Value) {
         Err((code, message)) => json!({"id": id, "error": {"code": code, "message": message}}),
     };
     let _ = tx.send(reply);
+}
+
+/// `MISO_SERVE_TRACE=1`: every frame, in both directions, goes to `serve-trace.jsonl`.
+fn trace(sh: &Shared, dir: &str, v: &Value) {
+    if std::env::var_os("MISO_SERVE_TRACE").is_none() {
+        return;
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(sh.state_dir.join("serve-trace.jsonl")) {
+        let _ = writeln!(f, "{}", json!({"dir": dir, "msg": v}));
+    }
 }
 
 fn debug_log(sh: &Shared, line: &str) {
@@ -233,7 +247,7 @@ fn config_json(sh: &Shared, cwd: Option<&str>) -> Value {
     let tui = json!({
         "default_hosts": {}, "default_cloud_environments": {}, "notifications": true, "notification_method": "auto",
         "notification_condition": "unfocused", "animations": true, "screen_reader_detection_done": true,
-        "show_tooltips": false, "show_server_version_notice": false, "vim_mode_default": false,
+        "show_tooltips": false, "collapse_turn_details": false, "show_server_version_notice": false, "vim_mode_default": false,
         "alternate_screen": "auto", "status_line_use_colors": true,
         "status_line": ["model-with-reasoning", "current-dir", "run-state", "context-used"],
         "presets": {}, "model_availability_nux": {}
@@ -256,9 +270,9 @@ fn config_json(sh: &Shared, cwd: Option<&str>) -> Value {
     tui["keymap"] = Value::Object(sections.iter().map(|k| (k.to_string(), json!({}))).collect());
     let mut config = json!({
         "model": default_model(sh),
-        "approval_policy": "never",
+        "approval_policy": "on-request",
         "approvals_reviewer": "user",
-        "sandbox_mode": "danger-full-access",
+        "sandbox_mode": "workspace-write",
         "model_reasoning_effort": "medium",
         "service_tier": "default",
         "hide_agent_reasoning": false,
@@ -303,7 +317,8 @@ fn thread_response(sh: &Shared, id: &str, t: &Thread) -> Value {
         "thread": thread_json(sh, id, t),
         "model": t.model.clone().unwrap_or_else(|| default_model(sh)), "modelProvider": "miso", "serviceTier": "default",
         "disabledPluginIds": [], "cwd": cwd, "runtimeWorkspaceRoots": [cwd], "instructionSources": [],
-        "approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": {"type": "dangerFullAccess"},
+        "approvalPolicy": "on-request", "approvalsReviewer": "user",
+        "sandbox": {"type": "workspaceWrite", "writableRoots": [cwd], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false},
         "activePermissionProfile": null, "reasoningEffort": "medium", "multiAgentMode": "explicitRequestOnly"
     })
 }
@@ -317,7 +332,8 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
     let thread_id = || p["threadId"].as_str().map(String::from).ok_or((INVALID_PARAMS, "threadId is required".to_string()));
     match method {
         "initialize" => Ok(json!({
-            "userAgent": format!("miso/{}", env!("CARGO_PKG_VERSION")),
+            // the client warns about a server older than itself: claim the protocol revision we copy
+            "userAgent": format!("codex_miso/{CODEX_PROTOCOL} (miso {})", env!("CARGO_PKG_VERSION")),
             "codexHome": sh.state_dir.join("codex-home").display().to_string(),
             "platformFamily": "unix", "platformOs": std::env::consts::OS,
         })),
@@ -347,6 +363,9 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
         ),
         "account/bedrock/checkGovCloudRequirements" => Ok(json!({"isGovCloud": false, "shouldWarn": false})),
         "thread/list" => Ok(json!({"data": [], "readStates": {}, "nextCursor": null, "backwardsCursor": null})),
+        "skills/list" => Ok(
+            json!({"data": p["cwds"].as_array().into_iter().flatten().map(|c| json!({"cwd": c, "skills": [], "errors": []})).collect::<Vec<_>>()}),
+        ),
         "app/installed" => Ok(json!({"apps": []})),
         "thread/readState/update" => Ok(json!({"readState": {"firstUnread": null, "revision": "miso"}})),
         "thread/start" => {
@@ -394,6 +413,7 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
             let _ = tx.send(translate::note("thread/name/updated", json!({"threadId": id, "threadName": name})));
             Ok(json!({}))
         }
+        "command/exec" => command_exec(sh, p),
         "turn/start" => start_turn(sh, tx, p),
         "turn/interrupt" => {
             let id = thread_id()?;
@@ -407,6 +427,30 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
             Err((METHOD_NOT_FOUND, format!("method not found: {other}")))
         }
     }
+}
+
+/// `command/exec`: the client's `/diff` screen asks the server to run git. Only `git` is run
+/// here (the connection is unauthenticated, even if loopback); agents have their own path.
+fn command_exec(sh: &Shared, p: &Value) -> Rpc {
+    let argv: Vec<&str> = p["command"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if argv.first() != Some(&"git") {
+        debug_log(sh, &format!("command/exec refused: {argv:?}"));
+        return Err((-32000, "miso serve only runs git for command/exec".into()));
+    }
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(&argv[1..]).current_dir(p["cwd"].as_str().map(Path::new).unwrap_or(&sh.cwd)).stdin(std::process::Stdio::null());
+    for (k, v) in p["env"].as_object().into_iter().flatten() {
+        match v.as_str() {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        };
+    }
+    let out = cmd.output().map_err(|e| (-32000, format!("cannot run git: {e}")))?;
+    Ok(json!({
+        "exitCode": out.status.code().unwrap_or(-1),
+        "stdout": String::from_utf8_lossy(&out.stdout),
+        "stderr": String::from_utf8_lossy(&out.stderr),
+    }))
 }
 
 /// The text of a `turn/start` input: text items, then the paths of attached images.
@@ -504,11 +548,12 @@ fn run_turn(
     };
     let kind = decision.profile.agent;
     // the route, as a commentary line above the answer
-    let mut line = exec::route_line(&decision);
+    let line = exec::route_line(&decision);
+    // the router's notes (signals, quota remarks) are for the log, not for the conversation
     for n in notes {
-        line.push_str(&format!("\n  {n}"));
+        debug_log(sh, &format!("route note: {n}"));
     }
-    send(tr.say(&line, "commentary"));
+    send(tr.say(&format!("{line}\n"), "commentary"));
     if kind == AgentKind::Acp {
         let e = "ACP agents are not supported by miso serve yet";
         send(tr.finish("failed", Some(e)));
@@ -635,6 +680,16 @@ mod tests {
         let c = dispatch(&sh, &tx, "config/read", &json!({"cwd": "/z"})).unwrap();
         assert_eq!(c["config"]["projects"]["/x/y"]["trust_level"], "trusted");
         assert_eq!(c["config"]["projects"]["/z"]["trust_level"], "trusted");
+    }
+
+    #[test]
+    fn command_exec_runs_git_only() {
+        let sh = shared();
+        let (tx, _rx) = channel();
+        let ok = dispatch(&sh, &tx, "command/exec", &json!({"command": ["git", "--version"]})).unwrap();
+        assert_eq!(ok["exitCode"], 0);
+        assert!(ok["stdout"].as_str().unwrap().starts_with("git version"));
+        assert!(dispatch(&sh, &tx, "command/exec", &json!({"command": ["sh", "-c", "id"]})).is_err());
     }
 
     #[test]

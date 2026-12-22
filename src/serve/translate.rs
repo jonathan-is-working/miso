@@ -60,6 +60,8 @@ pub struct Translator {
     /// Every item of the turn, completed (the `turn/completed` summary).
     done: Vec<Value>,
     last_text: Option<String>,
+    /// The last assistant message, as the `turn/completed` summary carries it.
+    last_item: Option<Value>,
 }
 
 fn now_secs() -> u64 {
@@ -80,7 +82,16 @@ fn cut(s: &str, max: usize) -> String {
 }
 
 /// The notification `{method, params}` with its emission time, as the real server sends them.
-pub fn note(method: &str, params: Value) -> Value {
+pub fn note(method: &str, mut params: Value) -> Value {
+    // the client drops an item notification without its lifecycle timestamp
+    let stamp = match method {
+        "item/started" => Some("startedAtMs"),
+        "item/completed" => Some("completedAtMs"),
+        _ => None,
+    };
+    if let (Some(k), Some(o)) = (stamp, params.as_object_mut()) {
+        o.entry(k).or_insert_with(|| json!(now_ms()));
+    }
     json!({"method": method, "params": params, "emittedAtMs": now_ms()})
 }
 
@@ -100,6 +111,7 @@ impl Translator {
             window: None,
             done: vec![],
             last_text: None,
+            last_item: None,
         }
     }
 
@@ -186,6 +198,7 @@ impl Translator {
         let text = full.map(String::from).unwrap_or(buf);
         let item = Self::message(&id, &text, "final_answer");
         self.last_text = Some(text);
+        self.last_item = Some(item.clone());
         self.done.push(item.clone());
         vec![note("item/completed", self.with_ids(json!({"item": item})))]
     }
@@ -222,18 +235,22 @@ impl Translator {
                 }
                 // no deltas came before (codex, agy): the message in one piece
                 let out = self.say(&t, "final_answer");
+                self.last_item = self.done.last().cloned();
                 self.last_text = Some(t);
                 out
             }
             Event::ToolCall { id, title, input } => {
                 let mut out = self.close_message(None);
-                out.extend(self.tool_start(&id, &title, &input));
+                out.extend(self.tool_start(&id, &title, &input, None));
                 out
             }
             Event::Tool(t) => {
                 let mut out = self.close_message(None);
                 let id = self.next_id("tool");
-                out.extend(self.tool_start(&id, &t, &Value::Null));
+                // reported after the fact: the files are already written, so the diff is known
+                let paths: Vec<String> = crate::guard::tool_paths(&t, &Value::Null).iter().map(|p| self.abs(p)).collect();
+                let early = (!paths.is_empty()).then(|| self.differ.changes(&paths));
+                out.extend(self.tool_start(&id, &t, &Value::Null, early));
                 out.extend(self.tool_end(&id, true, ""));
                 out
             }
@@ -287,7 +304,7 @@ impl Translator {
         )
     }
 
-    fn tool_start(&mut self, id: &str, title: &str, input: &Value) -> Vec<Value> {
+    fn tool_start(&mut self, id: &str, title: &str, input: &Value, early: Option<Vec<Change>>) -> Vec<Value> {
         self.seq += 1;
         let item_id =
             if id.is_empty() { format!("exec-{}-{}", &self.turn_id[..self.turn_id.len().min(8)], self.seq) } else { format!("exec-{id}") };
@@ -304,12 +321,45 @@ impl Translator {
             vec![note("item/started", self.with_ids(json!({"item": item})))]
         } else {
             let abs: Vec<String> = paths.iter().map(|p| self.abs(p)).collect();
-            let changes: Vec<Value> =
-                abs.iter().map(|p| json!({"path": p, "kind": {"type": "update", "move_path": null}, "diff": ""})).collect();
+            // the client draws the item when it starts: show what the call says it writes
+            let changes = self.announced(title, input, &abs, early);
             let item = json!({"type": "fileChange", "id": item_id, "changes": changes, "status": "inProgress"});
             self.tools.insert(id.to_string(), Open::File { item: item.clone(), paths: abs });
             vec![note("item/started", self.with_ids(json!({"item": item})))]
         }
+    }
+
+    /// The `changes` of a file item at its start: the diff when it is known, else what the call's input says.
+    fn announced(&mut self, title: &str, input: &Value, abs: &[String], early: Option<Vec<Change>>) -> Vec<Value> {
+        let json_of = |c: &Change| json!({"path": c.path, "kind": kind_json(c.kind), "diff": c.diff});
+        if let Some(c) = early {
+            return c.iter().map(json_of).collect();
+        }
+        let name = title.split(' ').next().unwrap_or("");
+        abs.iter()
+            .map(|p| {
+                let exists = Path::new(p).exists();
+                let (kind, diff) = match name {
+                    "Write" => (
+                        if exists { "update" } else { "add" },
+                        input["content"].as_str().map(|c| if exists { edit_diff("", c) } else { c.to_string() }).unwrap_or_default(),
+                    ),
+                    "Edit" => ("update", edit_diff(input["old_string"].as_str().unwrap_or(""), input["new_string"].as_str().unwrap_or(""))),
+                    "MultiEdit" => (
+                        "update",
+                        input["edits"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|e| edit_diff(e["old_string"].as_str().unwrap_or(""), e["new_string"].as_str().unwrap_or("")))
+                            .collect::<Vec<_>>()
+                            .join(""),
+                    ),
+                    _ => ("update", String::new()),
+                };
+                json_of(&Change { path: p.clone(), kind, diff })
+            })
+            .collect()
     }
 
     fn tool_end(&mut self, id: &str, ok: bool, output: &str) -> Vec<Value> {
@@ -355,11 +405,7 @@ impl Translator {
         if !diff.is_empty() {
             out.push(note("turn/diff/updated", self.with_ids(json!({"diff": diff}))));
         }
-        let final_items: Vec<Value> = self
-            .last_text
-            .as_ref()
-            .map(|t| vec![json!({"type": "agentMessage", "id": "final", "text": t, "phase": "final_answer", "memoryCitation": null})])
-            .unwrap_or_default();
+        let final_items: Vec<Value> = self.last_item.clone().into_iter().collect();
         out.push(note("thread/status/changed", json!({"threadId": self.thread_id, "status": {"type": "idle"}})));
         out.push(note("turn/completed", json!({"threadId": self.thread_id, "turn": self.turn_json(status, error, &final_items, true)})));
         out
@@ -374,6 +420,13 @@ impl Translator {
     pub fn has_text(&self) -> bool {
         self.last_text.is_some() || self.msg.is_some()
     }
+}
+
+/// A hunk replacing `old` by `new` (the client only needs something to colour).
+fn edit_diff(old: &str, new: &str) -> String {
+    let lines = |t: &str, c: char| t.lines().map(|l| format!("{c}{l}\n")).collect::<String>();
+    let n = |t: &str| t.lines().count();
+    format!("@@ -1,{} +1,{} @@\n{}{}", n(old), n(new), lines(old, '-'), lines(new, '+'))
 }
 
 fn kind_json(k: &str) -> Value {
@@ -518,6 +571,33 @@ mod tests {
         assert_eq!(e[0]["params"]["item"]["changes"][0]["kind"]["type"], "add");
         assert_eq!(e[0]["params"]["item"]["changes"][0]["diff"], "hi\n");
         assert!(e[1]["params"]["diff"].as_str().unwrap().starts_with("diff --git"));
+    }
+
+    #[test]
+    fn item_notifications_carry_their_lifecycle_timestamps() {
+        let mut t = tr();
+        let s = t.event(Event::ToolCall { id: "a".into(), title: "Bash ls".into(), input: Value::Null });
+        assert!(s[0]["params"]["startedAtMs"].is_u64());
+        let e = t.event(Event::ToolResult { id: "a".into(), ok: true, output: String::new() });
+        assert!(e[0]["params"]["completedAtMs"].is_u64());
+    }
+
+    #[test]
+    fn a_write_shows_its_content_when_it_starts() {
+        let mut t = tr();
+        let s = t.event(Event::ToolCall {
+            id: "w".into(),
+            title: "Write /nonexistent/x.txt".into(),
+            input: json!({"file_path": "/nonexistent/x.txt", "content": "a\nb\n"}),
+        });
+        let c = &s[0]["params"]["item"]["changes"][0];
+        assert_eq!((c["kind"]["type"].as_str(), c["diff"].as_str()), (Some("add"), Some("a\nb\n")));
+        let s = t.event(Event::ToolCall {
+            id: "e".into(),
+            title: "Edit /w/a.rs".into(),
+            input: json!({"file_path": "/w/a.rs", "old_string": "x", "new_string": "y"}),
+        });
+        assert_eq!(s[0]["params"]["item"]["changes"][0]["diff"], "@@ -1,1 +1,1 @@\n-x\n+y\n");
     }
 
     #[test]

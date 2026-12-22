@@ -215,14 +215,14 @@ pub fn source_label(s: &Source) -> String {
         Source::Rule => "rule".into(),
         Source::Quota => "quota".into(),
         Source::Llm => "selector".into(),
-        Source::Fallback(why) => format!("fallback ({why})"),
+        Source::Fallback(_) => "fallback".into(),
         other => format!("{other:?}").to_lowercase(),
     }
 }
 
 /// The route line shown before the answer.
 pub fn route_line(d: &Decision) -> String {
-    format!("◆ {} · {}: {}", d.profile.label().replace(" / ", " · "), source_label(&d.source), d.reason)
+    format!("◆ {} · {}: {}", d.profile.label().replace(" / ", " · "), source_label(&d.source), adapters::short(&d.reason, 100))
 }
 
 /// Routes `request`: an explicit profile is a manual choice, otherwise the tier decides. The

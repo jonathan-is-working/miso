@@ -97,7 +97,7 @@ fn call(ws: &mut Ws, id: &str, method: &str, params: Value) -> (Value, Vec<Value
 
 fn handshake(ws: &mut Ws, cwd: &Path) -> String {
     let (r, _) = call(ws, "initialize", "initialize", json!({"clientInfo": {"name": "t", "version": "0"}, "capabilities": {}}));
-    assert!(r["result"]["userAgent"].as_str().unwrap().starts_with("miso/"));
+    assert!(r["result"]["userAgent"].as_str().unwrap().contains("miso"));
     send(ws, json!({"method": "initialized"}));
     let (r, _) = call(ws, "req", "configRequirements/read", Value::Null);
     assert_eq!(r["result"]["supportsIndependentSpeedModes"], true);

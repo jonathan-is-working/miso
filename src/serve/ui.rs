@@ -28,6 +28,11 @@ pub fn client_command(bin: &str, addr: std::net::SocketAddr, home: &Path, extra:
 pub fn run(cfg: Config, cwd: PathBuf, extra: &[String]) -> Result<ExitCode, String> {
     let home = codex_home();
     std::fs::create_dir_all(&home).map_err(|e| format!("cannot create {}: {e}", home.display()))?;
+    // shown settings of the isolated home, written once: the tool calls stay visible after a turn
+    let conf = home.join("config.toml");
+    if !conf.exists() {
+        let _ = std::fs::write(&conf, "# written by `miso ui`; yours to edit\n[tui]\ncollapse_turn_details = false\n");
+    }
     let server = Server::start(cfg, "ws://127.0.0.1:0", cwd.clone(), crate::sessions::default_dir().join("serve"))?;
     let mut cmd = client_command(&codex_bin(), server.addr, &home, extra);
     cmd.current_dir(&cwd);
