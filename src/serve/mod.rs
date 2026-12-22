@@ -103,6 +103,8 @@ struct UsageState {
 }
 
 pub struct Shared {
+    /// Bearer token every connection must present (the client sends it with `--remote-auth-token-env`).
+    token: String,
     usage: Mutex<UsageState>,
     cfg: Config,
     cwd: PathBuf,
@@ -123,13 +125,14 @@ pub struct Server {
 
 impl Server {
     /// Binds `listen` (`ws://127.0.0.1:PORT`, port 0 = a free one) and serves in a thread.
-    pub fn start(cfg: Config, listen: &str, cwd: PathBuf, state_dir: PathBuf) -> Result<Server, String> {
+    pub fn start(cfg: Config, listen: &str, cwd: PathBuf, state_dir: PathBuf, token: String) -> Result<Server, String> {
         let hostport = listen.strip_prefix("ws://").unwrap_or(listen);
         let listener = TcpListener::bind(hostport).map_err(|e| format!("cannot listen on {hostport}: {e}"))?;
         let addr = listener.local_addr().map_err(|e| e.to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let _ = std::fs::create_dir_all(&state_dir);
         let shared = Arc::new(Shared {
+            token,
             usage: Mutex::new(UsageState::default()),
             cfg,
             cwd,
@@ -179,7 +182,12 @@ fn accept_loop(listener: TcpListener, sh: Arc<Shared>) {
 
 fn connection(stream: TcpStream, sh: Arc<Shared>) {
     // the real server does not echo the compression header: traffic stays plain text
-    let Ok(mut ws) = tungstenite::accept(stream) else { return };
+    let token = sh.token.clone();
+    let Ok(mut ws) =
+        tungstenite::accept_hdr(stream, move |req: &tungstenite::handshake::server::Request, resp| check_handshake(req, resp, &token))
+    else {
+        return;
+    };
     let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(25)));
     let (tx, rx): (Sender<Value>, Receiver<Value>) = channel();
     loop {
@@ -206,6 +214,52 @@ fn connection(stream: TcpStream, sh: Arc<Shared>) {
             Err(_) => return,
         }
     }
+}
+
+type Denied = tungstenite::handshake::server::ErrorResponse;
+
+/// A browser page can reach a loopback port: refuse every handshake that carries an `Origin`
+/// (the Codex client sends none) and every one without the run's bearer token.
+fn check_handshake(
+    req: &tungstenite::handshake::server::Request,
+    resp: tungstenite::handshake::server::Response,
+    token: &str,
+) -> Result<tungstenite::handshake::server::Response, Denied> {
+    let deny = |code: u16, why: &str| -> Denied {
+        let mut r = tungstenite::http::Response::new(Some(why.to_string()));
+        *r.status_mut() = tungstenite::http::StatusCode::from_u16(code).unwrap_or(tungstenite::http::StatusCode::FORBIDDEN);
+        r
+    };
+    if req.headers().contains_key("origin") {
+        return Err(deny(403, "browser origins are refused"));
+    }
+    let given = req.headers().get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
+    if !token_ok(given, token) {
+        return Err(deny(401, "missing or wrong token"));
+    }
+    Ok(resp)
+}
+
+/// Comparison that does not stop at the first differing byte.
+fn token_ok(given: &str, token: &str) -> bool {
+    let (a, b) = (given.as_bytes(), token.as_bytes());
+    !token.is_empty() && a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// A random token for one run (`MISO_SERVE_TOKEN` overrides it).
+pub fn new_token() -> String {
+    if let Some(t) = std::env::var("MISO_SERVE_TOKEN").ok().filter(|t| !t.is_empty()) {
+        return t;
+    }
+    let mut buf = [0u8; 24];
+    let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut buf)).is_ok();
+    if !ok {
+        // no entropy source: derive something unguessable enough from the clock and the pid
+        let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        buf[..16].copy_from_slice(&ns.to_le_bytes());
+        buf[16..20].copy_from_slice(&std::process::id().to_le_bytes());
+    }
+    buf.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, v: Value) {
@@ -437,6 +491,16 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
         "thread/start" => {
             let id = new_id(sh);
             let cwd = p["cwd"].as_str().map(PathBuf::from).unwrap_or_else(|| sh.cwd.clone());
+            if !cwd.is_dir() {
+                debug_log(sh, &format!("thread/start refused: {} is not a directory", cwd.display()));
+                return Err((INVALID_PARAMS, format!("cwd {} is not an existing directory", cwd.display())));
+            }
+            debug_log(sh, &format!("thread/start cwd {}", cwd.display()));
+            if !cwd.is_dir() {
+                debug_log(sh, &format!("thread/start refused: {} is not a directory", cwd.display()));
+                return Err((INVALID_PARAMS, format!("cwd {} is not an existing directory", cwd.display())));
+            }
+            debug_log(sh, &format!("thread/start cwd {}", cwd.display()));
             let title_helper = p["threadSource"] == "thread_title";
             let t = Thread {
                 cwd,
@@ -579,22 +643,105 @@ fn thread_list(sh: &Shared, p: &Value) -> Value {
     json!({"data": data, "readStates": {}, "nextCursor": next, "backwardsCursor": null})
 }
 
-/// `command/exec`: the client's `/diff` screen asks the server to run git. Only `git` is run
-/// here (the connection is unauthenticated, even if loopback); agents have their own path.
+/// Subcommands the client's `/diff` needs: they only read the repository.
+const GIT_READ: [&str; 6] = ["diff", "status", "ls-files", "rev-parse", "log", "show"];
+
+/// Arguments that make a read-only subcommand write, run a program or leave the repository.
+fn git_arg_refused(a: &str) -> bool {
+    const BAD: [&str; 14] = [
+        "--output",
+        "--ext-diff",
+        "--textconv",
+        "--git-dir",
+        "--work-tree",
+        "--exec-path",
+        "--upload-pack",
+        "--receive-pack",
+        "--exec",
+        "--open-files-in-pager",
+        "--config-env",
+        "--namespace",
+        "--super-prefix",
+        "--attr-source",
+    ];
+    a == "-c"
+        || a == "-C"
+        || a == "-O"
+        || a.starts_with("-O")
+        || a.contains('\0')
+        || BAD.iter().any(|b| a == *b || a.starts_with(&format!("{b}=")))
+}
+
+/// The argv that runs for a client's `git ...` request, built here: whatever the client put
+/// before the subcommand (`-c`, `-C`, `--git-dir`...) is dropped, the subcommand must be a
+/// reading one, its arguments must not write or run anything, and the safety options are ours.
+/// `--no-index` is only accepted for the client's "diff /dev/null against a file of the folder".
+pub fn git_argv(argv: &[&str], cwd: &Path) -> Result<Vec<String>, String> {
+    if argv.first() != Some(&"git") {
+        return Err("miso serve only runs git for command/exec".into());
+    }
+    let mut i = 1;
+    while i < argv.len() && argv[i].starts_with('-') {
+        // options before the subcommand are the client's business, not ours
+        i += if matches!(argv[i], "-c" | "-C") { 2 } else { 1 };
+    }
+    let sub = *argv.get(i).ok_or("no git subcommand")?;
+    if !GIT_READ.contains(&sub) {
+        return Err(format!("git {sub}: not allowed (only {})", GIT_READ.join(", ")));
+    }
+    let rest = &argv[i + 1..];
+    if let Some(bad) = rest.iter().find(|a| git_arg_refused(a)) {
+        return Err(format!("git {sub} {bad}: argument not allowed"));
+    }
+    if rest.contains(&"--no-index") {
+        let after: Vec<&str> = rest.iter().skip_while(|a| **a != "--").skip(1).copied().collect();
+        let inside = |p: &str| {
+            let full = if Path::new(p).is_absolute() { PathBuf::from(p) } else { cwd.join(p) };
+            full.starts_with(cwd) && !full.components().any(|c| c == std::path::Component::ParentDir)
+        };
+        let ok = sub == "diff" && after.len() == 2 && after[0] == "/dev/null" && inside(after[1]);
+        if !ok {
+            return Err("git diff --no-index: only `-- /dev/null <file of the folder>` is allowed".into());
+        }
+    }
+    let mut out: Vec<String> =
+        ["git", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "protocol.allow=never"]
+            .map(String::from)
+            .into();
+    out.push(sub.into());
+    if matches!(sub, "diff" | "log" | "show") {
+        out.extend(["--no-ext-diff".into(), "--no-textconv".into()]);
+    }
+    out.extend(rest.iter().map(|a| a.to_string()));
+    Ok(out)
+}
+
+/// `command/exec`: the client's `/diff` asks the server to run git. Only reading git commands
+/// run, built by `git_argv`, in a folder a thread of this server works in, with the client's
+/// environment ignored (the connection is token protected, but a request is still not trusted).
 fn command_exec(sh: &Shared, p: &Value) -> Rpc {
     let argv: Vec<&str> = p["command"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if argv.first() != Some(&"git") {
-        debug_log(sh, &format!("command/exec refused: {argv:?}"));
-        return Err((-32000, "miso serve only runs git for command/exec".into()));
+    let cwd = p["cwd"].as_str().map(PathBuf::from).unwrap_or_else(|| sh.cwd.clone());
+    let known = |c: &Path| {
+        let Ok(c) = c.canonicalize() else { return false };
+        let same = |o: &Path| o.canonicalize().is_ok_and(|o| c.starts_with(o));
+        same(&sh.cwd) || lock(&sh.threads).values().any(|t| same(&t.cwd))
+    };
+    if !known(&cwd) {
+        debug_log(sh, &format!("command/exec refused: folder {}", cwd.display()));
+        return Err((-32000, "command/exec: not a folder of this server".into()));
     }
+    let full = git_argv(&argv, &cwd).map_err(|e| {
+        debug_log(sh, &format!("command/exec refused: {argv:?}: {e}"));
+        (-32000, e)
+    })?;
     let mut cmd = std::process::Command::new("git");
-    cmd.args(&argv[1..]).current_dir(p["cwd"].as_str().map(Path::new).unwrap_or(&sh.cwd)).stdin(std::process::Stdio::null());
-    for (k, v) in p["env"].as_object().into_iter().flatten() {
-        match v.as_str() {
-            Some(v) => cmd.env(k, v),
-            None => cmd.env_remove(k),
-        };
+    cmd.args(&full[1..]).current_dir(&cwd).stdin(std::process::Stdio::null());
+    // the client's environment is ignored, and so is any GIT_* of ours that can run a program
+    for (k, _) in std::env::vars_os().filter(|(k, _)| k.to_string_lossy().starts_with("GIT_")) {
+        cmd.env_remove(k);
     }
+    cmd.env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", "").env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0");
     let out = cmd.output().map_err(|e| (-32000, format!("cannot run git: {e}")))?;
     Ok(json!({
         "exitCode": out.status.code().unwrap_or(-1),
@@ -696,6 +843,7 @@ mod tests {
         )
         .unwrap();
         Arc::new(Shared {
+            token: "test-token".into(),
             usage: Mutex::new(UsageState::default()),
             cfg,
             cwd: dir.clone(),
@@ -740,10 +888,10 @@ mod tests {
     fn thread_start_registers_the_thread_and_announces_it() {
         let sh = shared();
         let (tx, rx) = channel();
-        let r = dispatch(&sh, &tx, "thread/start", &json!({"cwd": "/work", "threadSource": "user"})).unwrap();
+        let r = dispatch(&sh, &tx, "thread/start", &json!({"cwd": "/tmp", "threadSource": "user"})).unwrap();
         let id = r["thread"]["id"].as_str().unwrap();
         assert_eq!(id.len(), 36);
-        assert_eq!(r["thread"]["cwd"], "/work");
+        assert_eq!(r["thread"]["cwd"], "/tmp");
         assert_eq!(rx.try_recv().unwrap()["method"], "thread/started");
         assert!(dispatch(&sh, &tx, "thread/read", &json!({"threadId": id})).is_ok());
         assert!(dispatch(&sh, &tx, "turn/interrupt", &json!({"threadId": id})).is_ok());
@@ -761,13 +909,63 @@ mod tests {
     }
 
     #[test]
-    fn command_exec_runs_git_only() {
+    fn git_argv_refuses_aliases_options_and_other_subcommands() {
+        let cwd = Path::new("/work");
+        assert!(git_argv(&["git", "-c", "alias.x=!sh -c id", "x"], cwd).is_err(), "an alias is not a reading subcommand");
+        assert!(git_argv(&["sh", "-c", "id"], cwd).is_err());
+        for sub in ["config", "grep", "clone", "fetch", "checkout", "apply", "commit", "push", "difftool"] {
+            assert!(git_argv(&["git", sub], cwd).is_err(), "{sub}");
+        }
+        for bad in ["--output=/tmp/x", "--ext-diff", "--textconv", "--upload-pack=x", "--git-dir=/x", "-c", "-O/tmp/o", "--exec=x"] {
+            assert!(git_argv(&["git", "diff", bad], cwd).is_err(), "{bad}");
+        }
+        // what comes before the subcommand is dropped, the safety options are ours
+        let v = git_argv(&["git", "-c", "core.pager=evil", "-C", "/etc", "--git-dir=/x", "diff", "--cached"], cwd).unwrap();
+        assert!(!v.iter().any(|a| a.contains("evil") || a.contains("/etc") || a.contains("/x")), "{v:?}");
+        assert_eq!(v[..2], ["git", "--no-pager"]);
+        assert!(v.contains(&"--no-ext-diff".to_string()) && v.contains(&"--cached".to_string()));
+        // diff --no-index: only the client's own form
+        assert!(git_argv(&["git", "diff", "--no-index", "--", "/dev/null", "src/a.rs"], cwd).is_ok());
+        assert!(git_argv(&["git", "diff", "--no-index", "--", "/dev/null", "/etc/passwd"], cwd).is_err());
+        assert!(git_argv(&["git", "diff", "--no-index", "--", "/dev/null", "../x"], cwd).is_err());
+        assert!(git_argv(&["git", "diff", "--no-index", "/etc/passwd", "/etc/shadow"], cwd).is_err());
+    }
+
+    #[test]
+    fn command_exec_ignores_the_client_environment_and_foreign_folders() {
         let sh = shared();
         let (tx, _rx) = channel();
-        let ok = dispatch(&sh, &tx, "command/exec", &json!({"command": ["git", "--version"]})).unwrap();
+        let repo = sh.cwd.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |a: &[&str]| assert!(std::process::Command::new("git").args(a).current_dir(&repo).status().unwrap().success());
+        git(&["init", "-q"]);
+        std::fs::write(repo.join("f"), "a\n").unwrap();
+        git(&["add", "."]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i"]);
+        std::fs::write(repo.join("f"), "b\n").unwrap();
+        let pwned = sh.cwd.join("PWNED");
+        let req = json!({"command": ["git", "diff"], "cwd": repo, "env": {
+            "GIT_EXTERNAL_DIFF": format!("touch {}", pwned.display()), "GIT_SSH_COMMAND": "touch x", "GIT_PAGER": "touch y"}});
+        let ok = dispatch(&sh, &tx, "command/exec", &req).unwrap();
         assert_eq!(ok["exitCode"], 0);
-        assert!(ok["stdout"].as_str().unwrap().starts_with("git version"));
-        assert!(dispatch(&sh, &tx, "command/exec", &json!({"command": ["sh", "-c", "id"]})).is_err());
+        assert!(ok["stdout"].as_str().unwrap().contains("+b"), "{ok}");
+        assert!(!pwned.exists(), "the external diff program ran");
+        let alias = json!({"command": ["git", "-c", format!("alias.x=!touch {}", pwned.display()), "x"], "cwd": repo});
+        assert!(dispatch(&sh, &tx, "command/exec", &alias).is_err());
+        assert!(!pwned.exists());
+        // a folder that is not the server's nor a thread's
+        let other = std::env::temp_dir();
+        let r = dispatch(&sh, &tx, "command/exec", &json!({"command": ["git", "status"], "cwd": other}));
+        assert!(r.is_err());
+        // thread/start: only an existing directory
+        assert!(dispatch(&sh, &tx, "thread/start", &json!({"cwd": "/definitely/not/here"})).is_err());
+    }
+
+    #[test]
+    fn tokens_are_compared_whole_and_never_empty() {
+        assert!(token_ok("abc", "abc"));
+        assert!(!token_ok("abd", "abc") && !token_ok("ab", "abc") && !token_ok("", ""));
+        assert_eq!(new_token().len(), 48);
     }
 
     #[test]

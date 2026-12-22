@@ -342,9 +342,10 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
         }
         Some(Cmd::Serve { listen }) => {
             let cfg = load_cfg()?;
-            let server = serve::Server::start(cfg, &listen, cwd.clone(), sessions::default_dir().join("serve"))?;
+            let token = serve::new_token();
+            let server = serve::Server::start(cfg, &listen, cwd.clone(), sessions::default_dir().join("serve"), token.clone())?;
             println!("miso serve: listening on ws://{}", server.addr);
-            println!("connect with: codex --remote ws://{}", server.addr);
+            println!("connect with: MISO_TOKEN={token} codex --remote ws://{} --remote-auth-token-env MISO_TOKEN", server.addr);
             server.wait();
             Ok(ExitCode::SUCCESS)
         }

@@ -69,6 +69,7 @@ fn spawn_server(dir: &Path, project: &Path, envs: &[(String, String)]) -> (Child
         .env("MISO_CONFIG", dir.join("config.toml"))
         .env("MISO_STATE_DIR", dir.join("state"))
         .env("NO_COLOR", "1")
+        .env("MISO_SERVE_TOKEN", TOKEN)
         .stdout(Stdio::piped());
     for (k, v) in envs {
         cmd.env(k, v);
@@ -87,8 +88,22 @@ fn restart(f: &mut Fixture) {
     (f.server, f.port) = spawn_server(&f.dir, &f.project, &f.envs);
 }
 
+const TOKEN: &str = "itest-token";
+
+fn request(f: &Fixture, token: Option<&str>, origin: Option<&str>) -> tungstenite::handshake::client::Request {
+    use tungstenite::client::IntoClientRequest;
+    let mut req = format!("ws://127.0.0.1:{}", f.port).into_client_request().unwrap();
+    if let Some(t) = token {
+        req.headers_mut().insert("authorization", format!("Bearer {t}").parse().unwrap());
+    }
+    if let Some(o) = origin {
+        req.headers_mut().insert("origin", o.parse().unwrap());
+    }
+    req
+}
+
 fn client(f: &Fixture) -> Ws {
-    let (ws, _) = connect(format!("ws://127.0.0.1:{}", f.port)).unwrap();
+    let (ws, _) = connect(request(f, Some(TOKEN), None)).unwrap();
     if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
         s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
     }
@@ -465,4 +480,52 @@ fn past_threads_are_listed_read_and_resumed_across_restarts() {
     assert_eq!(r["result"]["thread"]["turns"].as_array().unwrap().len(), 2);
     let (r, _) = call(&mut ws, "bad", "thread/resume", json!({"threadId": "nope"}));
     assert!(r["error"].is_object());
+}
+
+#[test]
+fn a_connection_needs_the_token_and_no_browser_origin() {
+    let f = fixture("auth", None, None);
+    let status = |r: Result<_, tungstenite::Error>| match r {
+        Err(tungstenite::Error::Http(resp)) => resp.status().as_u16(),
+        Ok(_) => 101,
+        Err(e) => panic!("{e}"),
+    };
+    assert_eq!(status(connect(request(&f, None, None)).map(|_| ())), 401, "no token");
+    assert_eq!(status(connect(request(&f, Some("wrong"), None)).map(|_| ())), 401, "wrong token");
+    assert_eq!(status(connect(request(&f, Some(TOKEN), Some("http://evil.example"))).map(|_| ())), 403, "a web page");
+    assert_eq!(status(connect(request(&f, Some(TOKEN), None)).map(|_| ())), 101);
+}
+
+#[test]
+fn command_exec_runs_reading_git_commands_only() {
+    let f = fixture("exec", None, None);
+    let mut ws = client(&f);
+    handshake(&mut ws, &f.project);
+    let pwned = f.dir.join("PWNED");
+    std::fs::write(f.project.join("README"), "changed\n").unwrap();
+    let run = |ws: &mut Ws, id: &str, params: Value| call(ws, id, "command/exec", params).0;
+    let ok = run(
+        &mut ws,
+        "a",
+        json!({"command": ["git", "diff"], "cwd": f.project,
+        "env": {"GIT_EXTERNAL_DIFF": format!("touch {}", pwned.display())}}),
+    );
+    assert!(ok["result"]["stdout"].as_str().unwrap().contains("+changed"), "{ok}");
+    assert!(!pwned.exists());
+    let alias = format!("alias.x=!touch {}", pwned.display());
+    for (i, cmd) in [
+        json!(["git", "-c", alias, "x"]),
+        json!(["git", "diff", "--output=/tmp/miso-out"]),
+        json!(["git", "config", "-l"]),
+        json!(["sh", "-c", "id"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let r = run(&mut ws, &format!("b{i}"), json!({"command": cmd, "cwd": f.project}));
+        assert!(r["error"].is_object(), "{cmd}: {r}");
+    }
+    assert!(!pwned.exists());
+    let r = run(&mut ws, "c", json!({"command": ["git", "status"], "cwd": "/"}));
+    assert!(r["error"].is_object(), "a folder of nobody's: {r}");
 }
