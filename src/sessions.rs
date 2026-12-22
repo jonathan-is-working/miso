@@ -259,6 +259,39 @@ impl Store {
         }
     }
 
+    /// Copy `tasks.json` to `tasks.json.bak` (replacing an older copy). Nothing to copy: Ok(None).
+    pub fn backup(&self) -> Result<Option<PathBuf>, String> {
+        if !self.path.exists() {
+            return Ok(None);
+        }
+        let bak = self.path.with_extension("json.bak");
+        std::fs::copy(&self.path, &bak).map_err(|e| format!("cannot write {}: {e}", bak.display()))?;
+        Ok(Some(bak))
+    }
+
+    /// Forget what the learning reads: every task goes, except the latest one of each project
+    /// (kept so `miso continue` still resumes), which loses its learning marks. Quota snapshots
+    /// stay. Returns (removed, kept). The caller backs up first and saves.
+    pub fn reset_learning(&mut self) -> (usize, usize) {
+        let before = self.data.tasks.len();
+        let mut latest: std::collections::HashMap<String, (u64, String)> = std::collections::HashMap::new();
+        for t in &self.data.tasks {
+            let key = (t.created_at, t.id.clone());
+            let e = latest.entry(t.project.clone()).or_insert_with(|| key.clone());
+            if key > *e {
+                *e = key;
+            }
+        }
+        self.data.tasks.retain(|t| latest.get(&t.project).is_some_and(|(_, id)| *id == t.id));
+        for t in &mut self.data.tasks {
+            (t.tier, t.pattern, t.kind, t.chain_id, t.undone, t.overridden) = (None, None, None, None, false, false);
+            for r in &mut t.runs {
+                (r.role, r.verdict, r.issues, r.wrote_during_review) = (None, None, None, false);
+            }
+        }
+        (before - self.data.tasks.len(), self.data.tasks.len())
+    }
+
     pub fn task_mut(&mut self, id: &str) -> Option<&mut Task> {
         self.data.tasks.iter_mut().find(|t| t.id == id)
     }
@@ -397,6 +430,37 @@ mod tests {
         Store::annotate(&dir, &id, |t| t.undone = true);
         Store::annotate(&dir, "nope", |t| t.undone = true);
         assert!(Store::open(&dir).unwrap().tasks()[0].undone);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reset_keeps_the_latest_task_of_each_project_without_marks_and_backs_up() {
+        let dir = tmpdir("reset");
+        let cfg = Config::parse(SAMPLE).unwrap();
+        let rec = DecisionRecord { source: Source::Llm, reason: "r".into(), selector_usage: None, selector_called: true };
+        let mut s = Store::open(&dir).unwrap();
+        assert_eq!(s.backup().unwrap(), None);
+        for (p, at) in [("/a", 1u64), ("/a", 2), ("/a", 3), ("/b", 1)] {
+            let id = s.create_task(p, cfg.profiles[0].clone(), rec.clone());
+            let t = s.task_mut(&id).unwrap();
+            t.id = format!("{p}{at}");
+            t.created_at = at;
+            t.undone = true;
+            t.tier = Some("high".into());
+        }
+        s.save().unwrap();
+        let bak = s.backup().unwrap().unwrap();
+        assert!(bak.ends_with("tasks.json.bak"));
+        assert_eq!(s.reset_learning(), (2, 2));
+        s.save().unwrap();
+        let s = Store::open(&dir).unwrap();
+        let mut ids: Vec<&str> = s.tasks().iter().map(|t| t.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, ["/a3", "/b1"]);
+        assert!(s.tasks().iter().all(|t| !t.undone && t.tier.is_none()));
+        // the backup still holds everything
+        let old: Data = serde_json::from_str(&std::fs::read_to_string(bak).unwrap()).unwrap();
+        assert_eq!(old.tasks.len(), 4);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

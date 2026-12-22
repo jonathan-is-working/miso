@@ -147,6 +147,12 @@ enum Cmd {
         /// Only the current project
         #[arg(long)]
         project: bool,
+        /// Forget what the learning reads (backup in tasks.json.bak); asks first
+        #[arg(long, conflicts_with_all = ["json", "project"])]
+        reset: bool,
+        /// With --reset: do not ask
+        #[arg(long, requires = "reset")]
+        yes: bool,
     },
     /// Profile catalogue and admissibility
     Profiles,
@@ -427,7 +433,36 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Some(Cmd::Stats { days, json, project: only_here }) => {
+        Some(Cmd::Stats { reset: true, yes, .. }) => {
+            let mut store = open_store()?;
+            let n = store.tasks().len();
+            if !yes {
+                use std::io::{BufRead, IsTerminal, Write};
+                if !std::io::stdin().is_terminal() {
+                    return Err("`miso stats --reset` asks for confirmation: run it in a terminal or add --yes".into());
+                }
+                print!("Forget the {n} recorded task(s) the routing learns from? A copy stays in tasks.json.bak. [y/N] ");
+                let _ = std::io::stdout().flush();
+                let mut line = String::new();
+                let _ = std::io::stdin().lock().read_line(&mut line);
+                if !matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+                    println!("Nothing changed.");
+                    return Ok(ExitCode::SUCCESS);
+                }
+            }
+            let bak = store.backup()?;
+            let (removed, kept) = store.reset_learning();
+            store.save()?;
+            match bak {
+                Some(b) => println!(
+                    "{removed} task(s) forgotten, {kept} kept (the latest of each project, so `miso continue` works). Backup: {}",
+                    b.display()
+                ),
+                None => println!("No history to forget."),
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Stats { days, json, project: only_here, .. }) => {
             let store = open_store()?;
             let s = fusion::stats::aggregate(store.tasks(), sessions::now(), days, only_here.then_some(project.as_str()));
             if json {
