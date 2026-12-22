@@ -73,7 +73,7 @@ catalog = "augment"
 # critics = 3
 # max_passes = 5
 
-# Unified conversation (`miso`): agents run headless, nobody can answer their approval
+# The Codex UI (`miso`) and `miso serve`: agents run headless, nobody can answer their approval
 # prompts. This level says what they may do on their own:
 #   "read"  : read-only (claude: your settings; codex read-only; agy --mode=plan)
 #   "edits" : project files may be edited (claude acceptEdits, codex workspace-write,
@@ -83,48 +83,21 @@ catalog = "augment"
 #   "all"   : (default) no sandbox, nothing asked: claude --dangerously-skip-permissions,
 #             codex danger-full-access + approval never, agy default mode. Agents act as you.
 # A level an agent lacks runs as the nearest stricter one it has. If it only has looser
-# ones, it runs as the nearest looser one and a warning is shown (chat notice, `miso route`).
+# ones, it runs as the nearest looser one and a warning is shown (`miso route`).
 # `miso doctor` prints the agent x level table (native / stricter / looser).
-# Shift-Tab changes it for the session. Ctrl-O opens the session in the native TUI.
 [chat]
 permissions = "all"
 # true: an agent that would run looser than `permissions` is not used for routing
 # (`miso route` shows why). false: it runs with a warning.
 strict_permissions = false
-# Maximum size (characters) of the conversation excerpt handed to an agent that missed the
-# latest exchanges (less when its window is nearly full; halved when a task state exists).
-context_chars = 24000
-# Hidden folder (relative to the current directory) where agents must write their working files
-# (reports, plans, notes…). Created with a "*" .gitignore: never versioned.
-# Left out, it is ".miso", or ".sr" when the project already has a `.sr` folder and no `.miso`.
-# work_dir = ".miso"
-# codex through `codex app-server` (live approvals, edit diffs); false = `codex exec --json`.
-codex_app_server = true
 # Keep routing to the agent that holds the conversation (its native session remembers
 # everything); the selector then only picks its model and effort. It moves to another agent when
 # that one has less than sticky_min_pct % of quota left, cannot take the message, or is forced.
 sticky = true
 sticky_min_pct = 20
-# The agents keep a short task state in <work_dir>/state/<conversation>.md, read first by an
-# agent taking over (with the files changed since its last turn, then the latest exchanges).
-state_file = true
-# More directories the agents may read and work in, in every conversation ("~" = whole home).
-# add_dirs = ["~"]
-# Let codex use the network in its sandbox (git clone, gh, package managers).
-# network = false
-# Ask which agent to use when a new conversation opens: Auto (the router picks per message) or
-# one installed agent and its model. The last choice is preselected; /agent reopens the panel,
-# `miso --agent codex` skips it. false = always start in Auto.
-picker = true
-# Run each new conversation in its own git worktree (branch miso/<id>, under the state folder)
-# so the project tree stays untouched: "off", "ask" (a yes/no at start) or "always".
-# `miso --worktree` forces it for one conversation. /worktree shows, merges or removes it.
-# Nothing is deleted automatically. Only inside a git repository.
-worktree = "off"
-# Desktop notification when a turn longer than 20 s or a multi-pass review (fusion tiers) ends,
-# and when an agent asks for an approval. OSC 777 (ghostty, WezTerm, foot...), plus `notify-send`
-# on Linux when the terminal is not known to show it. Never blocks.
-notify = false
+# The other keys of this section (context_chars, work_dir, codex_app_server, state_file,
+# add_dirs, network, picker, worktree, notify) belonged to the former built-in chat. They are
+# still accepted, so that an existing configuration loads, but they are ignored.
 
 # Executables: a name resolved through PATH, or an absolute path.
 [cli]

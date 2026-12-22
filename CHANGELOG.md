@@ -41,6 +41,8 @@ All notable changes to Miso are listed here. The format follows
 
 ### Changed
 
+- **Breaking:** `miso` without a sub-command now runs the Codex UI (`miso ui`), and the former built-in chat is removed (about 18,700 lines), with its slash commands, key bindings, companion, themes, `/undo` and `/redo`, agent picker, per-conversation git worktree and desktop notifications. Conversations saved by the chat are no longer opened, and `miso sessions` now opens the Codex session picker. `miso --resume [id]` maps to `codex resume [--last | id]` (the ids are Codex's), `miso "<prompt>"` passes the prompt to Codex as the first message, `--agent` and `--worktree` are refused (pick the model in the Codex UI). The hidden `__approve` command is gone. In `[chat]` only `permissions`, `strict_permissions`, `sticky` and `sticky_min_pct` still apply; the other keys are accepted and ignored. The removed code stays in the git tag `archive/old-chat`. `miso embed`, `miso dash`, `miso run` and the other commands are unchanged.
+- Dropped the `unicode-width`, `pulldown-cmark` and `flate2` dependencies.
 - **Breaking:** the default routing is now `fusion` at tier `standard`, which routes by capability. For the previous quota-saving behaviour, set `routing.mode = "eco"` (or use `--eco`, or `/eco` in a session). `high` and `max` are opt-in and cost extra review passes.
 - **Breaking:** the configuration is rejected when `routing.max_passes` is less than `routing.critics + 2`, since a turn needs room for the main, every critic and a revision.
 - **Breaking:** `miso run` exits with code 3 only when a review ran and actionable issues (critical or high, or a reject) remain. Without a review the codes are 0, 1 and 130.
@@ -54,6 +56,7 @@ All notable changes to Miso are listed here. The format follows
 
 ### Fixed
 
+- The reviewed-turn tests no longer read the machine's quota readings: they could fail with "every judge candidate is out of quota".
 - `/undo` waits for the end snapshot, `/redo` keeps later edits, and `/undo` no longer reverts edits made after a resume.
 - A review never starts from a fresh snapshot or through a stale writer, an unchecked reviewer discards only its own verdict, and a reviewer's changes are reverted only for the files named by its own successful write tools (a call is classified by its tool name, never by a path; failed calls name nothing). A concurrent edit of yours to such a file can still be reverted: the snapshot id of the tree is printed for recovery.
 - A reviewer's verdict is read from its own fenced block, not from an object quoted in the diff; availability failures are classified only from messages a CLI prints.
