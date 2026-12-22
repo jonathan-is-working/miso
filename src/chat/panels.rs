@@ -353,7 +353,7 @@ impl Chat {
                 };
                 return View { mood: Mood::Working, agent: Some(job.kind), say };
             }
-            Phase::Shell(_) | Phase::Info { .. } => return View { mood: Mood::Working, agent: None, say: None },
+            Phase::Shell(_) | Phase::Info { .. } | Phase::Guard { .. } => return View { mood: Mood::Working, agent: None, say: None },
             Phase::Idle => {}
         }
         let last = self.entries.iter().enumerate().rev().find_map(|(i, e)| match e {

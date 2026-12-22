@@ -240,6 +240,8 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
         pending_failure: None,
         retry_offer: None,
         chain: None,
+        prepared: None,
+        last_guards: vec![],
         failover_notice: None,
         title: None,
         add_dirs: vec![],

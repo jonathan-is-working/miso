@@ -163,9 +163,30 @@ fn name_status(root: &Path, from_tree: &str, to_tree: &str) -> Result<Vec<(char,
 /// snapshots taken around the turn). A file edited since the end of the turn (it differs from
 /// `end` now) is kept, unless `all`. Files the turn did not touch are never reverted.
 pub fn restore_turn(cwd: &Path, before: &str, end: &str, all: bool) -> Result<Undone, String> {
+    restore_turn_only(cwd, before, end, all, None)
+}
+
+/// The files that differ between two snapshots: (status, path), status A, D or M.
+pub fn files_between(cwd: &Path, before: &str, end: &str) -> Result<Vec<(char, String)>, String> {
+    let root = root(cwd).ok_or("not a git repository")?;
+    name_status(&root, &format!("{before}^{{tree}}"), &format!("{end}^{{tree}}"))
+}
+
+/// `restore_turn` limited to `only` (repository-relative paths) when given: the other files the
+/// turn changed are not touched and not reported.
+pub fn restore_turn_only(
+    cwd: &Path,
+    before: &str,
+    end: &str,
+    all: bool,
+    only: Option<&std::collections::HashSet<String>>,
+) -> Result<Undone, String> {
     let root = root(cwd).ok_or("not a git repository")?;
     let (b, e) = (format!("{before}^{{tree}}"), format!("{end}^{{tree}}"));
-    let turn = name_status(&root, &b, &e)?;
+    let turn: Vec<(char, String)> = name_status(&root, &b, &e)?.into_iter().filter(|(_, p)| only.is_none_or(|o| o.contains(p))).collect();
+    if turn.is_empty() {
+        return Ok(Undone { files: vec![], kept: vec![] });
+    }
     let now = tree(&root)?;
     let drift: std::collections::HashSet<String> = name_status(&root, &e, &now)?.into_iter().map(|(_, p)| p).collect();
     let (mut files, mut kept) = (vec![], vec![]);

@@ -224,6 +224,12 @@ pub(super) enum Msg {
     /// What a failed turn left in the working tree (files changed since its snapshot, None when
     /// it could not be told), for the failover decision.
     Failover(u64, usize, Option<usize>),
+    /// The snapshots a queued pass needed are taken (off the UI thread): the guard's start
+    /// snapshot (or why it failed), and the snapshot of a pass that writes.
+    PassReady(u64, usize, Option<Result<String, String>>, Option<String>),
+    /// A review pass was checked for writes (and what it wrote put back), or why it could not be:
+    /// entry, the snapshot from before the pass, the report.
+    Guarded(u64, usize, String, Result<super::review::GuardReport, String>),
 }
 
 pub(super) struct Job {
@@ -282,6 +288,11 @@ pub(super) enum Phase {
     },
     Running(Box<Job>),
     Shell(Box<ShellJob>),
+    /// Between two passes of a chain: snapshots being taken before a pass, or the end check of a
+    /// review pass running. Nothing else may touch the working tree meanwhile.
+    Guard {
+        gen: u64,
+    },
     /// Waiting for an informational command (e.g. /usage).
     Info {
         gen: u64,
@@ -398,6 +409,10 @@ pub(super) struct Chat {
     pub(super) pending_failure: Option<(usize, crate::fusion::failure::Failure)>,
     /// Passes still to run after the one running: `/review` today, the fusion orchestrator later.
     pub(super) chain: Option<super::review::Chain>,
+    /// The pass waiting for its snapshots (`Phase::Guard`), with the generation it waits for.
+    pub(super) prepared: Option<(u64, PassSpec)>,
+    /// The end checks of the last `/review` (for `/review revert`).
+    pub(super) last_guards: Vec<super::review::GuardRecord>,
     /// A failed turn `/retry` applies to.
     pub(super) retry_offer: Option<(usize, String)>,
     /// Shown when the re-routing of a failed turn answers: "claude failed (rate limit)".

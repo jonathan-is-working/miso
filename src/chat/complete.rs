@@ -58,8 +58,8 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "review",
-        args: "[fix] [focus]",
-        help: "independent review of the last change by other agents (read-only, verdicts merged); fix: then apply the issues",
+        args: "[fix|revert] [focus]",
+        help: "independent review by other agents (read-only, merged); fix applies the issues, revert undoes stray changes. Not watched: ignored files, folders outside the repo",
     },
     Command { name: "ask", args: "<question>", help: "side question: quick answer from a cheap agent, kept out of the conversation" },
     Command { name: "context", args: "", help: "how full each agent's context window is" },

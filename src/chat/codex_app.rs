@@ -376,7 +376,7 @@ pub fn parse_line(line: &str) -> Vec<Event> {
             }),
             Some("fileChange") => {
                 let files: Vec<&str> = it["changes"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str()).collect();
-                ev.push(Event::ToolCall { id, title: format!("Edit {}", short(&files.join(", "), 140)), input: Value::Null });
+                ev.push(Event::ToolCall { id, title: format!("Edit {}", short(&files.join(", "), 140)), input: json!({"paths": files}) });
             }
             Some("mcpToolCall") => ev.push(Event::ToolCall {
                 id,

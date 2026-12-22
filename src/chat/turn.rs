@@ -18,9 +18,10 @@ pub(super) struct PassSpec {
     /// A side pass: fresh session (`resume` must be None), never the holder, never resumed,
     /// kept out of the conversation handed to other agents.
     pub aside: bool,
-    /// Verified read-only (a review): the tree is snapshotted before the pass and checked after
-    /// it, whatever the agent was told; what it wrote is put back.
-    pub guard: bool,
+    /// Verified read-only (a review): the snapshot of the tree from before the pass (taken by
+    /// the caller, off the UI thread); the tree is checked against it when the pass ends and
+    /// what the reviewer's write tools named is put back.
+    pub guard: Option<String>,
 }
 
 impl Chat {
@@ -101,6 +102,47 @@ impl Chat {
                     }
                 }
                 self.sync(entry);
+            }
+            Msg::PassReady(gen, entry, guard, snap) => {
+                if !matches!(self.phase, Phase::Guard { gen: g, .. } if g == gen) {
+                    return;
+                }
+                self.phase = Phase::Idle;
+                let Some((_, mut spec)) = self.prepared.take().filter(|(g, s)| *g == gen && s.entry == entry) else { return };
+                let stopped = self.chain.is_none();
+                let mut failed = None;
+                match guard {
+                    Some(Ok(before)) => spec.guard = Some(before),
+                    Some(Err(e)) => {
+                        failed = Some(format!("review not started: cannot snapshot the files to check it stays read-only ({e})"))
+                    }
+                    None => {}
+                }
+                if stopped {
+                    failed = Some("stopped before it started".to_string());
+                }
+                if let Some(rep) = self.reply_mut(entry) {
+                    rep.snap = snap;
+                    if let Some(why) = &failed {
+                        rep.error = Some(why.clone());
+                        rep.end(if stopped { State::Interrupted } else { State::Failed });
+                    }
+                }
+                if failed.is_none() {
+                    self.launch_pass(spec, env);
+                }
+                self.sync(entry);
+                // a pass that did not start has ended: the chain moves on
+                if !matches!(self.phase, Phase::Running(_)) {
+                    self.pass_ended(entry, env);
+                }
+            }
+            Msg::Guarded(gen, entry, before, r) => {
+                if !matches!(self.phase, Phase::Guard { gen: g, .. } if g == gen) {
+                    return;
+                }
+                self.phase = Phase::Idle;
+                self.guard_done(entry, before, r, env);
             }
             Msg::Failover(gen, entry, changed) => {
                 if !matches!(self.phase, Phase::Routing { gen: g, .. } if g == gen) {
@@ -284,7 +326,7 @@ impl Chat {
         }
         self.undo_note = false;
         let spec =
-            PassSpec { entry, decision: d, prompt, images, read_only, permissions, resume: sess.map(|s| s.0), handed, aside, guard: false };
+            PassSpec { entry, decision: d, prompt, images, read_only, permissions, resume: sess.map(|s| s.0), handed, aside, guard: None };
         self.launch_pass(spec, env);
     }
 
@@ -295,24 +337,6 @@ impl Chat {
         debug_assert!(!aside || resume.is_none(), "an aside pass never resumes a session");
         let mut prompt = prompt;
         let kind = d.profile.agent;
-        // a verified read-only pass: the tree as it is before the agent starts
-        let guard_snap = if guard {
-            match snapshot::take(&self.cwd(env)) {
-                Ok(s) => Some(s),
-                Err(e) => {
-                    if let Some(rep) = self.reply_mut(entry) {
-                        rep.aside = aside;
-                        rep.review = true;
-                        rep.error = Some(format!("review not started: cannot snapshot the files to check it stays read-only ({e})"));
-                        rep.end(State::Failed);
-                    }
-                    self.sync(entry);
-                    return;
-                }
-            }
-        } else {
-            None
-        };
         // images: codex and claude get the pictures, the others their paths
         let caps = adapters::for_profile(&env.cfg, &d.profile).capabilities();
         let acp = kind == AgentKind::Acp;
@@ -450,7 +474,6 @@ impl Chat {
         let rep = self.reply_mut(entry).expect("turn");
         rep.handed = handed;
         rep.aside = aside;
-        rep.review = guard;
         rep.asked = asked;
         rep.session = resume;
         rep.started = Instant::now();
@@ -506,7 +529,7 @@ impl Chat {
             acp_ctl,
             last_event: Instant::now(),
             stall_warned: false,
-            guard: guard_snap,
+            guard,
         }));
     }
 
@@ -663,19 +686,17 @@ impl Chat {
         let kind = job.kind;
         let tx = self.tx.clone();
         let work_cwd = self.cwd(env);
-        // a review pass must not leave anything behind: what it wrote is put back, now, before
-        // anything else runs on the tree
-        let guard_warning = job.guard.as_deref().map(|before| match super::review::enforce_read_only(&work_cwd, before) {
-            Ok(r) => (r.wrote(), r.warning(companion::short(kind))),
-            Err(e) => (false, Some(format!("⚠ could not check that {} left the files alone ({e})", companion::short(kind)))),
-        });
         let Some(rep) = self.reply_mut(entry) else { return };
-        if let Some((wrote, warning)) = guard_warning {
-            rep.wrote = wrote;
-            if let Some(w) = warning {
-                rep.parts.push(Part::Warn(w));
-            }
-        }
+        // a review pass is checked for writes once the CLI has exited (see `Msg::Guarded`): the
+        // calls it made, kept to know which files it named
+        let guarded = job.guard.clone().map(|before| {
+            let tools: Vec<(String, serde_json::Value)> = rep
+                .parts
+                .iter()
+                .filter_map(|p| if let Part::Tool(t) = p { Some((t.title.clone(), t.input.clone())) } else { None })
+                .collect();
+            (before, tools)
+        });
         rep.error = error.clone();
         rep.stderr = job.stderr.iter().rev().take(4).rev().cloned().collect();
         rep.streaming = false;
@@ -715,8 +736,21 @@ impl Chat {
         if let Some(f) = failure {
             self.failover_check(entry, f, env);
         }
-        // the next pass of a multi-pass command (/review), when one is queued
-        self.pass_ended(entry, env);
+        match guarded {
+            // the check runs off the UI thread; the next pass waits for it
+            Some((before, tools)) => {
+                self.gen += 1;
+                let gen = self.gen;
+                self.phase = Phase::Guard { gen };
+                let (cwd, tx) = (work_cwd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    let r = super::review::guard_check(&cwd, &before, &tools);
+                    let _ = tx.send(Msg::Guarded(gen, entry, before, r));
+                });
+            }
+            // the next pass of a multi-pass command (/review), when one is queued
+            None => self.pass_ended(entry, env),
+        }
         // tell the user, when they are elsewhere
         if state != State::Interrupted && (self.focused == Some(false) || (self.focused.is_none() && took > Duration::from_secs(30))) {
             extras::notify("miso", &format!("{} {ended} ({})", companion::short(kind), secs(took)));
@@ -741,6 +775,13 @@ impl Chat {
         match &mut self.phase {
             Phase::Idle => {}
             Phase::Info { .. } => self.phase = Phase::Idle,
+            // snapshots or an end check in progress: they finish (data must not be left half
+            // reverted), but nothing follows them
+            Phase::Guard { .. } => {
+                if self.chain.take().is_some() {
+                    self.info(vec![Line::styled("  ■ review stopped: the remaining passes were dropped", Style::default().fg(th::warn()))]);
+                }
+            }
             Phase::Routing { entry, .. } => {
                 let entry = *entry;
                 self.phase = Phase::Idle;
@@ -857,7 +898,10 @@ pub(super) fn apply(rep: &mut Reply, ev: AgentEvent) {
             if let Some(t) = found {
                 if ok {
                     t.diff = match t.name() {
-                        "Edit" | "MultiEdit" | "Write" if !t.input.is_null() => diff::from_claude(t.name(), &t.input),
+                        // codex gives its diff as the result and its files as `paths`
+                        "Edit" | "MultiEdit" | "Write" if !t.input.is_null() && !t.input["paths"].is_array() => {
+                            diff::from_claude(t.name(), &t.input)
+                        }
                         _ if output.starts_with("@@") || output.contains("\n@@") => diff::from_unified(&output),
                         _ => vec![],
                     };

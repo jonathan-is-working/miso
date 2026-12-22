@@ -11,52 +11,197 @@
 use super::*;
 use crate::fusion::verdict::{self, Decision as Dec, MergedIssue, Parsed, Verdict};
 use crate::fusion::{prompts, roles, Role};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What the guard found after a review pass.
+///
+/// Blind spots, by design: the guard sees what a snapshot sees (tracked and untracked files of
+/// the repository, `.gitignore` respected), so a write to an ignored path (build output,
+/// `node_modules`, `.env`) or outside the repository (`--add-dir` folders, `~`) is neither
+/// detected nor reverted; the read-only modes of the agents are the only protection there. And a
+/// change is reverted only when the reviewer's own write tools name the file: anything else that
+/// changed while the pass ran (the user's editor, a formatter) is left as it is and reported.
 #[derive(Debug, Default, PartialEq)]
 pub struct GuardReport {
-    /// Files the reviewer changed and that were put back (A: created, so removed).
+    /// The snapshot taken when the pass ended: whatever the guard did, this is the tree as it was.
+    pub after: String,
+    /// Files the reviewer's write tools named and that were put back (A: created, so removed).
     pub reverted: Vec<(char, String)>,
-    /// Files the reviewer changed but that were edited again since (by the user): left alone.
+    /// Files the reviewer wrote that were edited again since the pass ended (by the user): left alone.
     pub kept: Vec<String>,
+    /// Files that changed during the pass without a write tool of the reviewer naming them: left
+    /// as they are (`/review revert` puts them back).
+    pub left: Vec<String>,
 }
 
 impl GuardReport {
-    /// The pass wrote to the working tree.
+    /// The reviewer's write tools touched the working tree.
     pub fn wrote(&self) -> bool {
         !self.reverted.is_empty() || !self.kept.is_empty()
     }
 
-    /// The warning shown to the user, when the pass wrote.
-    pub fn warning(&self, agent: &str) -> Option<String> {
-        if !self.wrote() {
-            return None;
+    /// Anything to tell the user.
+    pub fn noteworthy(&self) -> bool {
+        self.wrote() || !self.left.is_empty()
+    }
+
+    /// The warnings shown to the user (each carries the snapshot id, to recover from).
+    pub fn warnings(&self, agent: &str) -> Vec<String> {
+        let id: String = self.after.chars().take(12).collect();
+        let mut out = vec![];
+        if self.wrote() {
+            let reverted = if self.reverted.is_empty() {
+                "none".to_string()
+            } else {
+                self.reverted.iter().map(|(_, p)| p.as_str()).collect::<Vec<_>>().join(", ")
+            };
+            let mut s = format!("⚠ {agent} modified files during a review; changes reverted: {reverted}");
+            if !self.kept.is_empty() {
+                s.push_str(&format!(" (left as they are, edited since: {})", self.kept.join(", ")));
+            }
+            s.push_str(&format!(" · tree after the review: snapshot {id}"));
+            out.push(s);
         }
-        let names = |v: Vec<&str>| v.join(", ");
-        let mut s = format!(
-            "⚠ {agent} modified files during a review; changes reverted: {}",
-            if self.reverted.is_empty() { "none".to_string() } else { names(self.reverted.iter().map(|(_, p)| p.as_str()).collect()) }
-        );
-        if !self.kept.is_empty() {
-            s.push_str(&format!(" (left as they are, edited since: {})", names(self.kept.iter().map(String::as_str).collect())));
+        if !self.left.is_empty() {
+            out.push(format!(
+                "⚠ changed during the review, not by {agent}'s write tools: left as is: {} · /review revert puts them back · tree after the review: snapshot {id}",
+                self.left.join(", ")
+            ));
         }
-        Some(s)
+        out
     }
 }
 
 /// After a review pass: compare the working tree with `before` (taken when the pass started) and
-/// put back whatever the reviewer wrote. Only what the pass changed is reverted
-/// (`restore_turn`, not `all`): a file edited by the user since the pass ended is kept.
-pub fn enforce_read_only(cwd: &Path, before: &str) -> Result<GuardReport, String> {
+/// put back what the reviewer wrote, which is only the paths in `named` (from its own write
+/// tool calls). A named file edited again since the pass ended is kept; anything else that
+/// changed meanwhile is left as it is and reported in `left`.
+pub fn enforce_read_only(cwd: &Path, before: &str, named: &[String]) -> Result<GuardReport, String> {
     let after = snapshot::take(cwd)?;
-    enforce_between(cwd, before, &after)
+    enforce_between(cwd, before, &after, named)
 }
 
 /// The guard given both snapshots (the orchestrator takes the end snapshot itself).
-pub fn enforce_between(cwd: &Path, before: &str, after: &str) -> Result<GuardReport, String> {
-    let u = snapshot::restore_turn(cwd, before, after, false)?;
-    Ok(GuardReport { reverted: u.files, kept: u.kept })
+pub fn enforce_between(cwd: &Path, before: &str, after: &str, named: &[String]) -> Result<GuardReport, String> {
+    let named: std::collections::HashSet<String> = named.iter().cloned().collect();
+    let changed = snapshot::files_between(cwd, before, after)?;
+    let mut left: Vec<String> = changed.iter().filter(|(_, p)| !named.contains(p)).map(|(_, p)| p.clone()).collect();
+    left.sort();
+    let u = snapshot::restore_turn_only(cwd, before, after, false, Some(&named))?;
+    Ok(GuardReport { after: after.to_string(), reverted: u.files, kept: u.kept, left })
+}
+
+/// `/review revert`: put back, from `before`, the files `report` left as they were changed.
+pub fn revert_left(cwd: &Path, before: &str, report: &GuardReport) -> Result<snapshot::Undone, String> {
+    let only: std::collections::HashSet<String> = report.left.iter().cloned().collect();
+    snapshot::restore_turn_only(cwd, before, &report.after, false, Some(&only))
+}
+
+/// A path as the repository knows it: relative to the repository root, `.` and `..` resolved.
+/// Relative paths are taken from `cwd`. None for a path outside the repository.
+pub fn repo_relative(root: &Path, cwd: &Path, p: &str) -> Option<String> {
+    let canon = |x: &Path| std::fs::canonicalize(x).unwrap_or_else(|_| x.to_path_buf());
+    let (root_c, cwd_c) = (canon(root), canon(cwd));
+    let raw = Path::new(p.trim());
+    let abs = if raw.is_absolute() { raw.to_path_buf() } else { cwd_c.join(raw) };
+    let mut parts: Vec<std::ffi::OsString> = vec![];
+    for c in abs.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                parts.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => parts.push(other.as_os_str().to_os_string()),
+        }
+    }
+    let norm: PathBuf = parts.iter().collect();
+    let rel = norm.strip_prefix(&root_c).or_else(|_| norm.strip_prefix(root)).ok()?;
+    let s = rel.to_string_lossy().to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+/// Raw paths a tool call says it writes, by what each agent's stream exposes: claude and codex
+/// (app-server) pass them in the call's input (`file_path`, `notebook_path`, `path`, `paths`);
+/// codex exec only prints `files: <path> (<kind>), ...`; agy names a tool and its first argument;
+/// ACP gives `locations` for edit, delete and move calls.
+pub fn tool_paths(title: &str, input: &serde_json::Value) -> Vec<String> {
+    let name = title.split(' ').next().unwrap_or("");
+    let strings = |v: &serde_json::Value| -> Vec<String> {
+        match v {
+            serde_json::Value::String(s) => vec![s.clone()],
+            serde_json::Value::Array(a) => {
+                a.iter().filter_map(|x| x.as_str().map(String::from).or_else(|| x["path"].as_str().map(String::from))).collect()
+            }
+            _ => vec![],
+        }
+    };
+    let from_input = |keys: &[&str]| keys.iter().flat_map(|k| strings(&input[*k])).collect::<Vec<_>>();
+    match name {
+        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => {
+            let mut v = from_input(&["file_path", "notebook_path", "path", "paths"]);
+            // an ACP agent's tool can carry the same name: its files are its `locations`
+            if input["kind"].as_str().is_some_and(|k| matches!(k, "edit" | "delete" | "move")) {
+                v.extend(input["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str().map(String::from)));
+            }
+            v
+        }
+        // agy
+        "write_to_file"
+        | "replace_file_content"
+        | "multi_replace_file_content"
+        | "write_file"
+        | "edit_file"
+        | "create_file"
+        | "delete_file" => title.split_once(' ').map(|(_, a)| vec![a.trim().to_string()]).unwrap_or_default(),
+        // codex exec
+        "files:" => {
+            let body = title.trim_start_matches("files:").trim();
+            let mut items: Vec<&str> = body.split(", ").collect();
+            // a title cut by `short` ends in an ellipsis: its last item may be partial
+            if body.ends_with('…') {
+                items.pop();
+            }
+            items.iter().map(|i| i.rsplit_once(" (").map_or(*i, |(p, _)| p).trim().to_string()).filter(|p| !p.is_empty()).collect()
+        }
+        _ => {
+            // ACP: the locations of an edit, delete or move
+            let kind = input["kind"].as_str().unwrap_or("");
+            let by_kind = matches!(kind, "edit" | "delete" | "move");
+            let low = title.to_ascii_lowercase();
+            let by_title = ["write", "edit", "delete", "move", "create", "patch", "rename"].iter().any(|w| low.contains(w));
+            if by_kind {
+                input["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str().map(String::from)).collect()
+            } else if by_title && input.is_object() {
+                let mut v = from_input(&["file_path", "path"]);
+                v.extend(input["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str().map(String::from)));
+                v
+            } else {
+                vec![]
+            }
+        }
+    }
+}
+
+/// The repository paths a pass's tool calls say they wrote (`(title, input)` of each call).
+pub fn written_paths(tools: &[(String, serde_json::Value)], root: &Path, cwd: &Path) -> Vec<String> {
+    let mut out: Vec<String> =
+        tools.iter().flat_map(|(title, input)| tool_paths(title, input)).filter_map(|p| repo_relative(root, cwd, &p)).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// What the guard worker does at the end of a pass: the paths the reviewer wrote, then the check.
+pub fn guard_check(cwd: &Path, before: &str, tools: &[(String, serde_json::Value)]) -> Result<GuardReport, String> {
+    let root = snapshot::root(cwd).ok_or("not a git repository")?;
+    enforce_read_only(cwd, before, &written_paths(tools, &root, cwd))
+}
+
+/// What a review pass's end check found, kept for `/review revert`.
+pub(super) struct GuardRecord {
+    /// The snapshot from before the pass.
+    pub before: String,
+    pub report: GuardReport,
 }
 
 /// One pass still to run: a `PassSpec` without its entry, decided when it is launched.
@@ -102,6 +247,8 @@ pub(super) struct ReviewRun {
     results: Vec<(String, Parsed)>,
     /// The Revise pass is the one running.
     revising: bool,
+    /// An end check of a critic failed: the tree is of unknown state, `fix` is blocked.
+    check_failed: bool,
 }
 
 /// Everything `/review` shows about a verdict, as plain strings (the first is the header).
@@ -210,6 +357,11 @@ impl Chat {
             self.info(vec![Line::styled("  /review needs a git repository", warn)]);
             return;
         }
+        if arg == "revert" {
+            self.review_revert(env);
+            return;
+        }
+        self.last_guards.clear();
         let (fix, focus) = match arg.split_once(char::is_whitespace) {
             Some(("fix", rest)) => (true, rest.trim()),
             _ if arg == "fix" => (true, ""),
@@ -318,7 +470,15 @@ impl Chat {
                 snap: false,
             })
             .collect();
-        let run = ReviewRun { task, context: shown.clone(), writer: writer.map(|w| w.2), fix, results: vec![], revising: false };
+        let run = ReviewRun {
+            task,
+            context: shown.clone(),
+            writer: writer.map(|w| w.2),
+            fix,
+            results: vec![],
+            revising: false,
+            check_failed: false,
+        };
         self.start_chain(Chain { pending, follow: Follow::Review(run), current: None }, env);
     }
 
@@ -327,7 +487,8 @@ impl Chat {
         self.launch_next(env);
     }
 
-    /// Launch the next queued pass; when the queue is empty let the follow queue more or stop.
+    /// Start the next queued pass; when the queue is empty let the follow queue more or stop.
+    /// The pass itself starts once its snapshots are taken (`Msg::PassReady`).
     fn launch_next(&mut self, env: &Env) {
         loop {
             let Some(plan) = self.chain.as_mut().and_then(|c| c.pending.pop_front()) else {
@@ -336,33 +497,26 @@ impl Chat {
                 }
                 return;
             };
-            let entry = self.launch_plan(plan, env);
+            let entry = self.prepare_plan(plan, env);
             if let Some(c) = self.chain.as_mut() {
                 c.current = Some(entry);
             }
-            if matches!(self.phase, Phase::Running(_)) {
-                return;
-            }
-            // the pass could not start: counts as ended
-            if !self.record_result(entry, env) {
-                return;
-            }
+            return;
         }
     }
 
-    fn launch_plan(&mut self, plan: PassPlan, env: &Env) -> usize {
+    /// Create the entry of a pass and take its snapshots off the UI thread.
+    fn prepare_plan(&mut self, plan: PassPlan, env: &Env) -> usize {
         let PassPlan { label, decision, prompt, read_only, permissions, aside, guard, resume_session, snap, .. } = plan;
         let mut reply = Reply::new();
         reply.decision = Some(decision.clone());
         reply.aside = aside;
         reply.read_only = read_only;
         reply.review = guard;
-        if snap {
-            reply.snap = snapshot::take(&self.cwd(env)).ok();
-        }
         self.entries.push(Entry::Turn { user: label.clone(), skill: None, reply });
         let entry = self.entries.len() - 1;
         self.gen += 1;
+        let gen = self.gen;
         if aside {
             self.emit(vec![Line::raw(""), Line::styled(format!("  ◇ {label}"), dim())]);
         } else {
@@ -375,10 +529,84 @@ impl Chat {
         } else {
             None
         };
-        let spec = PassSpec { entry, decision, prompt, images: vec![], read_only, permissions, resume, handed: 0, aside, guard };
-        self.launch_pass(spec, env);
-        self.sync(entry);
+        let spec = PassSpec { entry, decision, prompt, images: vec![], read_only, permissions, resume, handed: 0, aside, guard: None };
+        self.prepared = Some((gen, spec));
+        self.phase = Phase::Guard { gen };
+        let (cwd, tx) = (self.cwd(env), self.tx.clone());
+        std::thread::spawn(move || {
+            let before = guard.then(|| snapshot::take(&cwd));
+            let snap = snap.then(|| snapshot::take(&cwd).ok()).flatten();
+            let _ = tx.send(Msg::PassReady(gen, entry, before, snap));
+        });
         entry
+    }
+
+    /// The end check of review pass `entry` came back: tell the user what it found.
+    pub(super) fn guard_done(&mut self, entry: usize, before: String, r: Result<GuardReport, String>, env: &Env) {
+        let warn = Style::default().fg(th::due());
+        let who = match self.entries.get(entry) {
+            Some(Entry::Turn { reply, .. }) => {
+                reply.decision.as_ref().map(|d| companion::short(d.profile.agent).to_string()).unwrap_or_default()
+            }
+            _ => String::new(),
+        };
+        let mut warnings = vec![];
+        match r {
+            Ok(report) => {
+                warnings = report.warnings(&who);
+                if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(entry) {
+                    reply.wrote = report.wrote();
+                }
+                if report.noteworthy() {
+                    self.last_guards.push(GuardRecord { before, report });
+                }
+            }
+            Err(e) => {
+                warnings.push(format!(
+                    "⚠ could not check that {who} left the files alone ({}): the working tree may have changed, /review fix is blocked for this review",
+                    adapters::short(&e, 200)
+                ));
+                if let Some(Chain { follow: Follow::Review(run), .. }) = self.chain.as_mut() {
+                    run.check_failed = true;
+                }
+            }
+        }
+        if !warnings.is_empty() {
+            if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(entry) {
+                reply.parts.extend(warnings.iter().cloned().map(Part::Warn));
+            }
+            self.info(warnings.into_iter().map(|w| Line::styled(format!("  {w}"), warn)).collect());
+        }
+        self.persist(env);
+        self.pass_ended(entry, env);
+    }
+
+    /// `/review revert`: put back what changed during a review without a reviewer's write tool.
+    pub(super) fn review_revert(&mut self, env: &Env) {
+        let warn = Style::default().fg(th::due());
+        let cwd = self.cwd(env);
+        let records: Vec<GuardRecord> = std::mem::take(&mut self.last_guards).into_iter().filter(|g| !g.report.left.is_empty()).collect();
+        if records.is_empty() {
+            self.info(vec![Line::styled("  /review revert: the last review left nothing to put back", dim())]);
+            return;
+        }
+        let mut lines = vec![];
+        for g in records.iter().rev() {
+            match revert_left(&cwd, &g.before, &g.report) {
+                Ok(u) => {
+                    lines.push(Line::styled(
+                        format!("  ↶ {} file(s) put back to how they were before the review", u.files.len()),
+                        Style::default().fg(th::ok()),
+                    ));
+                    lines.extend(files_lines(&u.files));
+                    if !u.kept.is_empty() {
+                        lines.push(Line::styled(format!("    kept (edited since): {}", adapters::short(&u.kept.join(", "), 200)), warn));
+                    }
+                }
+                Err(e) => lines.push(Line::styled(format!("  /review revert: {e}"), warn)),
+            }
+        }
+        self.info(lines);
     }
 
     /// Called at the end of every pass (`finish`).
@@ -457,7 +685,7 @@ impl Chat {
         };
         let ok: Vec<(String, Verdict)> =
             run.results.iter().filter_map(|(w, p)| if let Parsed::Ok(v) = p { Some((w.clone(), v.clone())) } else { None }).collect();
-        let (fix, task, writer) = (run.fix, run.task.clone(), run.writer.clone());
+        let (fix, task, writer, check_failed) = (run.fix, run.task.clone(), run.writer.clone(), run.check_failed);
         let answered = run.results.len();
         let merged = verdict::merge(&ok);
         let actionable = verdict::merged_actionable(&merged) || ok.iter().any(|(_, v)| v.actionable());
@@ -482,6 +710,14 @@ impl Chat {
         if !fix {
             self.chain = None;
             self.info(vec![Line::styled("  run /review fix to apply", Style::default().fg(th::accent()))]);
+            return false;
+        }
+        if check_failed {
+            self.chain = None;
+            self.info(vec![Line::styled(
+                "  /review fix blocked: a review pass could not be checked for writes",
+                Style::default().fg(th::due()),
+            )]);
             return false;
         }
         let Some(writer) = writer else {
@@ -678,50 +914,91 @@ mod tests {
         assert_eq!(pick_writer(&[ro, aside, None]), None);
     }
 
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
     fn a_clean_pass_reports_nothing() {
         let dir = temp_repo("clean");
         let before = snapshot::take(&dir).unwrap();
-        let r = enforce_read_only(&dir, &before).unwrap();
-        assert!(!r.wrote() && r.warning("claude").is_none());
+        let r = enforce_read_only(&dir, &before, &[]).unwrap();
+        assert!(!r.noteworthy() && r.warnings("claude").is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_reviewer_that_writes_is_reverted_and_the_human_edit_is_kept() {
-        let dir = temp_repo("write");
+    fn only_the_files_the_reviewer_named_are_reverted() {
+        let dir = temp_repo("named");
         let before = snapshot::take(&dir).unwrap();
-        // the reviewer ignores its read-only mode: edits two files and creates one
+        // during the pass: the reviewer writes a.txt and creates new.txt; the user (an editor,
+        // a formatter) edits b.txt and creates mine.txt
+        std::fs::write(dir.join("a.txt"), "reviewer\n").unwrap();
+        std::fs::write(dir.join("new.txt"), "reviewer\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "user\n").unwrap();
+        std::fs::write(dir.join("mine.txt"), "user\n").unwrap();
+        let after = snapshot::take(&dir).unwrap();
+
+        let r = enforce_between(&dir, &before, &after, &names(&["a.txt", "new.txt"])).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        assert!(!dir.join("new.txt").exists());
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "user\n", "the user's edit survives");
+        assert_eq!(std::fs::read_to_string(dir.join("mine.txt")).unwrap(), "user\n", "the user's new file survives");
+        assert_eq!(r.left, vec!["b.txt".to_string(), "mine.txt".to_string()]);
+        let mut rev: Vec<_> = r.reverted.iter().map(|(_, p)| p.clone()).collect();
+        rev.sort();
+        assert_eq!(rev, names(&["a.txt", "new.txt"]));
+        assert!(r.kept.is_empty());
+        let w = r.warnings("codex");
+        assert_eq!(w.len(), 2);
+        assert!(w[0].starts_with("⚠ codex modified files during a review; changes reverted: ") && w[0].contains(&r.after[..12]), "{w:?}");
+        assert!(
+            w[1].contains("not by codex's write tools") && w[1].contains("b.txt, mine.txt") && w[1].contains("/review revert"),
+            "{w:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reviewer_file_edited_again_after_the_pass_is_kept() {
+        let dir = temp_repo("kept");
+        let before = snapshot::take(&dir).unwrap();
         std::fs::write(dir.join("a.txt"), "reviewer\n").unwrap();
         std::fs::write(dir.join("b.txt"), "reviewer\n").unwrap();
-        std::fs::write(dir.join("new.txt"), "reviewer\n").unwrap();
         let after = snapshot::take(&dir).unwrap();
-        // the user edits one of them once the pass is over
         std::fs::write(dir.join("b.txt"), "reviewer + human\n").unwrap();
-
-        let r = enforce_between(&dir, &before, &after).unwrap();
-        assert!(r.wrote());
+        let r = enforce_between(&dir, &before, &after, &names(&["a.txt", "b.txt"])).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
         assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "reviewer + human\n");
-        assert!(!dir.join("new.txt").exists());
         assert_eq!(r.kept, vec!["b.txt".to_string()]);
-        let mut names: Vec<_> = r.reverted.iter().map(|(_, p)| p.clone()).collect();
-        names.sort();
-        assert_eq!(names, vec!["a.txt".to_string(), "new.txt".to_string()]);
-        let w = r.warning("codex").unwrap();
-        assert!(w.starts_with("⚠ codex modified files during a review; changes reverted: "), "{w}");
-        assert!(w.contains("a.txt") && w.contains("new.txt") && w.contains("b.txt"), "{w}");
+        assert!(r.wrote() && r.left.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn the_one_call_guard_snapshots_after_the_pass_itself() {
-        let dir = temp_repo("one");
+    fn with_no_write_tool_nothing_is_reverted_and_the_changes_are_reported() {
+        let dir = temp_repo("nonamed");
         let before = snapshot::take(&dir).unwrap();
-        std::fs::write(dir.join("a.txt"), "reviewer\n").unwrap();
-        let r = enforce_read_only(&dir, &before).unwrap();
-        assert_eq!(r.reverted, vec![('M', "a.txt".to_string())]);
+        std::fs::write(dir.join("a.txt"), "someone\n").unwrap();
+        let r = enforce_read_only(&dir, &before, &[]).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "someone\n");
+        assert!(!r.wrote() && r.noteworthy() && r.left == names(&["a.txt"]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn review_revert_puts_back_what_was_left_unless_edited_since() {
+        let dir = temp_repo("revert");
+        let before = snapshot::take(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "shell write\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "shell write\n").unwrap();
+        let r = enforce_read_only(&dir, &before, &[]).unwrap();
+        assert_eq!(r.left, names(&["a.txt", "b.txt"]));
+        std::fs::write(dir.join("b.txt"), "then the user\n").unwrap();
+        let u = revert_left(&dir, &before, &r).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "then the user\n");
+        assert_eq!(u.kept, vec!["b.txt".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -729,7 +1006,61 @@ mod tests {
     fn the_guard_fails_outside_a_repository() {
         let dir = std::env::temp_dir().join(format!("miso-review-norepo-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(enforce_read_only(&dir, "abc").is_err());
+        assert!(enforce_read_only(&dir, "abc", &[]).is_err());
+        assert!(guard_check(&dir, "abc", &[]).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn call(title: &str, input: serde_json::Value) -> (String, serde_json::Value) {
+        (title.to_string(), input)
+    }
+
+    #[test]
+    fn written_paths_come_from_each_agents_write_calls() {
+        let dir = temp_repo("paths");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let root = snapshot::root(&dir).unwrap();
+        let abs = |p: &str| root.join(p).display().to_string();
+        let tools = vec![
+            // claude
+            call("Write a.txt", serde_json::json!({"file_path": abs("a.txt")})),
+            call("Edit sub/x.rs", serde_json::json!({"file_path": abs("sub/x.rs"), "old_string": "a"})),
+            call("NotebookEdit n.ipynb", serde_json::json!({"notebook_path": abs("n.ipynb")})),
+            call("Read b.txt", serde_json::json!({"file_path": abs("b.txt")})),
+            call("Bash ls", serde_json::Value::Null),
+            // codex app-server
+            call("Edit c.txt, d.txt", serde_json::json!({"paths": ["c.txt", "./sub/../d.txt"]})),
+            // codex exec
+            call("files: e.txt (add), f.txt (update)", serde_json::Value::Null),
+            // agy (the cwd prefix is already stripped from the title)
+            call("write_to_file g.txt", serde_json::Value::Null),
+            call("view_file h.txt", serde_json::Value::Null),
+            // ACP
+            call("Write i.txt", serde_json::json!({"kind": "edit", "locations": [{"path": abs("i.txt")}]})),
+            call("read j.txt", serde_json::json!({"kind": "read", "locations": [{"path": abs("j.txt")}]})),
+            // outside the repository
+            call("Write /etc/passwd", serde_json::json!({"file_path": "/etc/passwd"})),
+        ];
+        let got = written_paths(&tools, &root, &dir);
+        assert_eq!(got, names(&["a.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt", "i.txt", "n.ipynb", "sub/x.rs"]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cut_codex_exec_title_drops_its_partial_last_item() {
+        let p = tool_paths("files: a.txt (add), b.tx…", &serde_json::Value::Null);
+        assert_eq!(p, names(&["a.txt"]));
+    }
+
+    #[test]
+    fn relative_paths_are_taken_from_the_working_directory() {
+        let dir = temp_repo("rel");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let root = snapshot::root(&dir).unwrap();
+        assert_eq!(repo_relative(&root, &dir.join("sub"), "x.rs"), Some("sub/x.rs".into()));
+        assert_eq!(repo_relative(&root, &dir.join("sub"), "../a.txt"), Some("a.txt".into()));
+        assert_eq!(repo_relative(&root, &dir, "../../outside"), None);
+        assert_eq!(repo_relative(&root, &dir, root.to_str().unwrap()), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

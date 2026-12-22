@@ -143,6 +143,12 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
                 };
                 live_lines.push(Line::from(line));
             }
+            Phase::Guard { .. } => {
+                live_lines.push(Line::from(vec![
+                    Span::styled(format!("{spin} "), Style::default().fg(th::warn())),
+                    Span::styled(format!("checking the files · {} stop", c.stop_key()), dim()),
+                ]));
+            }
             Phase::Info { what, started, .. } => {
                 live_lines.push(Line::from(vec![
                     Span::styled(format!("{spin} "), Style::default().fg(th::warn())),
