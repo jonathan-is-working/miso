@@ -693,8 +693,16 @@ impl Chat {
         let (state, text, error) = (reply.state, reply.text(), reply.error.clone());
         let who = reply.decision.as_ref().map(|d| d.profile.id.clone()).unwrap_or_default();
         if state == State::Interrupted {
+            let put_back = matches!(self.chain.as_ref().map(|c| &c.follow), Some(Follow::Fusion(r)) if r.draft_put_back);
             self.chain = None;
-            self.info(vec![Line::styled("  ■ review stopped: the remaining passes were dropped", Style::default().fg(th::warn()))]);
+            let mut l = vec![Line::styled("  ■ review stopped: the remaining passes were dropped", Style::default().fg(th::warn()))];
+            if put_back {
+                l.push(Line::styled(
+                    "    the rejected draft was put back and nothing replaced it: /redo restores it",
+                    Style::default().fg(th::due()),
+                ));
+            }
+            self.info(l);
             return false;
         }
         if matches!(self.chain.as_ref().map(|c| &c.follow), Some(Follow::Fusion(_))) {

@@ -343,6 +343,25 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_draft_comes_back_with_redo() {
+        let dir = repo("draft");
+        let start = take(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "draft\n").unwrap();
+        std::fs::write(dir.join("new.txt"), "n\n").unwrap();
+        let end = take(&dir).unwrap();
+        // what the restore worker does: snapshot, restore, snapshot
+        let before = take(&dir).unwrap();
+        restore_turn(&dir, &start, &end, false).unwrap();
+        let after = take(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        assert!(!dir.join("new.txt").exists());
+        // the pair is (before_undo, undo_end), as the redo stack keeps it
+        redo(&dir, &after, &before).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "draft\n");
+        assert_eq!(std::fs::read_to_string(dir.join("new.txt")).unwrap(), "n\n");
+    }
+
+    #[test]
     fn undo_turn_spares_what_the_user_edited_since() {
         let dir = repo("turn");
         let before = take(&dir).unwrap();

@@ -157,12 +157,12 @@ impl Chat {
                 }
                 self.fusion_planned(entry, *r, env);
             }
-            Msg::Restored(gen, r) => {
+            Msg::Restored(gen, entry, r) => {
                 if !matches!(self.phase, Phase::Guard { gen: g } if g == gen) {
                     return;
                 }
                 self.phase = Phase::Idle;
-                self.fusion_restored(r, env);
+                self.fusion_restored(entry, r, env);
             }
             Msg::Guarded(gen, entry, before, r) => {
                 if !matches!(self.phase, Phase::Guard { gen: g, .. } if g == gen) {

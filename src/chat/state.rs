@@ -259,7 +259,7 @@ pub(super) enum Msg {
     /// A finished turn was read (diff, pattern, reviewers) off the UI thread.
     FusionPlanned(u64, usize, Box<Result<super::fusionrun::FusionPlan, String>>),
     /// The rejected draft was put back: the files put back, the files kept (edited since).
-    Restored(u64, Result<super::snapshot::Undone, String>),
+    Restored(u64, usize, Result<super::fusionrun::RestoreDone, String>),
 }
 
 pub(super) struct Job {

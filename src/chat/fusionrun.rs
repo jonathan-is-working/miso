@@ -52,6 +52,17 @@ pub(super) struct FusionRun {
     pub(super) pattern: Pattern,
     /// The end check of a reviewer failed: its verdict cannot be trusted.
     pub check_failed: bool,
+    /// The entry of the main pass (the draft).
+    main_entry: usize,
+    /// The rejected draft was put back (`/redo` restores it).
+    pub(super) draft_put_back: bool,
+}
+
+/// What the restore worker did, with the snapshots `/redo` needs to undo it.
+pub(super) struct RestoreDone {
+    pub undone: snapshot::Undone,
+    /// The tree just before and just after the restore.
+    pub redo: Option<(String, String)>,
 }
 
 /// Added and removed lines of a unified diff (not the file headers).
@@ -208,6 +219,8 @@ impl Chat {
             role: Role::Main,
             pattern: plan.pattern,
             check_failed: false,
+            main_entry: entry,
+            draft_put_back: false,
         };
         self.info(vec![Line::styled(format!("  ◆ {note}"), dim_)]);
         self.chain = Some(Chain { id: Some(id), pending: VecDeque::new(), follow: Follow::Fusion(Box::new(run)), current: None });
@@ -238,14 +251,19 @@ impl Chat {
             },
             Step::Restore => {
                 let Some(Chain { follow: Follow::Fusion(run), .. }) = self.chain.as_ref() else { return false };
-                let (start, end) = (run.draft_start.clone(), run.draft_end.clone());
+                let (start, end, main_entry) = (run.draft_start.clone(), run.draft_end.clone(), run.main_entry);
                 self.gen += 1;
                 let gen = self.gen;
                 self.phase = Phase::Guard { gen };
                 let (cwd, tx) = (self.cwd(env), self.tx.clone());
                 std::thread::spawn(move || {
-                    let r = snapshot::restore_turn(&cwd, &start, &end, false);
-                    let _ = tx.send(Msg::Restored(gen, r));
+                    // the tree before and after, so that /redo can bring the draft back
+                    let before = snapshot::take(&cwd).ok();
+                    let r = snapshot::restore_turn(&cwd, &start, &end, false).map(|undone| {
+                        let after = snapshot::take(&cwd).ok();
+                        RestoreDone { undone, redo: before.zip(after) }
+                    });
+                    let _ = tx.send(Msg::Restored(gen, main_entry, r));
                 });
                 false
             }
@@ -269,16 +287,32 @@ impl Chat {
         }
     }
 
-    /// The draft was put back (or could not be): the stronger agent starts over.
-    pub(super) fn fusion_restored(&mut self, r: Result<snapshot::Undone, String>, env: &Env) {
+    /// The draft was put back (or could not be). Always reported, even when the chain was
+    /// stopped meanwhile: the files changed, and `/redo` must be able to bring the draft back.
+    pub(super) fn fusion_restored(&mut self, main_entry: usize, r: Result<RestoreDone, String>, env: &Env) {
         let warn = Style::default().fg(th::due());
-        if self.chain.is_none() {
-            return;
-        }
+        let live = self.chain.is_some();
         match r {
-            Ok(snapshot::Undone { files, kept }) => {
+            Ok(RestoreDone { undone: snapshot::Undone { files, kept }, redo }) => {
+                // the draft is no longer in the tree: its turn is undone, and /redo restores it
+                if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(main_entry) {
+                    reply.undone = true;
+                }
+                let redo_ok = redo.is_some();
+                if let Some((before, after)) = redo {
+                    self.redo.push((before, after, main_entry));
+                }
+                let how = if redo_ok { "/redo restores it" } else { "/redo is not available (snapshot failed)" };
                 let mut l = vec![Line::styled(
-                    format!("  ↶ draft put back ({} file(s)); the stronger agent starts over", files.len()),
+                    format!(
+                        "  ↶ rejected draft put back ({} file(s)); {}",
+                        files.len(),
+                        if live {
+                            format!("the stronger agent starts over · {how}")
+                        } else {
+                            format!("the review was stopped, nothing more runs · {how}")
+                        }
+                    ),
                     Style::default().fg(th::ok()),
                 )];
                 l.extend(files_lines(&files));
@@ -289,8 +323,12 @@ impl Chat {
                     ));
                 }
                 self.info(l);
+                self.persist(env);
                 let step = match self.chain.as_mut() {
-                    Some(Chain { follow: Follow::Fusion(run), .. }) => run.orch.restored(),
+                    Some(Chain { follow: Follow::Fusion(run), .. }) => {
+                        run.draft_put_back = true;
+                        run.orch.restored()
+                    }
                     _ => return,
                 };
                 if self.fusion_apply(step, env) {

@@ -82,7 +82,10 @@ enum Phase {
     Start,
     Judging,
     Restoring(Vec<Issue>),
-    Fixing,
+    /// A stronger agent or the main is fixing; `rejected`: the draft was put back first.
+    Fixing {
+        rejected: bool,
+    },
     Critiquing(usize),
     Over,
 }
@@ -168,11 +171,12 @@ impl Orchestrator {
         match (self.phase.clone(), role) {
             (Phase::Judging, Role::Judge) => self.judged(out),
             (Phase::Critiquing(i), Role::Critic) => self.critiqued(i, out),
-            (Phase::Fixing, Role::Escalate | Role::Revise) => {
+            (Phase::Fixing { rejected }, Role::Escalate | Role::Revise) => {
                 if out.failed {
                     self.notes.push(format!(
-                        "{} failed: the draft stays as it is",
-                        if role == Role::Escalate { "escalation" } else { "revision" }
+                        "{} failed: {}",
+                        if role == Role::Escalate { "escalation" } else { "revision" },
+                        if rejected { "the rejected draft was put back, /redo restores it" } else { "the draft stays as it is" }
                     ));
                 }
                 self.done(vec![])
@@ -195,7 +199,7 @@ impl Orchestrator {
         let issues = serious(&v.issues, &out.who, &v);
         if !self.roster.escalate {
             self.notes.push("no stronger agent to escalate to: the main revises its own change".into());
-            return match self.launch(Launch::Revise { issues }, Phase::Fixing) {
+            return match self.launch(Launch::Revise { issues }, Phase::Fixing { rejected: false }) {
                 Some(s) => s,
                 None => self.done_note(self.limit_note()),
             };
@@ -209,7 +213,7 @@ impl Orchestrator {
             self.phase = Phase::Restoring(issues);
             return Step::Restore;
         }
-        match self.launch(Launch::Escalate { issues, rejected: false }, Phase::Fixing) {
+        match self.launch(Launch::Escalate { issues, rejected: false }, Phase::Fixing { rejected: false }) {
             Some(s) => s,
             None => self.done_note(self.limit_note()),
         }
@@ -220,7 +224,7 @@ impl Orchestrator {
         let Phase::Restoring(issues) = self.phase.clone() else {
             return self.done_note("unexpected restore: the review stops here");
         };
-        match self.launch(Launch::Escalate { issues, rejected: true }, Phase::Fixing) {
+        match self.launch(Launch::Escalate { issues, rejected: true }, Phase::Fixing { rejected: true }) {
             Some(s) => s,
             None => self.done_note(self.limit_note()),
         }
@@ -252,11 +256,18 @@ impl Orchestrator {
             return self.done(merged);
         }
         let mut issues: Vec<Issue> = merged.iter().map(|m| m.issue.clone()).collect();
+        // a reject that lists nothing is serious on its own: its summary must not be lost behind
+        // another critic's nits
+        for (who, v) in &self.verdicts {
+            if v.verdict == verdict::Decision::Reject && v.issues.is_empty() {
+                issues.extend(serious(&[], who, v));
+            }
+        }
         if issues.is_empty() {
             let (who, v) = &self.verdicts[0];
             issues = serious(&[], who, v);
         }
-        match self.launch(Launch::Revise { issues }, Phase::Fixing) {
+        match self.launch(Launch::Revise { issues }, Phase::Fixing { rejected: false }) {
             Some(s) => s,
             None => {
                 self.notes.push(self.limit_note());
@@ -342,6 +353,32 @@ mod tests {
         assert_eq!(o.on_pass_end(Role::Judge, out("j", v(Decision::Reject, issues.clone()))), Step::Restore);
         assert_eq!(o.restored(), Step::Launch(Launch::Escalate { issues, rejected: true }));
         assert_eq!(o.passes(), 3);
+    }
+
+    #[test]
+    fn a_failed_escalation_after_a_reject_says_the_draft_can_be_redone() {
+        let mut o = orch(Pattern::Cascade, ALL);
+        o.on_main_done();
+        o.on_pass_end(Role::Judge, out("j", v(Decision::Reject, vec![iss(Severity::High, "bad")])));
+        o.restored();
+        let n = notes(&o.on_pass_end(Role::Escalate, failed("e")));
+        assert!(n.iter().any(|x| x.contains("/redo")), "{n:?}");
+        // without a reject the draft simply stays
+        let mut o = orch(Pattern::Cascade, ALL);
+        o.on_main_done();
+        o.on_pass_end(Role::Judge, out("j", v(Decision::Revise, vec![iss(Severity::High, "bad")])));
+        let n = notes(&o.on_pass_end(Role::Escalate, failed("e")));
+        assert!(n.iter().any(|x| x.contains("stays as it is")), "{n:?}");
+    }
+
+    #[test]
+    fn a_critic_reject_without_issues_survives_another_critics_nits() {
+        let mut o = orch(Pattern::Critique, ALL);
+        o.on_main_done();
+        o.on_pass_end(Role::Critic, out("c1", v(Decision::Revise, vec![iss(Severity::Nit, "style")])));
+        let s = o.on_pass_end(Role::Critic, out("c2", v(Decision::Reject, vec![])));
+        let Step::Launch(Launch::Revise { issues }) = s else { panic!("{s:?}") };
+        assert!(issues.iter().any(|i| i.severity == Severity::High && i.message.contains("c2")), "{issues:?}");
     }
 
     #[test]
