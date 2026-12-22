@@ -622,6 +622,7 @@ mod tests {
                 chain_id: None,
                 task_id: None,
                 display: None,
+                fusion: None,
             }],
             sessions: vec![],
         }

@@ -105,15 +105,21 @@ pub(super) struct Reply {
     /// The reviewed turn this entry belongs to (main pass and review passes share it): `/undo`
     /// on any of them undoes them all. Saved.
     pub(super) chain_id: Option<String>,
-    /// How a fusion tier handled this turn (pattern, reason, reviewers), for `/why`. Not saved.
+    /// How a fusion tier handled this turn (pattern, reason, reviewers), for `/why`. Saved.
     pub(super) fusion_note: Option<String>,
+    /// How the reviewed turn ended, one line ("◆ fusion·high · cascade · a → judge b ✓ accept"). Saved.
+    pub(super) fusion_summary: Option<String>,
+    /// Verdict of a reviewer pass (accept, revise, reject, unknown) and its number of issues. Saved.
+    pub(super) verdict: Option<(String, usize)>,
+    /// The verdict as shown in full (first line, issues, summary), kept for the expanded view. Saved.
+    pub(super) verdict_lines: Vec<String>,
     /// The pass wrote files although it was read-only: they were put back. Not saved.
     pub(super) wrote: bool,
     /// The task this pass was recorded under (for the marks set after it ended). Not saved.
     pub(super) task_id: Option<String>,
-    /// Part of this pass in a reviewed turn (None: a plain main turn). Not saved.
+    /// Part of this pass in a reviewed turn (None: a plain main turn). Saved.
     pub(super) role: Option<crate::fusion::Role>,
-    /// Pattern of the reviewed turn this pass belongs to. Not saved.
+    /// Pattern of the reviewed turn this pass belongs to. Saved.
     pub(super) pattern: Option<String>,
 }
 
@@ -155,6 +161,9 @@ impl Reply {
             review_note: None,
             chain_id: None,
             fusion_note: None,
+            fusion_summary: None,
+            verdict: None,
+            verdict_lines: vec![],
             wrote: false,
             task_id: None,
             role: None,
@@ -170,6 +179,29 @@ impl Reply {
             && self.end_slot.is_none()
             && self.parts.is_empty()
             && self.session.is_none()
+    }
+    /// What a fusion tier recorded on this entry, for the saved conversation (None: nothing).
+    pub(super) fn save_fusion(&self) -> Option<store::SavedFusion> {
+        let f = store::SavedFusion {
+            note: self.fusion_note.clone(),
+            summary: self.fusion_summary.clone(),
+            role: self.role.map(|r| r.to_string()),
+            pattern: self.pattern.clone(),
+            verdict: self.verdict.as_ref().map(|v| v.0.clone()),
+            issues: self.verdict.as_ref().map_or(0, |v| v.1),
+            lines: self.verdict_lines.clone(),
+            cost_usd: self.usage.cost_usd,
+        };
+        (f != store::SavedFusion::default()).then_some(f)
+    }
+    pub(super) fn load_fusion(&mut self, f: &store::SavedFusion) {
+        self.fusion_note = f.note.clone();
+        self.fusion_summary = f.summary.clone();
+        self.role = f.role.as_deref().and_then(crate::fusion::Role::parse);
+        self.pattern = f.pattern.clone();
+        self.verdict = f.verdict.clone().map(|v| (v, f.issues));
+        self.verdict_lines = f.lines.clone();
+        self.usage.cost_usd = f.cost_usd;
     }
     pub(super) fn text(&self) -> String {
         let t: Vec<&str> = self.parts.iter().filter_map(|p| if let Part::Text(t) = p { Some(t.trim()) } else { None }).collect();

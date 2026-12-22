@@ -34,6 +34,8 @@ pub(super) struct FusionPlan {
     pub roster: FusionRoster,
     /// The turn wrote nothing and its text answer is the thing criticised (tier Max).
     pub answer: Option<String>,
+    /// The plan was Single only because the judge nearly always accepted this kind of turn.
+    pub skipped: bool,
 }
 
 /// A finished turn that may be reviewed.
@@ -104,6 +106,92 @@ pub fn count_lines(diff: &str) -> usize {
     diff.lines().filter(|l| (l.starts_with('+') && !l.starts_with("+++")) || (l.starts_with('-') && !l.starts_with("---"))).count()
 }
 
+/// How a pass of a reviewed turn went, for the one-line summary.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct PassBrief {
+    pub role: Role,
+    pub who: String,
+    /// accept, revise, reject or unknown (reviewers only).
+    pub verdict: Option<String>,
+    pub issues: usize,
+    /// The pass ended normally.
+    pub ok: bool,
+}
+
+/// Verdict word and number of issues of a parsed verdict (`unknown`: no structured verdict).
+pub(super) fn verdict_brief(p: &Parsed) -> (String, usize) {
+    match p {
+        Parsed::Ok(v) => (v.verdict.to_string(), v.issues.len()),
+        Parsed::Unknown(_) => ("unknown".to_string(), 0),
+    }
+}
+
+fn issues_word(n: usize) -> String {
+    format!("{n} issue{}", if n == 1 { "" } else { "s" })
+}
+
+/// A reviewer's outcome as short text: "✓ accept", "revise (2 issues)", "no verdict", "failed".
+fn verdict_short(p: &PassBrief) -> String {
+    if !p.ok {
+        return "failed".into();
+    }
+    match p.verdict.as_deref() {
+        Some("accept") => "✓ accept".into(),
+        Some(v @ ("revise" | "reject")) => format!("{v} ({})", issues_word(p.issues)),
+        _ => "no verdict".into(),
+    }
+}
+
+pub(super) enum Tone {
+    Good,
+    Warn,
+}
+
+/// Green when every reviewer accepted and nothing had to be redone, else amber.
+pub(super) fn summary_tone(passes: &[PassBrief]) -> Tone {
+    let all_ok = passes.iter().all(|p| match p.role {
+        Role::Judge | Role::Critic => p.ok && p.verdict.as_deref() == Some("accept"),
+        _ => false,
+    });
+    if all_ok {
+        Tone::Good
+    } else {
+        Tone::Warn
+    }
+}
+
+/// One line for a reviewed turn: "◆ fusion·high · cascade · codex-mini → judge claude-sonnet ✓ accept".
+/// Escalations and revisions follow the verdict that called for them.
+pub(super) fn chain_summary(tier: Tier, pattern: Pattern, main: &str, passes: &[PassBrief], put_back: bool) -> String {
+    let mut out = format!("◆ fusion·{tier} · {pattern} · {main}");
+    let critics: Vec<String> =
+        passes.iter().filter(|p| p.role == Role::Critic).map(|p| format!("{} {}", p.who, verdict_short(p))).collect();
+    let mut critics_done = false;
+    for p in passes {
+        match p.role {
+            Role::Judge => out.push_str(&format!(" → judge {} {}", p.who, verdict_short(p))),
+            Role::Critic if !critics_done => {
+                critics_done = true;
+                out.push_str(&format!(" → critic{} {}", if critics.len() == 1 { "" } else { "s" }, critics.join(", ")));
+            }
+            Role::Critic | Role::Main => {}
+            Role::Escalate => {
+                if put_back {
+                    out.push_str(" → draft put back");
+                }
+                out.push_str(&format!(" → escalated to {}{}", p.who, if p.ok { "" } else { " (failed)" }));
+            }
+            Role::Revise => out.push_str(&format!(" → revised by {}{}", p.who, if p.ok { "" } else { " (failed)" })),
+        }
+    }
+    if passes.is_empty() {
+        out.push_str(" → review skipped");
+    } else if put_back && !passes.iter().any(|p| p.role == Role::Escalate) {
+        out.push_str(" → draft put back");
+    }
+    out
+}
+
 /// The worker's job: wait for the end snapshot, read the change, choose the pattern and the
 /// reviewers. Pure of the chat: everything comes in as arguments.
 #[allow(clippy::too_many_arguments)]
@@ -134,8 +222,10 @@ pub fn plan_turn(
         policy::choose_pattern(tier, &sig, main.class, changed, decision.review_worth, cfg.routing.review_min_lines)
     };
     // the judge nearly always accepted this kind of turn: no review (the samples age out, so it comes back)
+    let mut skipped = false;
     if let (true, Some(why)) = (pattern != Pattern::Single, learned.and_then(|l| l.skip_review(&sig.kind.to_string(), main.class))) {
         (pattern, reason) = (Pattern::Single, why);
+        skipped = true;
     }
     let mut roster = FusionRoster::default();
     if pattern != Pattern::Single {
@@ -161,7 +251,7 @@ pub fn plan_turn(
         }
     }
     let answer = (text_answer && pattern != Pattern::Single).then(|| answer.trim().to_string());
-    Ok(FusionPlan { pattern, reason, diff, stat, end, roster, answer })
+    Ok(FusionPlan { pattern, reason, diff, stat, end, roster, answer, skipped })
 }
 
 fn remarks_text(r: &[verdict::MergedIssue]) -> Vec<String> {
@@ -237,6 +327,12 @@ impl Chat {
         let Some(Entry::Turn { user, reply, .. }) = self.entries.get_mut(entry) else { return };
         reply.fusion_note = Some(note.clone());
         if plan.pattern == Pattern::Single {
+            if plan.skipped {
+                let main = reply.decision.as_ref().map(|d| d.profile.id.clone()).unwrap_or_default();
+                let text = format!("◆ fusion·{tier} · single · {main} → review skipped: {}", plan.reason);
+                reply.fusion_summary = Some(text.clone());
+                self.info(vec![Line::styled(format!("  {text}"), dim())]);
+            }
             return;
         }
         let (task, Some(main), Some(start)) = (user.clone(), reply.decision.clone(), reply.snap.clone()) else { return };
@@ -332,8 +428,14 @@ impl Chat {
                 false
             }
             Step::Done(out) => {
+                let ended = match self.chain.as_ref() {
+                    Some(Chain { id, follow: Follow::Fusion(run), .. }) => {
+                        Some((id.clone(), run.main_entry, run.pattern, run.draft_put_back))
+                    }
+                    _ => None,
+                };
                 self.chain = None;
-                self.fusion_done(out);
+                self.fusion_done(out, ended);
                 false
             }
         }
@@ -346,16 +448,52 @@ impl Chat {
         }
     }
 
-    fn fusion_done(&mut self, out: Outcome) {
+    fn fusion_done(&mut self, out: Outcome, ended: Option<(Option<String>, usize, Pattern, bool)>) {
         let mut lines: Vec<Line<'static>> = out.notes.iter().map(|n| Line::styled(format!("  ◆ {n}"), dim())).collect();
         if !out.remarks.is_empty() {
             for (i, l) in remarks_text(&out.remarks).into_iter().enumerate() {
                 lines.push(Line::styled(if i == 0 { format!("  {l}") } else { l }, dim()));
             }
         }
+        if let Some((Some(id), main_entry, pattern, put_back)) = ended {
+            let passes = self.chain_briefs(&id);
+            let main = match self.entries.get(main_entry) {
+                Some(Entry::Turn { reply, .. }) => reply.decision.as_ref().map(|d| d.profile.id.clone()).unwrap_or_default(),
+                _ => String::new(),
+            };
+            let text = chain_summary(self.tier, pattern, &main, &passes, put_back);
+            let color = match summary_tone(&passes) {
+                Tone::Good => th::ok(),
+                Tone::Warn => th::warn(),
+            };
+            lines.push(Line::styled(format!("  {text}"), Style::default().fg(color).add_modifier(Modifier::BOLD)));
+            if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(main_entry) {
+                reply.fusion_summary = Some(text);
+            }
+        }
         if !lines.is_empty() {
             self.info(lines);
         }
+    }
+
+    /// The passes of the reviewed turn `id` (all but the main one), in the order they ran.
+    fn chain_briefs(&self, id: &str) -> Vec<PassBrief> {
+        self.entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Turn { reply, .. } if reply.chain_id.as_deref() == Some(id) => {
+                    let role = reply.role.filter(|r| *r != Role::Main)?;
+                    Some(PassBrief {
+                        role,
+                        who: reply.decision.as_ref().map(|d| d.profile.id.clone()).unwrap_or_default(),
+                        verdict: reply.verdict.as_ref().map(|v| v.0.clone()),
+                        issues: reply.verdict.as_ref().map_or(0, |v| v.1),
+                        ok: reply.state == State::Done,
+                    })
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// The draft was put back (or could not be). Always reported, even when the chain was
@@ -527,6 +665,7 @@ impl Chat {
                 let parsed = verdict::parse_verdict_in(&text, &context);
                 let word = if role == Role::Judge { "judge" } else { "critic" };
                 let lines = verdict_text_as(&format!("◆ {word} "), &who, &parsed);
+                let lines_text = lines.clone();
                 let color = match &parsed {
                     Parsed::Ok(v) => match v.verdict {
                         verdict::Decision::Accept => th::ok(),
@@ -542,6 +681,8 @@ impl Chat {
                     .collect();
                 if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(entry) {
                     reply.review_note = Some(super::review::note_text(&who, &parsed));
+                    reply.verdict = Some(verdict_brief(&parsed));
+                    reply.verdict_lines = lines_text.clone();
                     mark_verdict(reply.task_id.as_deref(), &parsed);
                 }
                 self.info(lines);
@@ -600,6 +741,41 @@ mod tests {
         let mut left = 3;
         assert!(!swallow_fan_step(&mut left, &done));
         assert_eq!(left, 0);
+    }
+
+    fn brief(role: Role, who: &str, verdict: Option<&str>, issues: usize) -> PassBrief {
+        PassBrief { role, who: who.into(), verdict: verdict.map(String::from), issues, ok: true }
+    }
+
+    #[test]
+    fn the_summary_names_the_pattern_the_main_and_how_the_review_ended() {
+        let accept = [brief(Role::Judge, "claude-sonnet", Some("accept"), 0)];
+        assert_eq!(
+            chain_summary(Tier::High, Pattern::Cascade, "codex-mini", &accept, false),
+            "◆ fusion·high · cascade · codex-mini → judge claude-sonnet ✓ accept"
+        );
+        let escalated = [brief(Role::Judge, "claude-sonnet", Some("reject"), 2), brief(Role::Escalate, "claude-opus", None, 0)];
+        assert_eq!(
+            chain_summary(Tier::High, Pattern::Cascade, "codex-mini", &escalated, true),
+            "◆ fusion·high · cascade · codex-mini → judge claude-sonnet reject (2 issues) → draft put back → escalated to claude-opus"
+        );
+        let revised = [brief(Role::Judge, "j", Some("revise"), 1), brief(Role::Revise, "m", None, 0)];
+        assert!(chain_summary(Tier::High, Pattern::Cascade, "m", &revised, false).ends_with("judge j revise (1 issue) → revised by m"));
+    }
+
+    #[test]
+    fn critics_are_listed_together_and_a_missing_review_is_said() {
+        let critics =
+            [brief(Role::Critic, "a", Some("accept"), 0), brief(Role::Critic, "b", Some("revise"), 2), brief(Role::Revise, "m", None, 0)];
+        assert_eq!(
+            chain_summary(Tier::Max, Pattern::Critique, "m", &critics, false),
+            "◆ fusion·max · critique · m → critics a ✓ accept, b revise (2 issues) → revised by m"
+        );
+        assert_eq!(chain_summary(Tier::High, Pattern::Cascade, "m", &[], false), "◆ fusion·high · cascade · m → review skipped");
+        let failed = [PassBrief { ok: false, ..brief(Role::Judge, "j", None, 0) }];
+        assert!(chain_summary(Tier::High, Pattern::Cascade, "m", &failed, false).ends_with("judge j failed"));
+        assert!(matches!(summary_tone(&[brief(Role::Judge, "j", Some("accept"), 0)]), Tone::Good));
+        assert!(matches!(summary_tone(&critics), Tone::Warn));
     }
 
     #[test]

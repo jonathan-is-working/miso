@@ -39,6 +39,7 @@ impl Chat {
                     chain_id: reply.chain_id.clone(),
                     task_id: reply.task_id.clone(),
                     display: reply.display.clone(),
+                    fusion: reply.save_fusion(),
                 }),
                 _ => None,
             })
@@ -172,6 +173,7 @@ impl Chat {
                     chain_id,
                     task_id,
                     display,
+                    fusion,
                 } => {
                     let mut r = Reply::new();
                     r.decision = decision.clone();
@@ -198,6 +200,9 @@ impl Chat {
                     r.chain_id = chain_id.clone();
                     r.task_id = task_id.clone();
                     r.display = display.clone();
+                    if let Some(f) = fusion {
+                        r.load_fusion(f);
+                    }
                     let skill = skill.as_ref().map(|n| {
                         self.skills.iter().find(|s| &s.name == n).cloned().unwrap_or(Skill {
                             name: n.clone(),
@@ -282,7 +287,16 @@ impl Chat {
     /// `feet`: the closing line of a reply still running too.
     pub(super) fn conversation_lines(&self, w: usize, feet: bool) -> Vec<Line<'static>> {
         let mut out = vec![];
-        for e in &self.entries {
+        // the line that closes a reviewed turn comes after its last pass
+        let last_of =
+            |id: &str| self.entries.iter().rposition(|e| matches!(e, Entry::Turn { reply, .. } if reply.chain_id.as_deref() == Some(id)));
+        let summary_of = |id: &str| {
+            self.entries.iter().find_map(|e| match e {
+                Entry::Turn { reply, .. } if reply.chain_id.as_deref() == Some(id) => reply.fusion_summary.clone(),
+                _ => None,
+            })
+        };
+        for (n, e) in self.entries.iter().enumerate() {
             match e {
                 Entry::Shell { cmd, output, code } => {
                     out.push(Line::raw(""));
@@ -312,6 +326,15 @@ impl Chat {
                     }
                     if feet || reply.ended() {
                         out.extend(render_foot(reply, w));
+                    }
+                    let closing = match reply.chain_id.as_deref() {
+                        Some(id) if last_of(id) == Some(n) => summary_of(id),
+                        None => reply.fusion_summary.clone(),
+                        _ => None,
+                    };
+                    if let Some(text) = closing {
+                        out.push(Line::raw(""));
+                        out.push(Line::styled(format!("  {text}"), dim().add_modifier(Modifier::BOLD)));
                     }
                 }
             }

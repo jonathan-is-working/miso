@@ -19,6 +19,33 @@ pub enum SavedPart {
     Steer(String),
 }
 
+/// What a fusion tier recorded on an entry: the plan of the turn, its outcome, and for a pass
+/// of a reviewed turn its role and verdict. Absent on a plain turn (and in older files).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedFusion {
+    /// Pattern, reason and reviewers chosen for the turn (main entry).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// How the chain ended, one line (main entry).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// main, judge, critic, escalate, revise (a pass of a reviewed turn).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+    /// accept, revise, reject or unknown (a reviewer pass), with the number of issues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<String>,
+    #[serde(default)]
+    pub issues: usize,
+    /// The verdict as it was shown, line by line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+}
+
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -69,6 +96,9 @@ pub enum SavedEntry {
         /// the message as typed (large pastes as markers), when it differs from `user`
         #[serde(default, skip_serializing_if = "Option::is_none")]
         display: Option<String>,
+        /// fusion plan, outcome and pass verdict
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fusion: Option<SavedFusion>,
     },
     Shell {
         cmd: String,
@@ -268,6 +298,7 @@ mod tests {
                     chain_id: None,
                     task_id: None,
                     display: None,
+                    fusion: None,
                 },
             ],
             sessions: vec![],
@@ -303,6 +334,31 @@ mod tests {
         let new = old.replace("\"snap\":\"abc\"", "\"snap\":\"abc\",\"task_id\":\"t-1\"");
         let SavedEntry::Turn { task_id, .. } = serde_json::from_str(&new).unwrap() else { panic!() };
         assert_eq!(task_id.as_deref(), Some("t-1"));
+    }
+
+    #[test]
+    fn the_fusion_summary_survives_a_save_and_old_files_load_without_it() {
+        use crate::chat::state::Reply;
+        let mut r = Reply::new();
+        r.fusion_note = Some("fusion·high · cascade — why".into());
+        r.fusion_summary = Some("◆ fusion·high · cascade · a → judge b ✓ accept".into());
+        r.role = Some(crate::fusion::Role::Judge);
+        r.verdict = Some(("revise".into(), 2));
+        r.verdict_lines = vec!["◆ judge b: revise · 2 issues".into()];
+        r.usage.cost_usd = Some(0.02);
+        let json = serde_json::to_string(&r.save_fusion().unwrap()).unwrap();
+        let mut back = Reply::new();
+        back.load_fusion(&serde_json::from_str(&json).unwrap());
+        assert_eq!(back.fusion_summary, r.fusion_summary);
+        assert_eq!(back.role, Some(crate::fusion::Role::Judge));
+        assert_eq!(back.verdict, Some(("revise".into(), 2)));
+        assert_eq!(back.verdict_lines, r.verdict_lines);
+        assert_eq!(back.usage.cost_usd, Some(0.02));
+        assert!(Reply::new().save_fusion().is_none(), "a plain turn saves nothing");
+        let old = r#"{"kind":"turn","user":"u","skill":null,"decision":null,"parts":[],"state":"done","error":null,"model":null,
+            "elapsed_ms":1,"input_tokens":null,"output_tokens":null,"handed":0,"session":null}"#;
+        let SavedEntry::Turn { fusion, .. } = serde_json::from_str(old).unwrap() else { panic!() };
+        assert!(fusion.is_none());
     }
 
     #[test]

@@ -224,17 +224,20 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
                         // Miso's verb, in the agent's colour; what really happens stays beside it
                         let acts =
                             if n_tools > 0 { format!(" · {n_tools} action{}", if n_tools > 1 { "s" } else { "" }) } else { String::new() };
+                        // a pass of a reviewed turn says its role: "judge claude-sonnet… 12 s"
+                        let (lead, who) = match reply.role.filter(|r| *r != crate::fusion::Role::Main) {
+                            Some(r) => (format!("{spin} {r}"), format!(" {id}…")),
+                            None => (format!("{spin} {}…", c.verb(job.entry)), format!(" · {id}")),
+                        };
                         live_lines.push(Line::from(vec![
-                            Span::styled(
-                                format!("{spin} {}…", c.verb(job.entry)),
-                                Style::default().fg(th::agent(&agents_text(&[job.kind]))).add_modifier(Modifier::BOLD),
-                            ),
-                            Span::styled(format!(" · {id}"), Style::default().fg(th::text())),
+                            Span::styled(lead, Style::default().fg(th::agent(&agents_text(&[job.kind]))).add_modifier(Modifier::BOLD)),
+                            Span::styled(who, Style::default().fg(th::text())),
                             Span::styled(format!("{acts} · {} · {stop}", secs(reply.started.elapsed())), dim()),
                         ]));
                     } else {
+                        let role = reply.role.filter(|r| *r != crate::fusion::Role::Main).map(|r| format!("{r} ")).unwrap_or_default();
                         live_lines.push(Line::from(vec![
-                            Span::styled(format!("{spin} {id}"), Style::default().fg(th::ok())),
+                            Span::styled(format!("{spin} {role}{id}"), Style::default().fg(th::ok())),
                             Span::styled(format!(" · {what} · {} · {stop}", secs(reply.started.elapsed())), dim()),
                         ]));
                     }

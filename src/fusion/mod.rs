@@ -202,6 +202,13 @@ pub enum Role {
     Revise,
 }
 
+impl Role {
+    /// The role named by its `Display` text (saved conversations).
+    pub fn parse(s: &str) -> Option<Role> {
+        [Role::Main, Role::Judge, Role::Escalate, Role::Critic, Role::Revise].into_iter().find(|r| r.to_string() == s)
+    }
+}
+
 impl fmt::Display for Role {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
