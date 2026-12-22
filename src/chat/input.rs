@@ -337,7 +337,14 @@ impl Chat {
 
     /// Send `text` into the running codex turn (`turn/steer`); false when not possible.
     pub(super) fn steer(&mut self, text: &str) -> bool {
+        // a reviewer is not steered, and nothing joins a multi-pass command: the message waits
+        if self.chain.is_some() {
+            return false;
+        }
         let Phase::Running(job) = &self.phase else { return false };
+        if self.entries.get(job.entry).is_some_and(|e| matches!(e, Entry::Turn { reply, .. } if reply.review || reply.aside)) {
+            return false;
+        }
         if job.interrupt.is_some() || !job.ctl.as_ref().is_some_and(|c| c.steer(text)) {
             return false;
         }
