@@ -12,6 +12,7 @@ struct Fixture {
     project: PathBuf,
     server: Child,
     port: u16,
+    dir: PathBuf,
 }
 
 impl Drop for Fixture {
@@ -24,6 +25,23 @@ impl Drop for Fixture {
 type Ws = WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
 
 fn fixture(tag: &str, sleep: Option<&str>, log: Option<&Path>) -> Fixture {
+    let plain = |fake: &Path| {
+        format!(
+            "reference = \"fake\"\n[cli]\nclaude = \"{}\"\ncodex = \"/nonexistent/codex\"\nantigravity = \"/nonexistent/agy\"\n[chat]\npermissions = \"edits\"\n[[profile]]\nid = \"fake\"\nagent = \"claude\"\nmodel = \"m\"\neffort = \"low\"\n",
+            fake.display()
+        )
+    };
+    let mut envs: Vec<(&str, String)> = vec![];
+    if let Some(l) = log {
+        envs.push(("FAKE_LOG", l.display().to_string()));
+    }
+    if let Some(s) = sleep {
+        envs.push(("FAKE_SLEEP", s.to_string()));
+    }
+    fixture_with(tag, &plain, &envs)
+}
+
+fn fixture_with(tag: &str, make_cfg: &dyn Fn(&Path) -> String, envs: &[(&str, String)]) -> Fixture {
     let dir = std::env::temp_dir().join(format!("miso-serve-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let project = dir.join("proj");
@@ -37,11 +55,7 @@ fn fixture(tag: &str, sleep: Option<&str>, log: Option<&Path>) -> Fixture {
     git(&["add", "."]);
     git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"]);
     let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/claude-serve");
-    let cfg = format!(
-        "reference = \"fake\"\n[cli]\nclaude = \"{}\"\ncodex = \"/nonexistent/codex\"\nantigravity = \"/nonexistent/agy\"\n[chat]\npermissions = \"edits\"\n[[profile]]\nid = \"fake\"\nagent = \"claude\"\nmodel = \"m\"\neffort = \"low\"\n",
-        fake.display()
-    );
-    std::fs::write(dir.join("config.toml"), cfg).unwrap();
+    std::fs::write(dir.join("config.toml"), make_cfg(&fake)).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_miso"));
     cmd.args(["serve", "--listen", "ws://127.0.0.1:0"])
         .current_dir(&project)
@@ -49,17 +63,14 @@ fn fixture(tag: &str, sleep: Option<&str>, log: Option<&Path>) -> Fixture {
         .env("MISO_STATE_DIR", dir.join("state"))
         .env("NO_COLOR", "1")
         .stdout(Stdio::piped());
-    if let Some(l) = log {
-        cmd.env("FAKE_LOG", l);
-    }
-    if let Some(s) = sleep {
-        cmd.env("FAKE_SLEEP", s);
+    for (k, v) in envs {
+        cmd.env(k, v);
     }
     let mut server = cmd.spawn().unwrap();
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let port: u16 = line.trim().rsplit(':').next().unwrap().parse().unwrap_or_else(|_| panic!("bad banner: {line}"));
-    Fixture { project, server, port }
+    Fixture { project, server, port, dir }
 }
 
 fn client(f: &Fixture) -> Ws {
@@ -257,4 +268,126 @@ fn rate_limits_are_read_before_a_turn_and_pushed_after_it() {
     assert_eq!(rl["primary"]["usedPercent"], 31);
     assert_eq!(rl["secondary"]["usedPercent"], 9);
     assert!(rl["primary"]["resetsAt"].as_i64().unwrap() > 1_700_000_000);
+}
+
+/// Tier high with a staffed team: a main claude, a codex judge (`FAKE_VERDICT`) and a stronger claude to escalate to.
+fn fusion_fixture(tag: &str, verdict: &str, judge_sleep: &str, log: Option<&Path>) -> Fixture {
+    let cfg = |fake: &Path| {
+        let codex = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/codex-serve");
+        format!(
+            "reference = \"main-fast\"\n[cli]\nclaude = \"{}\"\ncodex = \"{}\"\nantigravity = \"/nonexistent/agy\"\n[chat]\npermissions = \"edits\"\n[routing]\ntier = \"high\"\ncatalog = \"off\"\nreview_min_lines = 1\nlearn = false\n\
+             [[profile]]\nid = \"main-fast\"\nagent = \"claude\"\nmodel = \"m\"\nclass = \"fast\"\nroles = [\"main\"]\n\
+             [[profile]]\nid = \"judge-bal\"\nagent = \"codex\"\nmodel = \"j\"\nclass = \"balanced\"\nroles = [\"judge\", \"critic\"]\n\
+             [[profile]]\nid = \"esc-top\"\nagent = \"claude\"\nmodel = \"e\"\nclass = \"frontier\"\nroles = [\"escalate\"]\n",
+            fake.display(),
+            codex.display()
+        )
+    };
+    let mut envs = vec![("FAKE_VERDICT", verdict.to_string()), ("FAKE_JUDGE_SLEEP", judge_sleep.to_string())];
+    if let Some(l) = log {
+        envs.push(("FAKE_LOG", l.display().to_string()));
+    }
+    fixture_with(tag, &cfg, &envs)
+}
+
+/// The commentary lines of a turn, in order, and its other items by type.
+fn commentary(notes: &[Value]) -> Vec<String> {
+    notes
+        .iter()
+        .filter(|n| {
+            n["method"] == "item/completed" && n["params"]["item"]["type"] == "agentMessage" && n["params"]["item"]["phase"] == "commentary"
+        })
+        .map(|n| n["params"]["item"]["text"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+fn tasks_json(f: &Fixture) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(f.dir.join("state/tasks.json")).expect("tasks.json")).unwrap()
+}
+
+fn run_turn(ws: &mut Ws, thread: &str, id: &str, text: &str) -> Vec<Value> {
+    let (_, mut notes) =
+        call(ws, id, "turn/start", json!({"threadId": thread, "input": [{"type": "text", "text": text, "text_elements": []}]}));
+    notes.extend(until_completed(ws));
+    notes
+}
+
+#[test]
+fn a_cascade_at_tier_high_shows_the_judge_and_accepts() {
+    let f = fusion_fixture("cascade-accept", "accept", "0", None);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let notes = run_turn(&mut ws, &thread, "t1", "write the greeting");
+    let lines = commentary(&notes);
+    let all = lines.join("\n---\n");
+    assert!(lines.iter().any(|l| l.starts_with("◆ fusion·high · cascade — ") && l.contains("judge judge-bal, escalate esc-top")), "{all}");
+    assert!(lines.iter().any(|l| l == "◇ judge judge-bal: accept · 0 issues"), "{all}");
+    assert!(lines.iter().any(|l| l.starts_with("◆ fusion·high · cascade · main-fast → judge judge-bal ✓ accept")), "{all}");
+    assert!(!all.contains("◆ escalate"), "an accepted draft is not escalated: {all}");
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
+    assert_eq!(std::fs::read_to_string(f.project.join("hello.txt")).unwrap(), "hello\n");
+    // every pass is a task of the history: main, then the judge of the same chain
+    let t = tasks_json(&f);
+    let tasks = t["tasks"].as_array().unwrap();
+    let role = |x: &Value| x["runs"][0]["role"].as_str().unwrap_or("").to_string();
+    assert_eq!(tasks.iter().map(role).collect::<Vec<_>>(), ["main", "judge"]);
+    assert_eq!(tasks[0]["tier"], "high");
+    assert_eq!(tasks[0]["pattern"], "cascade");
+    assert_eq!(tasks[0]["chain_id"], tasks[1]["chain_id"]);
+    assert_eq!(tasks[1]["runs"][0]["verdict"], "accept");
+}
+
+#[test]
+fn a_rejected_draft_is_put_back_and_the_escalation_streams() {
+    let f = fusion_fixture("cascade-reject", "reject", "0", None);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let notes = run_turn(&mut ws, &thread, "t1", "write the greeting");
+    let lines = commentary(&notes);
+    let all = lines.join("\n---\n");
+    let at = |needle: &str| lines.iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle} missing in {all}"));
+    assert!(lines[at("◇ judge judge-bal")].starts_with("◇ judge judge-bal: reject · 2 issues (high)"), "{all}");
+    assert!(lines[at("◇ judge judge-bal")].contains("[high] hello.txt:1 the greeting is wrong"), "{all}");
+    assert!(at("◇ judge judge-bal") < at("rejected draft put back"));
+    assert!(at("rejected draft put back") < at("◆ escalate esc-top"));
+    assert!(lines[at("the rejected draft is kept")].contains("git restore --source"), "{all}");
+    assert!(lines[at("◆ fusion·high · cascade · main-fast")].contains("draft put back → escalated to esc-top"), "{all}");
+    // the escalation answered like a normal pass, as the final message
+    let finals: Vec<&str> = notes
+        .iter()
+        .filter(|n| n["method"] == "item/completed" && n["params"]["item"]["phase"] == "final_answer")
+        .filter_map(|n| n["params"]["item"]["text"].as_str())
+        .collect();
+    assert!(finals.last().unwrap().contains("escalated: fixed"), "{finals:?}");
+    assert_eq!(std::fs::read_to_string(f.project.join("hello.txt")).unwrap(), "better\n");
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
+    let t = tasks_json(&f);
+    let roles: Vec<String> = t["tasks"].as_array().unwrap().iter().map(|x| x["runs"][0]["role"].as_str().unwrap().to_string()).collect();
+    assert_eq!(roles, ["main", "judge", "escalate"]);
+    assert_eq!(t["tasks"][1]["runs"][0]["verdict"], "reject");
+}
+
+#[test]
+fn interrupting_during_the_review_stops_the_whole_chain() {
+    let f = fusion_fixture("cascade-interrupt", "reject", "30", None);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let (r, _) =
+        call(&mut ws, "t", "turn/start", json!({"threadId": thread, "input": [{"type": "text", "text": "write", "text_elements": []}]}));
+    let turn = r["result"]["turn"]["id"].as_str().unwrap().to_string();
+    // the main pass is over once the review header is out; the judge then sleeps
+    loop {
+        let m = read(&mut ws);
+        if m["method"] == "item/completed" && m["params"]["item"]["text"].as_str().is_some_and(|t| t.contains("◆ fusion·high · cascade — "))
+        {
+            break;
+        }
+    }
+    let t0 = Instant::now();
+    send(&mut ws, json!({"id": "int", "method": "turn/interrupt", "params": {"threadId": thread, "turnId": turn}}));
+    let n = until_completed(&mut ws);
+    assert_eq!(n.last().unwrap()["params"]["turn"]["status"], "interrupted");
+    assert!(t0.elapsed() < Duration::from_secs(15));
+    // no escalation started
+    assert!(!commentary(&n).iter().any(|l| l.contains("◆ escalate")));
 }

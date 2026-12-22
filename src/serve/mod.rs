@@ -8,10 +8,11 @@
 
 pub mod exec;
 pub mod translate;
+pub mod turn;
 pub mod ui;
 pub mod usage;
 
-use crate::adapters::{self, Event};
+use crate::adapters::Event;
 use crate::registry::{AgentKind, Config};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -562,7 +563,8 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
             send(tr.event(Event::Text(title)));
             send(tr.finish("completed", None));
         } else {
-            run_turn(&sh, &id, &mut tr, &request, &cwd, &run, &send);
+            let tr = Mutex::new(tr);
+            turn::run_turn(&sh, &id, &tr, &request, &cwd, &run, &send);
             push_rate_limits(&sh, &tx);
         }
         if let Some(t) = lock(&sh.threads).get_mut(&id) {
@@ -570,94 +572,6 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
         }
     });
     Ok(resp)
-}
-
-fn run_turn(
-    sh: &Arc<Shared>,
-    id: &str,
-    tr: &mut translate::Translator,
-    request: &str,
-    cwd: &Path,
-    run: &Arc<exec::Running>,
-    send: &dyn Fn(Vec<Value>),
-) {
-    let (model, holder) = {
-        let threads = lock(&sh.threads);
-        threads.get(id).map(|t| (t.model.clone(), t.holder)).unwrap_or((None, None))
-    };
-    let pick = exec::pick_of_model(&sh.cfg, model.as_deref())
-        .unwrap_or_else(|| exec::Pick::Tier(crate::fusion::Tier::from_config(&sh.cfg.routing)));
-    let (decision, notes) = match exec::route(&sh.cfg, cwd, request, &pick, holder) {
-        Ok(r) => r,
-        Err(e) => {
-            send(tr.say(&format!("✗ routing failed: {e}"), "commentary"));
-            send(tr.finish("failed", Some(&e)));
-            return;
-        }
-    };
-    let kind = decision.profile.agent;
-    // the route, as a commentary line above the answer
-    let line = exec::route_line(&decision);
-    // the router's notes (signals, quota remarks) are for the log, not for the conversation
-    for n in notes {
-        debug_log(sh, &format!("route note: {n}"));
-    }
-    send(tr.say(&format!("{line}\n"), "commentary"));
-    if kind == AgentKind::Acp {
-        let e = "ACP agents are not supported by miso serve yet";
-        send(tr.finish("failed", Some(e)));
-        return;
-    }
-    let level = sh.cfg.chat.permissions.clone();
-    if let Some(w) = adapters::profile_permission_warning(&sh.cfg, &decision.profile, &level) {
-        let first = lock(&sh.threads).get_mut(id).map(|t| !std::mem::replace(&mut t.warned[kind as usize], true)).unwrap_or(false);
-        if first {
-            send(tr.say(&format!("⚠ {w}"), "commentary"));
-        }
-    }
-    // TODO(fusion): review passes (cascade / critique) of the tiers high and max would run here.
-    let resume = lock(&sh.threads).get(id).and_then(|t| t.sessions[kind as usize].clone());
-    let profile = exec::headless_profile(&sh.cfg, &decision.profile);
-    let exe = sh.cfg.exe_for(&decision.profile);
-    let adapter = adapters::for_profile(&sh.cfg, &decision.profile);
-    let launch = adapters::Launch { exe: &exe, profile: &profile, prompt: request, resume: resume.as_deref() };
-    // file diffs come from git snapshots when the folder is a repository
-    if let Some(d) = exec::GitDiffer::start(cwd) {
-        tr.set_differ(Box::new(d));
-    }
-    lock(&sh.usage).agent = Some((kind, decision.profile.model.clone()));
-    let mut got_session = None;
-    let end = exec::run_agent(adapter.as_ref(), &launch, cwd, run, &mut |ev| {
-        match &ev {
-            Event::Session(s) => got_session = Some(s.clone()),
-            Event::RateLimits(w) => {
-                lock(&sh.usage).events.insert(kind as usize, w.clone());
-            }
-            Event::Result { final_text: Some(t), .. } if !tr.has_text() => send(tr.event(Event::Text(t.clone()))),
-            _ => {}
-        }
-        send(tr.event(ev));
-    });
-    if let Some(t) = lock(&sh.threads).get_mut(id) {
-        if let Some(s) = got_session {
-            t.sessions[kind as usize] = Some(s);
-        }
-        t.holder = Some(kind);
-    }
-    let (status, err) = if let Some(e) = end.spawn_error {
-        ("failed", Some(e))
-    } else if end.interrupted {
-        ("interrupted", None)
-    } else {
-        match end.result {
-            Some((false, d)) => ("failed", Some(d.unwrap_or_else(|| "the agent reported an error".into()))),
-            None if !end.exited_ok => {
-                ("failed", Some(end.stderr_tail.last().cloned().unwrap_or_else(|| "the agent exited with an error".into())))
-            }
-            _ => ("completed", None),
-        }
-    };
-    send(tr.finish(status, err.as_deref()));
 }
 
 #[cfg(test)]

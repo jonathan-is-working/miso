@@ -169,6 +169,7 @@ impl Translator {
         completed["startedAtMs"] = json!(ms);
         completed["completedAtMs"] = json!(ms);
         completed["contentTokenCount"] = json!(0);
+        self.done.push(completed.clone());
         vec![
             note("thread/status/changed", json!({"threadId": self.thread_id, "status": {"type": "active", "activeFlags": []}})),
             note("turn/started", json!({"threadId": self.thread_id, "turn": self.turn_json("inProgress", None, &[], false)})),
@@ -416,9 +417,14 @@ impl Translator {
         self.differ = d;
     }
 
-    /// Whether an assistant message was sent in this turn.
-    pub fn has_text(&self) -> bool {
-        self.last_text.is_some() || self.msg.is_some()
+    /// Closes the open message and tools without ending the turn (between two passes).
+    pub fn flush(&mut self) -> Vec<Value> {
+        let mut out = self.close_message(None);
+        let pending: Vec<String> = self.tools.keys().cloned().collect();
+        for id in pending {
+            out.extend(self.tool_end(&id, true, ""));
+        }
+        out
     }
 }
 

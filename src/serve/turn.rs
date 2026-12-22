@@ -1,0 +1,599 @@
+//! One served turn: route, the main pass (streamed to the client as items) and, at the fusion
+//! tiers high and max, the review chain of `headless::drive` (judge or critics, then escalation
+//! or revision) rendered as commentary items. Every pass is recorded in `tasks.json`.
+
+use super::translate::Translator;
+use super::{debug_log, exec, lock, Shared};
+use crate::adapters::{self, Event};
+use crate::chat::snapshot;
+use crate::fusion::orchestrator::Limits;
+use crate::fusion::{self, Pattern, Tier};
+use crate::guard;
+use crate::headless::{self, PassJson, PassResult, PassSpec, RecordCtx, Runner};
+use crate::registry::{AgentKind, Config, Profile};
+use crate::selector::Decision;
+use crate::sessions::{self, DecisionRecord, RunRecord, Status, Store, Usage};
+use serde_json::Value;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+/// Where notifications go (the connection of the client).
+pub type Out<'a> = dyn Fn(Vec<Value>) + Sync + 'a;
+
+/// What a pass left behind.
+pub struct PassOut {
+    pub status: Status,
+    pub text: String,
+    pub usage: Usage,
+    pub session: Option<String>,
+    pub model: Option<String>,
+    /// `(title, input)` of the tool calls that wrote nothing denied: what the guard reads.
+    pub tools: Vec<(String, Value)>,
+    pub error: Option<String>,
+    pub blockers: Vec<String>,
+    pub duration_ms: u64,
+}
+
+/// Runs one agent to its end; `on_event` sees every event first-hand (the translator).
+pub fn run_pass(
+    cfg: &Config,
+    profile: &Profile,
+    prompt: &str,
+    resume: Option<&str>,
+    cwd: &Path,
+    run: &exec::Running,
+    on_event: &mut dyn FnMut(&Event),
+) -> PassOut {
+    let started = std::time::Instant::now();
+    let exe = cfg.exe_for(profile);
+    let adapter = adapters::for_profile(cfg, profile);
+    let launch = adapters::Launch { exe: &exe, profile, prompt, resume };
+    let (mut text, mut deltas, mut usage) = (None::<String>, String::new(), Usage::default());
+    let (mut session, mut model, mut blockers) = (None, None, vec![]);
+    let mut tools: Vec<(String, Value)> = vec![];
+    let mut ids: Vec<(String, usize)> = vec![];
+    let add = |a: Option<u64>, b: Option<u64>| match (a, b) {
+        (None, None) => None,
+        (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+    };
+    let end = exec::run_agent(adapter.as_ref(), &launch, cwd, run, &mut |ev| {
+        match &ev {
+            Event::Text(t) => text = Some(t.clone()),
+            Event::TextDelta(d) => deltas.push_str(d),
+            Event::Session(s) => session = session.take().or(Some(s.clone())),
+            Event::Model(m) => model = Some(m.clone()),
+            Event::Tool(t) => tools.push((t.clone(), Value::Null)),
+            Event::ToolCall { id, title, input } => {
+                ids.push((id.clone(), tools.len()));
+                tools.push((title.clone(), input.clone()));
+            }
+            // a call the stream says failed (a denied write) wrote nothing: it names no file
+            Event::ToolResult { ok: false, id, .. } => {
+                if let Some(i) = ids.iter().find(|(t, _)| t == id).map(|(_, i)| *i) {
+                    tools[i].0.clear();
+                }
+            }
+            Event::Blocked(b) => blockers.push(b.clone()),
+            Event::Usage { input_tokens, output_tokens, cost_usd } => {
+                usage.input_tokens = add(usage.input_tokens, *input_tokens);
+                usage.output_tokens = add(usage.output_tokens, *output_tokens);
+                if let Some(c) = cost_usd {
+                    usage.cost_usd = Some(usage.cost_usd.unwrap_or(0.0) + c);
+                }
+            }
+            Event::Result { final_text: Some(t), .. } if text.is_none() => text = Some(t.clone()),
+            _ => {}
+        }
+        on_event(&ev);
+    });
+    tools.retain(|(t, _)| !t.is_empty());
+    let (status, error) = if let Some(e) = end.spawn_error {
+        (Status::Failed, Some(e))
+    } else if end.interrupted {
+        (Status::Interrupted, None)
+    } else {
+        match end.result {
+            Some((false, d)) => (Status::Failed, Some(d.unwrap_or_else(|| "the agent reported an error".into()))),
+            None if !end.exited_ok => {
+                (Status::Failed, Some(end.stderr_tail.last().cloned().unwrap_or_else(|| "the agent exited with an error".into())))
+            }
+            _ => (Status::Finished, None),
+        }
+    };
+    PassOut {
+        status,
+        text: text.unwrap_or(deltas).trim().to_string(),
+        usage,
+        session,
+        model,
+        tools,
+        error,
+        blockers,
+        duration_ms: started.elapsed().as_millis() as u64,
+    }
+}
+
+fn turn_status(s: Status) -> &'static str {
+    match s {
+        Status::Interrupted => "interrupted",
+        Status::Failed => "failed",
+        _ => "completed",
+    }
+}
+
+/// The agent with the arguments of a read-only review pass.
+fn review_profile(p: &Profile) -> Profile {
+    let mut profile = p.clone();
+    profile.extra_args.extend(adapters::headless_permission_args(p.agent, adapters::REVIEW));
+    profile
+}
+
+/// The text of a verdict line for a reviewer: `◇ judge codex-default: revise · 2 issues (high)`.
+pub fn verdict_line(role: &str, who: &str, p: &PassJson) -> String {
+    if p.status == "failed" || p.status == "interrupted" {
+        return format!("◇ {role} {who}: failed");
+    }
+    match p.verdict.as_deref() {
+        Some("unknown") | None => format!("◇ {role} {who}: no structured verdict"),
+        Some(v) => {
+            let n = p.issues.len();
+            let top = p.issues.iter().map(|i| i.severity).max().map(|s| format!(" ({s})")).unwrap_or_default();
+            format!("◇ {role} {who}: {v} · {n} issue{}{top}", if n == 1 { "" } else { "s" })
+        }
+    }
+}
+
+/// The issues a reviewer listed, one per line.
+pub fn issue_lines(p: &PassJson) -> String {
+    p.issues
+        .iter()
+        .map(|i| {
+            let at = match (&i.file, i.line) {
+                (Some(f), Some(l)) => format!(" {f}:{l}"),
+                (Some(f), None) => format!(" {f}"),
+                _ => String::new(),
+            };
+            format!("  - [{}]{at} {}", i.severity, adapters::short(&i.message, 200))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// One line for a reviewed turn, like the chat's: `◆ fusion·high · cascade · a → judge b ✓ accept`.
+pub fn fusion_summary(tier: Tier, pattern: Pattern, main: &str, passes: &[PassJson], put_back: bool) -> String {
+    let short = |p: &PassJson| -> String {
+        if p.status == "failed" || p.status == "interrupted" {
+            return "failed".into();
+        }
+        match p.verdict.as_deref() {
+            Some("accept") => "✓ accept".into(),
+            Some(v @ ("revise" | "reject")) => format!("{v} ({} issue{})", p.issues.len(), if p.issues.len() == 1 { "" } else { "s" }),
+            _ => "no verdict".into(),
+        }
+    };
+    let mut out = format!("◆ fusion·{tier} · {pattern} · {main}");
+    let critics: Vec<String> = passes.iter().filter(|p| p.role == "critic").map(|p| format!("{} {}", p.profile, short(p))).collect();
+    let mut critics_done = false;
+    for p in passes {
+        match p.role.as_str() {
+            "judge" => out.push_str(&format!(" → judge {} {}", p.profile, short(p))),
+            "critic" if !critics_done => {
+                critics_done = true;
+                out.push_str(&format!(" → critic{} {}", if critics.len() == 1 { "" } else { "s" }, critics.join(", ")));
+            }
+            "escalate" => {
+                if put_back {
+                    out.push_str(" → draft put back");
+                }
+                out.push_str(&format!(" → escalated to {}{}", p.profile, if p.status == "failed" { " (failed)" } else { "" }));
+            }
+            "revise" => out.push_str(&format!(" → revised by {}{}", p.profile, if p.status == "failed" { " (failed)" } else { "" })),
+            _ => {}
+        }
+    }
+    if passes.is_empty() {
+        out.push_str(" → review skipped");
+    } else if put_back && !passes.iter().any(|p| p.role == "escalate") {
+        out.push_str(" → draft put back");
+    }
+    out
+}
+
+/// The passes after the main one, as the client sees them: the writing passes stream like a
+/// normal pass under a header, the reviewers only leave their verdict.
+struct ServeRunner<'a> {
+    sh: &'a Arc<Shared>,
+    thread: &'a str,
+    cwd: &'a Path,
+    run: &'a Arc<exec::Running>,
+    tr: &'a Mutex<Translator>,
+    send: &'a Out<'a>,
+    rec: RecordCtx<'a>,
+    draft_start: &'a str,
+    draft_end: &'a str,
+}
+
+impl ServeRunner<'_> {
+    fn say(&self, text: &str) {
+        let v = lock(self.tr).say(text, "commentary");
+        (self.send)(v);
+    }
+}
+
+impl Runner for ServeRunner<'_> {
+    fn run(&self, spec: &PassSpec) -> PassResult {
+        let cfg = &self.sh.cfg;
+        let who = &spec.profile.id;
+        if spec.profile.agent == AgentKind::Acp {
+            let mut r = PassResult::new(Status::Failed, "");
+            r.error = Some("ACP agents are not supported by miso serve yet".into());
+            return r;
+        }
+        let before = if spec.read_only { snapshot::take(self.cwd).ok() } else { None };
+        if spec.read_only && before.is_none() {
+            let mut r = PassResult::new(Status::Failed, "");
+            r.error = Some("no snapshot to check the read-only pass against".into());
+            r.unchecked = true;
+            return r;
+        }
+        let profile = if spec.read_only { review_profile(&spec.profile) } else { exec::headless_profile(cfg, &spec.profile) };
+        if !spec.read_only {
+            self.say(&format!("◆ {} {who}", headless::word(spec.role)));
+        }
+        let mut seen_text = false;
+        let out = run_pass(cfg, &profile, &spec.prompt, spec.resume.as_deref(), self.cwd, self.run, &mut |ev| {
+            if spec.read_only {
+                return;
+            }
+            seen_text |= matches!(ev, Event::Text(_) | Event::TextDelta(_));
+            match ev {
+                Event::Result { final_text: Some(t), .. } if !seen_text => (self.send)(lock(self.tr).event(Event::Text(t.clone()))),
+                Event::Session(_) | Event::RateLimits(_) => {}
+                ev => (self.send)(lock(self.tr).event(ev.clone())),
+            }
+            if let Event::RateLimits(w) = ev {
+                lock(&self.sh.usage).events.insert(spec.profile.agent as usize, w.clone());
+            }
+        });
+        if !spec.read_only {
+            (self.send)(lock(self.tr).flush());
+            if let Some(s) = &out.session {
+                if let Some(t) = lock(&self.sh.threads).get_mut(self.thread) {
+                    t.sessions[spec.profile.agent as usize] = Some(s.clone());
+                }
+            }
+        }
+        let mut r = PassResult::new(out.status, &out.text);
+        r.usage = out.usage.clone();
+        r.duration_ms = out.duration_ms;
+        r.session = out.session.clone();
+        r.error = out.error.clone();
+        r.model = out.model.clone();
+        r.blockers = out.blockers.clone();
+        if let Some(b) = before {
+            match guard::guard_check(self.cwd, &b, &out.tools) {
+                Ok(g) => {
+                    r.wrote_in_review = !g.reverted.is_empty() || !g.kept.is_empty();
+                    r.notes = headless::guard_notes(who, &g);
+                }
+                Err(e) => {
+                    r.unchecked = true;
+                    r.notes = vec![format!("⚠ the tree could not be checked after {who}'s review: {e}")];
+                }
+            }
+        }
+        r
+    }
+
+    fn restore(&self) -> Result<usize, String> {
+        snapshot::keep_draft(self.cwd, self.draft_start, self.draft_end);
+        let n = snapshot::restore_turn(self.cwd, self.draft_start, self.draft_end, false).map(|u| u.files.len())?;
+        self.say(&format!("↩ rejected draft put back ({n} file(s))"));
+        Ok(n)
+    }
+
+    fn interrupted(&self) -> bool {
+        self.run.interrupt.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn recorded(&self, spec: &PassSpec, res: &PassResult, pass: &PassJson) {
+        headless::record_pass(&self.rec, spec, res, pass);
+        if spec.read_only {
+            let mut text = verdict_line(&pass.role, &pass.profile, pass);
+            let issues = issue_lines(pass);
+            if !issues.is_empty() {
+                text.push('\n');
+                text.push_str(&issues);
+            }
+            self.say(&text);
+        }
+    }
+}
+
+/// The main pass of the turn is recorded as a task of its own.
+fn record_main(project: &str, decision: &Decision, tier: Tier, request: &str, out: &PassOut) -> Option<String> {
+    let mut store = Store::open(&sessions::default_dir()).ok()?;
+    let rec = DecisionRecord {
+        source: decision.source.clone(),
+        reason: decision.reason.clone(),
+        selector_usage: decision.selector_usage.clone(),
+        selector_called: decision.selector_called,
+    };
+    let id = store.create_task(project, decision.profile.clone(), rec);
+    if let Some(t) = store.task_mut(&id) {
+        t.tier = Some(tier.to_string());
+        t.pattern = Some("single".into());
+        t.kind = Some(fusion::signals::signals(request, 0).kind.to_string());
+        t.class_rule = decision.class_rule.clone();
+        t.native_session_id = out.session.clone();
+        t.status = out.status;
+        t.runs.push(RunRecord {
+            kind: "run".into(),
+            started_at: sessions::now().saturating_sub(out.duration_ms / 1000),
+            duration_ms: out.duration_ms,
+            status: out.status,
+            exit_code: None,
+            usage: out.usage.clone(),
+            summary: Some(adapters::short(out.text.trim(), 300)).filter(|s| !s.is_empty()),
+            blockers: out.blockers.clone(),
+            error: out.error.clone(),
+            model: out.model.clone(),
+            role: Some("main".into()),
+            verdict: None,
+            issues: None,
+            wrote_during_review: false,
+        });
+    }
+    store.save().ok()?;
+    Some(id)
+}
+
+pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &str, cwd: &Path, run: &Arc<exec::Running>, send: &Out<'_>) {
+    let say = |text: &str| send(lock(tr).say(text, "commentary"));
+    let finish = |status: &str, err: Option<&str>| send(lock(tr).finish(status, err));
+    let (model, holder) = {
+        let threads = lock(&sh.threads);
+        threads.get(id).map(|t| (t.model.clone(), t.holder)).unwrap_or((None, None))
+    };
+    let pick = exec::pick_of_model(&sh.cfg, model.as_deref()).unwrap_or_else(|| exec::Pick::Tier(Tier::from_config(&sh.cfg.routing)));
+    let (decision, notes) = match exec::route(&sh.cfg, cwd, request, &pick, holder) {
+        Ok(r) => r,
+        Err(e) => {
+            say(&format!("✗ routing failed: {e}"));
+            finish("failed", Some(&e));
+            return;
+        }
+    };
+    let kind = decision.profile.agent;
+    // the route, as a commentary line above the answer
+    say(&format!("{}\n", exec::route_line(&decision)));
+    // the router's notes (signals, quota remarks) are for the log, not for the conversation
+    for n in notes {
+        debug_log(sh, &format!("route note: {n}"));
+    }
+    if kind == AgentKind::Acp {
+        finish("failed", Some("ACP agents are not supported by miso serve yet"));
+        return;
+    }
+    let level = sh.cfg.chat.permissions.clone();
+    if let Some(w) = adapters::profile_permission_warning(&sh.cfg, &decision.profile, &level) {
+        let first = lock(&sh.threads).get_mut(id).map(|t| !std::mem::replace(&mut t.warned[kind as usize], true)).unwrap_or(false);
+        if first {
+            say(&format!("⚠ {w}"));
+        }
+    }
+    // the tier of the turn: the model picker's, else the configured one; a profile picked by hand is a single pass
+    let tier = match &pick {
+        exec::Pick::Tier(t) => Some(*t),
+        exec::Pick::Profile(_) => None,
+    };
+    let fusion_tier = tier.filter(|t| matches!(t, Tier::High | Tier::Max));
+    let project = cwd.display().to_string();
+    // the tree before the main pass: what it wrote is read from here
+    let in_git = snapshot::root(cwd).is_some();
+    let start = if in_git { snapshot::take(cwd).ok() } else { None };
+    if in_git {
+        if let Some(d) = exec::GitDiffer::start(cwd) {
+            lock(tr).set_differ(Box::new(d));
+        }
+    }
+    let resume = lock(&sh.threads).get(id).and_then(|t| t.sessions[kind as usize].clone());
+    let profile = exec::headless_profile(&sh.cfg, &decision.profile);
+    lock(&sh.usage).agent = Some((kind, decision.profile.model.clone()));
+    let mut seen_text = false;
+    let main = run_pass(&sh.cfg, &profile, request, resume.as_deref(), cwd, run, &mut |ev| {
+        seen_text |= matches!(ev, Event::Text(_) | Event::TextDelta(_));
+        match ev {
+            Event::Result { final_text: Some(t), .. } if !seen_text => send(lock(tr).event(Event::Text(t.clone()))),
+            Event::RateLimits(w) => {
+                lock(&sh.usage).events.insert(kind as usize, w.clone());
+            }
+            ev => send(lock(tr).event(ev.clone())),
+        }
+    });
+    if let Some(t) = lock(&sh.threads).get_mut(id) {
+        if let Some(s) = &main.session {
+            t.sessions[kind as usize] = Some(s.clone());
+        }
+        t.holder = Some(kind);
+    }
+    let task_id = record_main(&project, &decision, tier.unwrap_or(Tier::from_config(&sh.cfg.routing)), request, &main);
+    let mut status = turn_status(main.status);
+    let mut err = main.error.clone();
+    if let (Some(t), Status::Finished, false) = (fusion_tier, main.status, run.interrupt.load(std::sync::atomic::Ordering::SeqCst)) {
+        match &start {
+            None => say("◆ review skipped: not a git repository, nothing to read the change from"),
+            Some(start) => {
+                let r = review(sh, id, tr, request, cwd, run, send, &decision, t, start, &main, task_id.as_deref(), &project);
+                if r.interrupted {
+                    status = "interrupted";
+                    err = None;
+                }
+            }
+        }
+    }
+    finish(status, err.as_deref());
+}
+
+struct Reviewed {
+    interrupted: bool,
+}
+
+/// The review of a turn that finished at a fusion tier.
+#[allow(clippy::too_many_arguments)]
+fn review(
+    sh: &Arc<Shared>,
+    thread: &str,
+    tr: &Mutex<Translator>,
+    request: &str,
+    cwd: &Path,
+    run: &Arc<exec::Running>,
+    send: &Out<'_>,
+    decision: &Decision,
+    tier: Tier,
+    start: &str,
+    main: &PassOut,
+    task_id: Option<&str>,
+    project: &str,
+) -> Reviewed {
+    let cfg = &sh.cfg;
+    let say = |text: &str| send(lock(tr).say(text, "commentary"));
+    let end = match snapshot::take(cwd) {
+        Ok(e) => e,
+        Err(e) => {
+            say(&format!("◆ review skipped: no snapshot of the result ({})", adapters::short(&e, 200)));
+            return Reviewed { interrupted: false };
+        }
+    };
+    let learned = if cfg.routing.learn { crate::load_learned() } else { None };
+    let plan = match headless::plan_review(cfg, cwd, tier, request, decision, start, &end, learned.as_ref()) {
+        Ok(p) => p,
+        Err(e) => {
+            say(&format!("◆ review skipped: {}", adapters::short(&e, 200)));
+            return Reviewed { interrupted: false };
+        }
+    };
+    let who = |p: &Option<Profile>| p.as_ref().map_or("none".to_string(), |p| p.id.clone());
+    let roles_text = match plan.pattern {
+        Pattern::Cascade => format!(" · judge {}, escalate {}", who(&plan.team.judge), who(&plan.team.escalate)),
+        Pattern::Critique => format!(" · critics {}", plan.team.critics.iter().map(|p| p.id.as_str()).collect::<Vec<_>>().join(", ")),
+        Pattern::Single => String::new(),
+    };
+    say(&format!("◆ {} · {} — {}{roles_text}", tier.label(), plan.pattern, plan.reason));
+    let (rule, fallback, skipped) = (plan.rule.clone(), plan.fallback.clone(), plan.skipped_reviewers.clone());
+    if let Some(tid) = task_id {
+        Store::annotate(&sessions::default_dir(), tid, |t| {
+            t.pattern_rule = Some(rule);
+            t.fallback = fallback;
+            t.skipped_reviewers = skipped;
+        });
+    }
+    if plan.pattern == Pattern::Single {
+        return Reviewed { interrupted: false };
+    }
+    let chain_id = crate::chat::store::new_id();
+    if let Some(tid) = task_id {
+        let (pattern, cid) = (plan.pattern.to_string(), chain_id.clone());
+        Store::annotate(&sessions::default_dir(), tid, |t| {
+            t.pattern = Some(pattern);
+            t.chain_id = Some(cid);
+        });
+    }
+    let kind = fusion::signals::signals(request, 0).kind.to_string();
+    let runner = ServeRunner {
+        sh,
+        thread,
+        cwd,
+        run,
+        tr,
+        send,
+        rec: RecordCtx { project, tier, pattern: plan.pattern, chain_id: &chain_id, kind: &kind },
+        draft_start: start,
+        draft_end: &end,
+    };
+    let ctx = headless::Ctx {
+        task: request,
+        diff: &plan.diff,
+        stat: &plan.stat,
+        diff_chars: cfg.routing.review_diff_chars,
+        limits: Limits { max_passes: cfg.routing.max_passes_for(tier), review_rounds: cfg.routing.review_rounds },
+        parallel_critics: cfg.routing.parallel_critics,
+        main_session: main.session.clone(),
+    };
+    let driven = headless::drive(plan.pattern, &plan.team, &decision.profile, &ctx, &runner);
+    // the put-back was said when it happened
+    for n in driven.notes.iter().filter(|n| !n.starts_with("rejected draft put back")) {
+        say(&format!("◆ {n}"));
+    }
+    if driven.restored {
+        let files: Vec<String> = snapshot::files_between(cwd, start, &end)
+            .map(|f| f.into_iter().filter(|(s, _)| *s != 'D').map(|(_, p)| p).collect())
+            .unwrap_or_default();
+        let d = headless::DraftSnapshot { start: start.to_string(), end: end.clone(), files };
+        say(&format!("↩ the rejected draft is kept; {}", d.recovery_text()));
+    }
+    if driven.unresolved && !driven.interrupted {
+        say("◆ actionable issues remain after the review");
+    }
+    let mut passes = vec![];
+    passes.extend(driven.passes.iter().cloned());
+    say(&fusion_summary(tier, plan.pattern, &decision.profile.id, &passes, driven.restored));
+    Reviewed { interrupted: driven.interrupted || run.interrupt.load(std::sync::atomic::Ordering::SeqCst) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fusion::verdict::{Issue, Severity};
+
+    fn pass(role: &str, who: &str, status: &str, verdict: Option<&str>, issues: Vec<Issue>) -> PassJson {
+        PassJson {
+            role: role.into(),
+            profile: who.into(),
+            status: status.into(),
+            verdict: verdict.map(String::from),
+            issues,
+            usage: Usage::default(),
+            duration_ms: 0,
+        }
+    }
+
+    fn issue(sev: Severity, file: &str, msg: &str) -> Issue {
+        Issue { severity: sev, file: Some(file.into()), line: Some(3), message: msg.into() }
+    }
+
+    #[test]
+    fn verdict_lines_name_the_reviewer_the_verdict_and_the_worst_severity() {
+        let p = pass(
+            "judge",
+            "codex-default",
+            "finished",
+            Some("revise"),
+            vec![issue(Severity::Medium, "a.rs", "x"), issue(Severity::High, "b.rs", "y")],
+        );
+        assert_eq!(verdict_line("judge", "codex-default", &p), "◇ judge codex-default: revise · 2 issues (high)");
+        let ok = pass("judge", "j", "finished", Some("accept"), vec![]);
+        assert_eq!(verdict_line("judge", "j", &ok), "◇ judge j: accept · 0 issues");
+        assert!(verdict_line("critic", "c", &pass("critic", "c", "failed", None, vec![])).ends_with("failed"));
+        assert!(issue_lines(&p).contains("- [high] b.rs:3 y"));
+    }
+
+    #[test]
+    fn the_summary_follows_the_chat_wording() {
+        let reject = pass("judge", "claude-sonnet", "finished", Some("reject"), vec![issue(Severity::High, "a", "m")]);
+        let esc = pass("escalate", "claude-opus", "finished", None, vec![]);
+        assert_eq!(
+            fusion_summary(Tier::High, Pattern::Cascade, "codex-mini", &[reject, esc], true),
+            "◆ fusion·high · cascade · codex-mini → judge claude-sonnet reject (1 issue) → draft put back → escalated to claude-opus"
+        );
+        let acc = pass("judge", "j", "finished", Some("accept"), vec![]);
+        assert_eq!(fusion_summary(Tier::Max, Pattern::Cascade, "m", &[acc], false), "◆ fusion·max · cascade · m → judge j ✓ accept");
+        let c1 = pass("critic", "a", "finished", Some("accept"), vec![]);
+        let c2 = pass("critic", "b", "finished", Some("revise"), vec![issue(Severity::Low, "f", "m")]);
+        let rev = pass("revise", "m", "finished", None, vec![]);
+        assert_eq!(
+            fusion_summary(Tier::Max, Pattern::Critique, "m", &[c1, c2, rev], false),
+            "◆ fusion·max · critique · m → critics a ✓ accept, b revise (1 issue) → revised by m"
+        );
+    }
+}
