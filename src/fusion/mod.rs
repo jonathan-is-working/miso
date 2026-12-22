@@ -4,6 +4,7 @@ pub mod failover;
 pub mod failure;
 pub mod health;
 pub mod policy;
+pub mod prompts;
 pub mod signals;
 pub mod verdict;
 
