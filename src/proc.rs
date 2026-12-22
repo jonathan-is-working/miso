@@ -60,6 +60,7 @@ pub fn run_with_timeout(cmd: &mut Command, stdin: Option<&str>, timeout: Duratio
     cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.process_group(0);
     let mut child = cmd.spawn()?;
+    let pid = child.id();
     let (dtx, drx) = mpsc::channel();
     let out = drain(child.stdout.take().expect("piped"), dtx.clone());
     let err = drain(child.stderr.take().expect("piped"), dtx);
@@ -76,19 +77,30 @@ pub fn run_with_timeout(cmd: &mut Command, stdin: Option<&str>, timeout: Duratio
             Ok(Some(st)) => break (Some(st), false),
             Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(20)),
             _ => {
-                kill_group(child.id());
+                kill_group(pid);
                 let _ = child.kill();
                 let _ = child.wait();
                 break (None, true);
             }
         }
     };
-    // wait for both readers, but not forever: a grandchild may hold the pipes open
+    // wait for both readers, but not forever: a grandchild may hold the pipes open. When the
+    // grace expires it is killed with the rest of the group, which also unblocks the readers
+    // and a stdin writer stuck on a full pipe.
     let deadline = Instant::now() + DRAIN_GRACE;
-    for _ in 0..2 {
+    let mut open = 2;
+    while open > 0 {
         let left = deadline.saturating_duration_since(Instant::now());
         if drx.recv_timeout(left).is_err() {
             break;
+        }
+        open -= 1;
+    }
+    if open > 0 {
+        kill_group(pid);
+        // the readers see EOF now; take what they had left
+        while open > 0 && drx.recv_timeout(Duration::from_millis(500)).is_ok() {
+            open -= 1;
         }
     }
     Ok(Output { status, stdout: text(&out), stderr: text(&err), timed_out })
@@ -146,5 +158,22 @@ mod tests {
     #[test]
     fn missing_executable_is_an_error() {
         assert!(run_with_timeout(&mut Command::new("/nonexistent/x"), None, Duration::from_secs(1)).is_err());
+    }
+
+    #[test]
+    fn a_surviving_grandchild_holding_the_pipe_is_killed_after_the_grace() {
+        let marker = std::env::temp_dir().join(format!("sr-proc-gc-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        // the grandchild would create the marker after 3 s if it survived
+        let script = format!("(sleep 3; touch {}) & exit 0", marker.display());
+        let o = run_with_timeout(&mut sh(&script), None, Duration::from_secs(10)).unwrap();
+        assert!(o.success());
+        std::thread::sleep(Duration::from_millis(3500));
+        assert!(!marker.exists(), "the grandchild survived");
+        // a stdin writer on a child that never reads cannot hang us either
+        let big = "z".repeat(1_000_000);
+        let t = Instant::now();
+        let o = run_with_timeout(&mut sh("(sleep 20 &) ; exit 0"), Some(&big), Duration::from_secs(10)).unwrap();
+        assert!(o.success() && t.elapsed() < Duration::from_secs(6));
     }
 }
