@@ -85,6 +85,7 @@ impl Chat {
     }
 
     pub(super) fn send(&mut self, env: &Env, msg: String, skill: Option<Skill>) {
+        self.cancel_undo_wait("a new message was sent");
         let once = self.oneshot.take().unwrap_or_default();
         let images = std::mem::take(&mut self.images);
         let shown = match &skill {
@@ -503,6 +504,7 @@ impl Chat {
                 self.created_at = sessions::now();
                 self.title = None;
                 self.redo.clear();
+                self.undo_wait = None;
                 self.undo_note = false;
                 self.note_changes_left();
                 self.set_work(env, None);
@@ -874,7 +876,7 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
             snapshot::UndoPlan::Refuse(why) => return self.info(vec![Line::styled(format!("  /undo: {why}"), warn)]),
             snapshot::UndoPlan::Wait => {
                 // no freeze: the undo runs when the snapshot arrives (`Msg::EndSnap`)
-                self.undo_wait = Some(all);
+                self.undo_wait = Some(UndoWait { entry: i, snap: snap.clone(), all });
                 self.flash = Some(("/undo: waiting for the end-of-turn snapshot…".into(), false));
                 return;
             }
@@ -934,6 +936,13 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
                 self.persist(env);
             }
             Err(e) => self.info(vec![Line::styled(format!("  /undo failed: {e}"), warn)]),
+        }
+    }
+
+    /// Drop an `/undo` still waiting for an end snapshot, telling the user.
+    pub(super) fn cancel_undo_wait(&mut self, why: &str) {
+        if self.undo_wait.take().is_some() {
+            self.flash = Some((format!("undo cancelled: {why}; run /undo again"), true));
         }
     }
 

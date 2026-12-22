@@ -47,8 +47,15 @@ impl Chat {
                     rep.snap_end = end;
                     self.persist(env);
                     // an /undo was waiting for this snapshot
-                    if let Some(all) = self.undo_wait.take() {
-                        self.undo(env, all);
+                    if let Some(w) = self.undo_wait.clone() {
+                        match w.on_end_snap(entry, &before, self.busy()) {
+                            WaitVerdict::Keep => {}
+                            WaitVerdict::Run => {
+                                self.undo_wait = None;
+                                self.undo(env, w.all);
+                            }
+                            WaitVerdict::Cancel => self.cancel_undo_wait("a turn started meanwhile"),
+                        }
                     }
                 }
             }

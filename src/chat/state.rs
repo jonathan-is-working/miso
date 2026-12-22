@@ -371,7 +371,7 @@ pub(super) struct Chat {
     /// The files were put back with `/undo`: the next agent is told.
     pub(super) undo_note: bool,
     /// `/undo` asked while the end snapshot was being taken: (all), run when it arrives.
-    pub(super) undo_wait: Option<bool>,
+    pub(super) undo_wait: Option<UndoWait>,
     /// Title given with `/rename`.
     pub(super) title: Option<String>,
     /// More directories the agents may work in (`/add-dir`).
@@ -498,3 +498,47 @@ pub(super) enum Act {
 }
 
 // ───────────────────────── terminal ─────────────────────────
+
+/// An `/undo` waiting for the end snapshot of one turn.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct UndoWait {
+    pub(super) entry: usize,
+    /// The turn's start snapshot, which identifies it.
+    pub(super) snap: String,
+    pub(super) all: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum WaitVerdict {
+    /// Not the awaited snapshot: keep waiting.
+    Keep,
+    /// The awaited snapshot arrived and nothing else is running: undo now.
+    Run,
+    /// The awaited snapshot arrived but a turn started meanwhile: drop the undo.
+    Cancel,
+}
+
+impl UndoWait {
+    /// What to do when the end snapshot of (`entry`, start snapshot `snap`) arrives.
+    pub(super) fn on_end_snap(&self, entry: usize, snap: &str, busy: bool) -> WaitVerdict {
+        match (self.entry == entry && self.snap == snap, busy) {
+            (false, _) => WaitVerdict::Keep,
+            (true, false) => WaitVerdict::Run,
+            (true, true) => WaitVerdict::Cancel,
+        }
+    }
+}
+
+#[cfg(test)]
+mod undo_wait_tests {
+    use super::*;
+
+    #[test]
+    fn undo_wait_fires_only_for_its_turn_and_when_idle() {
+        let w = UndoWait { entry: 3, snap: "abc".into(), all: false };
+        assert_eq!(w.on_end_snap(3, "abc", false), WaitVerdict::Run);
+        assert_eq!(w.on_end_snap(3, "abc", true), WaitVerdict::Cancel);
+        assert_eq!(w.on_end_snap(2, "abc", false), WaitVerdict::Keep);
+        assert_eq!(w.on_end_snap(3, "other", false), WaitVerdict::Keep, "a new conversation reusing the index");
+    }
+}
