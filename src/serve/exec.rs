@@ -252,14 +252,30 @@ pub fn route_line(d: &Decision) -> String {
 
 /// Routes `request`: an explicit profile is a manual choice, otherwise the tier decides. The
 /// agent holding the thread is preferred while it has quota (its native session has the memory).
-pub fn route(cfg: &Config, cwd: &Path, request: &str, pick: &Pick, holder: Option<AgentKind>) -> Result<(Decision, Vec<String>), String> {
+pub fn route(
+    cfg: &Config,
+    cwd: &Path,
+    request: &str,
+    pick: &Pick,
+    effort: Option<&str>,
+    holder: Option<AgentKind>,
+) -> Result<(Decision, Vec<String>), String> {
     let (manual, tier) = match pick {
         Pick::Profile(id) => (ManualChoice { profile: Some(id.clone()), ..Default::default() }, fusion::Tier::from_config(&cfg.routing)),
         Pick::Tier(t) => (ManualChoice::default(), *t),
-        Pick::Native(agent, model) => (
-            ManualChoice { agent: Some(agent.clone()), model: Some(model.clone()), ..Default::default() },
-            fusion::Tier::from_config(&cfg.routing),
-        ),
+        Pick::Native(agent, model) => {
+            let effort = effort.filter(|e| !e.is_empty());
+            // agy takes the level inside the model id and refuses `--effort` next to a model
+            let (model, effort) = if AgentKind::parse(agent) == Some(AgentKind::Antigravity) {
+                (super::models::agy_with_effort(model, effort), None)
+            } else {
+                (model.clone(), effort.map(String::from))
+            };
+            (
+                ManualChoice { agent: Some(agent.clone()), model: Some(model), effort, ..Default::default() },
+                fusion::Tier::from_config(&cfg.routing),
+            )
+        }
     };
     let prefer = holder.filter(|_| cfg.chat.sticky && !manual.is_set()).map(|agent| crate::Prefer {
         agent,

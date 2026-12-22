@@ -8,6 +8,7 @@
 
 pub mod exec;
 pub mod history;
+pub mod models;
 pub mod translate;
 pub mod turn;
 pub mod ui;
@@ -38,6 +39,8 @@ struct Thread {
     cwd: PathBuf,
     /// Last model id the client chose (`miso-high`, a profile id...).
     model: Option<String>,
+    /// Reasoning level the client chose with it (not kept on disk: the client sends it every turn).
+    effort: Option<String>,
     /// The hidden helper thread that only asks for a title.
     title_helper: bool,
     /// Native session id per agent, so that a follow-up resumes.
@@ -79,6 +82,7 @@ impl Thread {
         Thread {
             cwd: PathBuf::from(s.cwd),
             model: s.model,
+            effort: None,
             title_helper: false,
             sessions,
             holder: s.holder,
@@ -397,43 +401,8 @@ fn default_model(sh: &Shared) -> String {
 }
 
 pub fn model_list(cfg: &Config, default: &str) -> Value {
-    let entry = |id: &str, name: &str, desc: &str, effort: &str| {
-        json!({
-            "id": id, "model": id, "displayName": name, "description": desc, "hidden": false,
-            "defaultReasoningEffort": effort,
-            "supportedReasoningEfforts": [
-                {"reasoningEffort": "low", "description": "Fast"},
-                {"reasoningEffort": "medium", "description": "Balanced"},
-                {"reasoningEffort": "high", "description": "Thorough"},
-            ],
-            "inputModalities": ["text"], "supportsPersonality": false, "additionalSpeedTiers": [], "serviceTiers": [],
-            "isDefault": id == default,
-            "upgrade": null, "upgradeInfo": null, "availabilityNux": null, "modelSpecialty": null, "multiAgentVersion": null,
-        })
-    };
-    let mut data = vec![
-        entry("miso-standard", "miso · standard", "Miso picks the agent; one pass", "medium"),
-        entry("miso-high", "miso · high", "Miso picks a stronger agent", "high"),
-        entry("miso-max", "miso · max", "Miso picks the strongest agent", "high"),
-        entry("miso-eco", "miso · eco", "Quota-saving routing", "low"),
-    ];
-    for p in cfg.profiles.iter().filter(|p| p.enabled) {
-        let effort = p.effort.as_deref().filter(|e| ["low", "medium", "high"].contains(e)).unwrap_or("medium");
-        data.push(entry(&p.id, &p.id, &format!("Manual: {}", p.label()), effort));
-    }
-    if cfg.routing.catalog != "off" {
-        for m in crate::catalog::load(cfg, false).models.iter().filter(|m| m.acp.is_none()) {
-            let id = format!("{}:{}", m.agent, m.id);
-            let efforts: Vec<Value> = m.efforts.iter().map(|e| json!({"reasoningEffort": e, "description": e})).collect();
-            let mut v = entry(&id, &m.label, &m.description, m.default_effort.as_deref().unwrap_or("medium"));
-            v["hidden"] = json!(m.legacy);
-            if !efforts.is_empty() {
-                v["supportedReasoningEfforts"] = json!(efforts);
-            }
-            data.push(v);
-        }
-    }
-    json!({"data": data, "nextCursor": null})
+    let cat = (cfg.routing.catalog != "off").then(|| crate::catalog::load(cfg, false));
+    models::entries(cfg, default, cat.as_ref())
 }
 
 fn config_json(sh: &Shared, cwd: Option<&str>) -> Value {
@@ -595,6 +564,7 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
             let t = Thread {
                 cwd,
                 model: p["model"].as_str().map(String::from),
+                effort: None,
                 title_helper: p["threadSource"] == "thread_title",
                 sessions: Default::default(),
                 holder: None,
@@ -930,6 +900,9 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
         if let Some(m) = p["model"].as_str() {
             t.model = Some(m.to_string());
         }
+        if let Some(e) = p["effort"].as_str() {
+            t.effort = Some(e.to_string());
+        }
         t.running = Some(run.clone());
         (t.cwd.clone(), t.title_helper)
     };
@@ -1022,7 +995,7 @@ mod tests {
         let r = model_list(&cfg, "miso-standard");
         let ids: Vec<&str> = r["data"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
         assert_eq!(ids, ["miso-standard", "miso-high", "miso-max", "miso-eco", "a"]);
-        assert_eq!(r["data"][0]["displayName"], "miso · standard");
+        assert_eq!(r["data"][0]["displayName"], "Miso · standard");
         assert_eq!(r["data"][0]["isDefault"], true);
     }
 
@@ -1176,5 +1149,74 @@ mod tests {
     fn input_text_joins_text_and_names_images() {
         let i = vec![json!({"type": "text", "text": "look"}), json!({"type": "localImage", "path": "/a.png"})];
         assert_eq!(input_text(&i), "look\nAttached images (read these files): /a.png");
+    }
+
+    /// Every entry the picker lists must route, with each reasoning level its sub-menu offers.
+    #[test]
+    fn every_listed_model_routes_with_each_of_its_efforts() {
+        use crate::catalog::{Catalog, ModelInfo};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("miso-serve-routes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut toml = String::from("reference = \"p\"\n[cli]\n");
+        for (k, name) in [("claude", "claude"), ("codex", "codex"), ("antigravity", "agy")] {
+            let exe = dir.join(name);
+            std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+            toml.push_str(&format!("{k} = \"{}\"\n", exe.display()));
+        }
+        // a fresh configuration: every profile disabled, plus one enabled profile on an unlisted model
+        toml.push_str("[[profile]]\nid = \"p\"\nagent = \"claude\"\nmodel = \"custom\"\neffort = \"low\"\n");
+        toml.push_str("[[profile]]\nid = \"off\"\nagent = \"codex\"\nenabled = false\n");
+        let cfg = Config::parse(&toml).unwrap();
+        let info = |agent, id: &str, label: &str, efforts: &[&str]| ModelInfo {
+            agent,
+            id: id.into(),
+            label: label.into(),
+            efforts: efforts.iter().map(|e| e.to_string()).collect(),
+            default_effort: None,
+            description: String::new(),
+            default: false,
+            legacy: false,
+            acp: None,
+        };
+        let cat = Catalog {
+            fetched_at: 0,
+            errors: vec![],
+            models: vec![
+                info(AgentKind::Claude, "opus", "Opus 5.5", &["low", "medium", "high", "xhigh", "max"]),
+                info(AgentKind::Codex, "gpt-6", "GPT-6", &["low", "high", "ultra"]),
+                info(AgentKind::Antigravity, "gemini-4-neon-low", "Gemini Neon (Low)", &[]),
+                info(AgentKind::Antigravity, "gemini-4-neon-high", "Gemini Neon (High)", &[]),
+                info(AgentKind::Antigravity, "gemini-pro-orchestrator", "Orchestrator (Carbon)", &[]),
+            ],
+        };
+        let list = models::entries(&cfg, "miso-standard", Some(&cat));
+        let mut routed = 0;
+        for m in list["data"].as_array().unwrap() {
+            let id = m["id"].as_str().unwrap();
+            if id.starts_with("miso-") {
+                continue; // the tiers choose among the enabled profiles (selector): covered by the routing tests
+            }
+            let pick = exec::pick_of_model(&cfg, Some(id)).unwrap_or_else(|| panic!("{id}: no pick"));
+            let efforts: Vec<Option<String>> = match m["supportedReasoningEfforts"].as_array().unwrap() {
+                v if v.is_empty() => vec![None],
+                v => v.iter().map(|e| e["reasoningEffort"].as_str().map(String::from)).collect(),
+            };
+            for e in efforts {
+                let (d, _) = exec::route(&cfg, &dir, "hello", &pick, e.as_deref(), None).unwrap_or_else(|err| panic!("{id} {e:?}: {err}"));
+                match d.profile.agent {
+                    AgentKind::Antigravity => {
+                        assert_eq!(d.profile.effort, None, "agy takes no --effort");
+                        if let Some(e) = &e {
+                            assert!(d.profile.model.as_deref().unwrap().ends_with(e.as_str()), "{id} {e}: {:?}", d.profile.model);
+                        }
+                    }
+                    _ => assert_eq!(d.profile.effort, e, "{id}"),
+                }
+                routed += 1;
+            }
+        }
+        assert!(routed >= 9, "{routed}");
     }
 }

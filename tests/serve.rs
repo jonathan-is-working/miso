@@ -270,7 +270,7 @@ fn unknown_methods_get_a_json_rpc_error() {
     let (r, _) = call(&mut ws, "x", "plugin/installed", json!({}));
     assert_eq!(r["error"]["code"], -32601);
     let (r, _) = call(&mut ws, "m", "model/list", json!({}));
-    assert_eq!(r["result"]["data"][0]["displayName"], "miso · standard");
+    assert_eq!(r["result"]["data"][0]["displayName"], "Miso · standard");
 }
 
 #[test]

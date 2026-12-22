@@ -404,12 +404,12 @@ impl Drop for RepoGuard<'_> {
 pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &str, cwd: &Path, run: &Arc<exec::Running>, send: &Out<'_>) {
     let say = |text: &str| send(lock(tr).say(text, "commentary"));
     let finish = |status: &str, err: Option<&str>| send(lock(tr).finish(status, err));
-    let (model, holder) = {
+    let (model, effort, holder) = {
         let threads = lock(&sh.threads);
-        threads.get(id).map(|t| (t.model.clone(), t.holder)).unwrap_or((None, None))
+        threads.get(id).map(|t| (t.model.clone(), t.effort.clone(), t.holder)).unwrap_or((None, None, None))
     };
     let pick = exec::pick_of_model(&sh.cfg, model.as_deref()).unwrap_or_else(|| exec::Pick::Tier(Tier::from_config(&sh.cfg.routing)));
-    let (decision, notes) = match exec::route(&sh.cfg, cwd, request, &pick, holder) {
+    let (decision, notes) = match exec::route(&sh.cfg, cwd, request, &pick, effort.as_deref(), holder) {
         Ok(r) => r,
         Err(e) => {
             say(&format!("✗ routing failed: {e}"));
