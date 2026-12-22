@@ -210,6 +210,12 @@ pub fn print_list(project: &str, all: bool) {
     println!("\nResume: miso --resume <id>   (or /resume inside miso; `miso --resume` alone: the project's most recent)");
 }
 
+/// A conversation in which some turn stored an end snapshot was saved by code that tracked
+/// them (`snap_end` is older than `snap_v2`): a missing one elsewhere is a loss, not legacy.
+pub fn any_end_snap(entries: &[SavedEntry]) -> bool {
+    entries.iter().any(|e| matches!(e, SavedEntry::Turn { snap_end: Some(_), .. }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,5 +276,18 @@ mod tests {
         let SavedEntry::Turn { snap_v2, .. } = serde_json::from_str(&new).unwrap() else { panic!() };
         assert!(snap_v2);
         assert!(crate::chat::state::Reply::new().snap_v2);
+    }
+
+    #[test]
+    fn a_conversation_with_any_stored_end_snapshot_is_not_legacy() {
+        let turn = |end: &str| {
+            let j = format!(
+                r#"{{"kind":"turn","user":"u","skill":null,"decision":null,"parts":[],"state":"done","error":null,"model":null,
+                "elapsed_ms":1,"input_tokens":null,"output_tokens":null,"handed":0,"session":null,"snap":"a"{end}}}"#
+            );
+            serde_json::from_str::<SavedEntry>(&j).unwrap()
+        };
+        assert!(!any_end_snap(&[turn(""), turn("")]));
+        assert!(any_end_snap(&[turn(""), turn(r#","snap_end":"e""#)]));
     }
 }

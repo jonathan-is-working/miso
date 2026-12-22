@@ -137,6 +137,8 @@ impl Chat {
             worktree::Reopen::Here => self.set_work(env, None),
         }
         let same_dir = c.cwd == self.cwd(env).display().to_string();
+        // `snap_end` predates `snap_v2`: a conversation that ever stored one is not legacy
+        let any_end_snap = store::any_end_snap(&c.entries);
         self.entries = c
             .entries
             .iter()
@@ -180,7 +182,7 @@ impl Chat {
                     r.session = session.clone();
                     r.snap = snap.clone();
                     r.snap_end = snap_end.clone();
-                    r.snap_v2 = *snap_v2;
+                    r.snap_v2 = *snap_v2 || any_end_snap;
                     r.undone = *undone;
                     r.aside = *aside;
                     r.display = display.clone();
@@ -212,6 +214,7 @@ impl Chat {
         // keep the saved title (it may have been renamed)
         self.title = Some(c.title.clone());
         self.redo.clear();
+        self.undo_wait = None;
 
         // the terminal is cleared before the conversation is shown (no mix with what was there)
         self.pending.clear();
