@@ -211,6 +211,8 @@ struct ServeRunner<'a> {
     rec: RecordCtx<'a>,
     draft_start: &'a str,
     draft_end: &'a str,
+    /// The files the main pass's own write tools named (repository-relative): all a reject puts back.
+    main_paths: std::collections::HashSet<String>,
 }
 
 impl ServeRunner<'_> {
@@ -287,9 +289,24 @@ impl Runner for ServeRunner<'_> {
 
     fn restore(&self) -> Result<usize, String> {
         snapshot::keep_draft(self.cwd, self.draft_start, self.draft_end);
-        let n = snapshot::restore_turn(self.cwd, self.draft_start, self.draft_end, false).map(|u| u.files.len())?;
-        self.say(&format!("↩ rejected draft put back ({n} file(s))"));
-        Ok(n)
+        // only what the main pass says it wrote: other changes of the same minutes (another thread,
+        // the user's editor) are not the draft's
+        let u = snapshot::restore_turn_only(self.cwd, self.draft_start, self.draft_end, false, Some(&self.main_paths))?;
+        let others: Vec<String> = snapshot::files_between(self.cwd, self.draft_start, self.draft_end)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(_, p)| p)
+            .filter(|p| !self.main_paths.contains(p))
+            .collect();
+        let mut text = format!("↩ rejected draft put back ({} file(s))", u.files.len());
+        if !u.kept.is_empty() {
+            text.push_str(&format!(" · edited since, left as they are: {}", u.kept.join(", ")));
+        }
+        if !others.is_empty() {
+            text.push_str(&format!(" · changed meanwhile but not written by the draft, left untouched: {}", others.join(", ")));
+        }
+        self.say(&text);
+        Ok(u.files.len())
     }
 
     fn interrupted(&self) -> bool {
@@ -349,6 +366,24 @@ fn record_main(project: &str, decision: &Decision, tier: Tier, request: &str, ou
     .ok()
 }
 
+/// The repository a reviewed turn works in, held until it ends.
+struct RepoGuard<'a> {
+    sh: &'a Shared,
+    root: std::path::PathBuf,
+}
+
+impl<'a> RepoGuard<'a> {
+    fn take(sh: &'a Shared, root: &Path) -> Option<RepoGuard<'a>> {
+        lock(&sh.repos).insert(root.to_path_buf()).then(|| RepoGuard { sh, root: root.to_path_buf() })
+    }
+}
+
+impl Drop for RepoGuard<'_> {
+    fn drop(&mut self) {
+        lock(&self.sh.repos).remove(&self.root);
+    }
+}
+
 pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &str, cwd: &Path, run: &Arc<exec::Running>, send: &Out<'_>) {
     let say = |text: &str| send(lock(tr).say(text, "commentary"));
     let finish = |status: &str, err: Option<&str>| send(lock(tr).finish(status, err));
@@ -388,10 +423,24 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
         exec::Pick::Tier(t) => Some(*t),
         exec::Pick::Profile(_) => None,
     };
-    let fusion_tier = tier.filter(|t| matches!(t, Tier::High | Tier::Max));
+    let mut fusion_tier = tier.filter(|t| matches!(t, Tier::High | Tier::Max));
     let project = cwd.display().to_string();
     // the tree before the main pass: what it wrote is read from here
-    let in_git = snapshot::root(cwd).is_some();
+    let repo = snapshot::root(cwd);
+    let in_git = repo.is_some();
+    // one reviewed turn at a time per repository: a review puts files back, two at once would
+    // read (and revert) each other's changes
+    let _repo_guard = match (fusion_tier, &repo) {
+        (Some(_), Some(root)) => match RepoGuard::take(sh, root) {
+            Some(g) => Some(g),
+            None => {
+                say("◆ another reviewed turn is running in this repository: this turn runs without review");
+                fusion_tier = None;
+                None
+            }
+        },
+        _ => None,
+    };
     let start = if in_git { snapshot::take(cwd).ok() } else { None };
     if in_git {
         if let Some(d) = exec::GitDiffer::start(cwd) {
@@ -511,6 +560,7 @@ fn review(
         rec: RecordCtx { project, tier, pattern: plan.pattern, chain_id: &chain_id, kind: &kind },
         draft_start: start,
         draft_end: &end,
+        main_paths: guard::written_paths(&main.tools, &snapshot::root(cwd).unwrap_or_else(|| cwd.to_path_buf()), cwd).into_iter().collect(),
     };
     let ctx = headless::Ctx {
         task: request,
@@ -528,10 +578,10 @@ fn review(
     }
     if driven.restored {
         let files: Vec<String> = snapshot::files_between(cwd, start, &end)
-            .map(|f| f.into_iter().filter(|(s, _)| *s != 'D').map(|(_, p)| p).collect())
+            .map(|f| f.into_iter().filter(|(s, p)| *s != 'D' && runner.main_paths.contains(p)).map(|(_, p)| p).collect())
             .unwrap_or_default();
         let d = headless::DraftSnapshot { start: start.to_string(), end: end.clone(), files };
-        say(&format!("↩ the rejected draft is kept; {}", d.recovery_text()));
+        say(&format!("↩ the rejected draft was put back; {}", d.recovery_text()));
     }
     if driven.unresolved && !driven.interrupted {
         say("◆ actionable issues remain after the review");

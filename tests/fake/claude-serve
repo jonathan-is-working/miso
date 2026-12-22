@@ -7,6 +7,7 @@ case "$*" in *"/usage"*)  # the quota probe
   exit 0 ;;
 esac
 prompt=$(cat)
+[ -n "$FAKE_PID" ] && echo $$ > "$FAKE_PID"
 sid="fake-serve-session"
 echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$sid\",\"model\":\"fake-model\"}"
 echo "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"unifiedWindows\":{\"five_hour\":{\"utilization\":0.31,\"resetsAt\":$(( $(date +%s) + 3600 ))},\"seven_day\":{\"utilization\":0.09,\"resetsAt\":$(( $(date +%s) + 86400 ))}}}}"
@@ -15,6 +16,7 @@ echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"typ
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Looking around."}]}}'
 echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo hi"}}]}}'
 echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"hi"}]}}'
+[ -n "$FAKE_EXTRA_FILE" ] && [ ! -e "$FAKE_EXTRA_FILE" ] && printf 'not the draft\n' > "$FAKE_EXTRA_FILE"
 case "$*" in *"--model e"*) printf 'better\n' > hello.txt; echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"escalated: fixed\"}]}}"; echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"escalated: fixed\",\"session_id\":\"$sid\",\"total_cost_usd\":0.02,\"usage\":{\"input_tokens\":20,\"output_tokens\":9}}"; exit 0 ;; esac
 printf 'hello\n' > hello.txt
 echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t2\",\"name\":\"Write\",\"input\":{\"file_path\":\"$PWD/hello.txt\",\"content\":\"hello\"}}]}}"

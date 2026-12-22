@@ -39,19 +39,46 @@ pub const STATUS_LINE: [&str; 6] =
     ["model-with-reasoning", "current-dir", "thread-name", "five-hour-limit", "weekly-limit", "context-used"];
 
 /// Writes the settings of the isolated home that the TUI reads itself (`collapse_turn_details`,
-/// `status_line`), keeping whatever the user already set there.
+/// `status_line`), keeping whatever the user already set there: a file that does not parse is
+/// left alone (with a warning) and missing keys are inserted as text, comments untouched.
 pub fn ensure_home_config(conf: &Path) {
     let text = std::fs::read_to_string(conf).unwrap_or_default();
-    let mut doc: toml::Table = text.parse().unwrap_or_default();
-    let tui = doc.entry("tui").or_insert_with(|| toml::Value::Table(Default::default()));
-    let Some(tui) = tui.as_table_mut() else { return };
-    let before = tui.clone();
-    tui.entry("collapse_turn_details").or_insert(toml::Value::Boolean(false));
-    tui.entry("status_line")
-        .or_insert_with(|| toml::Value::Array(STATUS_LINE.iter().map(|i| toml::Value::String(i.to_string())).collect()));
-    if *tui != before || !conf.exists() {
-        let _ = std::fs::write(conf, format!("# written by `miso ui`; yours to edit\n{doc}"));
+    let Ok(doc) = text.parse::<toml::Table>() else {
+        eprintln!("miso ui: {} does not parse as TOML: left as it is (the status line and tool details may be hidden)", conf.display());
+        return;
+    };
+    let tui = doc.get("tui").and_then(|t| t.as_table());
+    if doc.contains_key("tui") && tui.is_none() {
+        return;
     }
+    let status = format!("status_line = [{}]", STATUS_LINE.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(", "));
+    let mut missing: Vec<String> = vec![];
+    if tui.is_none_or(|t| !t.contains_key("collapse_turn_details")) {
+        missing.push("collapse_turn_details = false".into());
+    }
+    if tui.is_none_or(|t| !t.contains_key("status_line")) {
+        missing.push(status);
+    }
+    if missing.is_empty() {
+        return;
+    }
+    let new = if tui.is_none() {
+        let head =
+            if text.trim().is_empty() { "# written by `miso ui`; yours to edit\n".to_string() } else { format!("{}\n\n", text.trim_end()) };
+        format!("{head}[tui]\n{}\n", missing.join("\n"))
+    } else {
+        // a `[tui]` header line: the missing keys go right under it
+        let mut lines: Vec<String> = text.lines().map(String::from).collect();
+        let Some(at) = lines.iter().position(|l| l.trim() == "[tui]") else {
+            eprintln!("miso ui: [tui] in {} is not a plain table: left as it is", conf.display());
+            return;
+        };
+        for (i, m) in missing.into_iter().enumerate() {
+            lines.insert(at + 1 + i, m);
+        }
+        lines.join("\n") + "\n"
+    };
+    let _ = std::fs::write(conf, new);
 }
 
 pub fn run(cfg: Config, cwd: PathBuf, extra: &[String]) -> Result<ExitCode, String> {
@@ -61,6 +88,12 @@ pub fn run(cfg: Config, cwd: PathBuf, extra: &[String]) -> Result<ExitCode, Stri
     ensure_home_config(&home.join("config.toml"));
     let token = super::new_token();
     let server = Server::start(cfg, "ws://127.0.0.1:0", cwd.clone(), crate::sessions::default_dir().join("serve"), token.clone())?;
+    // a signal to miso (not to the TUI, which is in raw mode) must not leave agents writing
+    let sh = server.shared();
+    let _ = ctrlc::set_handler(move || {
+        super::shutdown(&sh);
+        std::process::exit(130);
+    });
     let mut cmd = client_command(&codex_bin(), server.addr, &home, &token, extra);
     cmd.current_dir(&cwd);
     let status = cmd.status().map_err(|e| format!("cannot start `{}`: {e} (set MISO_CODEX_BIN)", codex_bin()));
@@ -89,6 +122,22 @@ mod tests {
         ensure_home_config(&conf);
         let t: toml::Table = std::fs::read_to_string(&conf).unwrap().parse().unwrap();
         assert_eq!((t["tui"]["status_line"].as_array().unwrap().len(), t["tui"]["collapse_turn_details"].as_bool()), (1, Some(true)));
+        // comments survive, keys are added under [tui]
+        std::fs::write(&conf, "# my notes\n[other]\na = 1 # keep\n[tui]\n# mine\nanimations = false\n").unwrap();
+        ensure_home_config(&conf);
+        let text = std::fs::read_to_string(&conf).unwrap();
+        assert!(text.contains("# my notes") && text.contains("a = 1 # keep") && text.contains("# mine"), "{text}");
+        let t: toml::Table = text.parse().unwrap();
+        assert_eq!((t["tui"]["animations"].as_bool(), t["tui"]["status_line"].as_array().is_some()), (Some(false), true));
+        // no [tui] at all: appended
+        std::fs::write(&conf, "# hello\nx = 1\n").unwrap();
+        ensure_home_config(&conf);
+        let text = std::fs::read_to_string(&conf).unwrap();
+        assert!(text.starts_with("# hello") && text.contains("[tui]"), "{text}");
+        // a file that does not parse is not touched
+        std::fs::write(&conf, "[tui\nbroken = ").unwrap();
+        ensure_home_config(&conf);
+        assert_eq!(std::fs::read_to_string(&conf).unwrap(), "[tui\nbroken = ");
     }
 
     #[test]

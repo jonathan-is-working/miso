@@ -344,9 +344,23 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             let cfg = load_cfg()?;
             let token = serve::new_token();
             let server = serve::Server::start(cfg, &listen, cwd.clone(), sessions::default_dir().join("serve"), token.clone())?;
-            println!("miso serve: listening on ws://{}", server.addr);
-            println!("connect with: MISO_TOKEN={token} codex --remote ws://{} --remote-auth-token-env MISO_TOKEN", server.addr);
+            // a closed stdout (a launcher that read the first line only) must not end the server
+            use std::io::Write as _;
+            let mut out = std::io::stdout();
+            let _ = writeln!(out, "miso serve: listening on ws://{}", server.addr);
+            let _ =
+                writeln!(out, "connect with: MISO_TOKEN={token} codex --remote ws://{} --remote-auth-token-env MISO_TOKEN", server.addr);
+            let _ = out.flush();
+            // Ctrl-C or SIGTERM: stop the agents (they run in their own process groups) before leaving
+            let sh = server.shared();
+            let handler_sh = sh.clone();
+            let _ = ctrlc::set_handler(move || {
+                serve::shutdown(&handler_sh);
+                std::process::exit(130);
+            });
             server.wait();
+            // the accept loop ended because of the signal: leave only once the agents are gone
+            serve::shutdown(&sh);
             Ok(ExitCode::SUCCESS)
         }
         Some(Cmd::Ui { extra }) => serve::ui::run(load_cfg()?, cwd.clone(), &extra),

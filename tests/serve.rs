@@ -304,6 +304,10 @@ fn rate_limits_are_read_before_a_turn_and_pushed_after_it() {
 
 /// Tier high with a staffed team: a main claude, a codex judge (`FAKE_VERDICT`) and a stronger claude to escalate to.
 fn fusion_fixture(tag: &str, verdict: &str, judge_sleep: &str, log: Option<&Path>) -> Fixture {
+    fusion_fixture_env(tag, verdict, judge_sleep, log, &[])
+}
+
+fn fusion_fixture_env(tag: &str, verdict: &str, judge_sleep: &str, log: Option<&Path>, extra: &[(&str, String)]) -> Fixture {
     let cfg = |fake: &Path| {
         let codex = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/codex-serve");
         format!(
@@ -319,6 +323,7 @@ fn fusion_fixture(tag: &str, verdict: &str, judge_sleep: &str, log: Option<&Path
     if let Some(l) = log {
         envs.push(("FAKE_LOG", l.display().to_string()));
     }
+    envs.extend(extra.iter().cloned());
     fixture_with(tag, &cfg, &envs)
 }
 
@@ -382,7 +387,7 @@ fn a_rejected_draft_is_put_back_and_the_escalation_streams() {
     assert!(lines[at("◇ judge judge-bal")].contains("[high] hello.txt:1 the greeting is wrong"), "{all}");
     assert!(at("◇ judge judge-bal") < at("rejected draft put back"));
     assert!(at("rejected draft put back") < at("◆ escalate esc-top"));
-    assert!(lines[at("the rejected draft is kept")].contains("git restore --source"), "{all}");
+    assert!(lines[at("the rejected draft was put back")].contains("git restore --source"), "{all}");
     assert!(lines[at("◆ fusion·high · cascade · main-fast")].contains("draft put back → escalated to esc-top"), "{all}");
     // the escalation answered like a normal pass, as the final message
     let finals: Vec<&str> = notes
@@ -528,4 +533,81 @@ fn command_exec_runs_reading_git_commands_only() {
     assert!(!pwned.exists());
     let r = run(&mut ws, "c", json!({"command": ["git", "status"], "cwd": "/"}));
     assert!(r["error"].is_object(), "a folder of nobody's: {r}");
+}
+
+#[test]
+fn stopping_the_server_stops_the_running_agent() {
+    let pidfile = std::env::temp_dir().join(format!("miso-serve-pid-{}", std::process::id()));
+    let _ = std::fs::remove_file(&pidfile);
+    let mut f = fixture("shutdown", Some("60"), None);
+    // the fake agent records its pid: restart the server with that variable
+    f.envs.push(("FAKE_PID".into(), pidfile.display().to_string()));
+    restart(&mut f);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    call(&mut ws, "t", "turn/start", json!({"threadId": thread, "input": [{"type": "text", "text": "slow", "text_elements": []}]}));
+    loop {
+        if read(&mut ws)["method"] == "item/agentMessage/delta" {
+            break;
+        }
+    }
+    let agent: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
+    let alive = |pid: i32| Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().unwrap().success();
+    assert!(alive(agent));
+    let t0 = Instant::now();
+    assert!(Command::new("kill").args(["-TERM", &f.server.id().to_string()]).status().unwrap().success());
+    // the server leaves, and the agent (its own process group) is gone with it
+    let status = loop {
+        if let Some(s) = f.server.try_wait().unwrap() {
+            break s;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(15), "the server did not stop");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(matches!(status.code(), Some(0 | 130)), "{status:?}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!alive(agent), "the agent kept running after the server stopped");
+}
+
+#[test]
+fn a_reject_puts_back_only_what_the_draft_wrote() {
+    // a file of the repository that changes during the main pass without any write tool of the agent
+    let f = fusion_fixture_env("own-paths", "reject", "0", None, &[("FAKE_EXTRA_FILE", "other.txt".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let notes = run_turn(&mut ws, &thread, "t1", "write the greeting");
+    let all = commentary(&notes).join("\n---\n");
+    assert!(all.contains("left untouched: ") && all.contains("other.txt"), "{all}");
+    assert_eq!(
+        std::fs::read_to_string(f.project.join("other.txt")).unwrap(),
+        "not the draft\n",
+        "a file the draft did not write was reverted"
+    );
+    assert_eq!(std::fs::read_to_string(f.project.join("hello.txt")).unwrap(), "better\n");
+    assert!(all.contains("rejected draft put back (1 file(s))"), "{all}");
+}
+
+#[test]
+fn a_second_reviewed_turn_in_the_same_repository_runs_without_review() {
+    let f = fusion_fixture("one-review", "accept", "4", None);
+    let mut ws1 = client(&f);
+    let t1 = handshake(&mut ws1, &f.project);
+    let mut ws2 = client(&f);
+    let t2 = handshake(&mut ws2, &f.project);
+    call(&mut ws1, "a", "turn/start", json!({"threadId": t1, "input": [{"type": "text", "text": "first", "text_elements": []}]}));
+    // the first one is in its review (the judge sleeps) once its plan line is out
+    loop {
+        let m = read(&mut ws1);
+        if m["method"] == "item/completed"
+            && m["params"]["item"]["text"].as_str().is_some_and(|t| t.starts_with("◆ fusion·high · cascade — "))
+        {
+            break;
+        }
+    }
+    let notes = run_turn(&mut ws2, &t2, "b", "second");
+    let all = commentary(&notes).join("\n");
+    assert!(all.contains("another reviewed turn is running in this repository"), "{all}");
+    assert!(!all.contains("◇ judge"), "{all}");
+    let first = until_completed(&mut ws1);
+    assert!(commentary(&first).iter().any(|l| l.starts_with("◇ judge judge-bal: accept")));
 }

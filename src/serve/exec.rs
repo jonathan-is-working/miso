@@ -9,7 +9,7 @@ use crate::{fusion, serve::translate};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -17,14 +17,32 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub struct Running {
     pub interrupt: AtomicBool,
-    /// Process group leader of the agent (0 until it started).
-    pub pid: AtomicI32,
+    /// Process group leaders of the agents of the turn that run now (the critics run together).
+    pids: std::sync::Mutex<Vec<i32>>,
 }
 
 impl Running {
-    /// Stops the agent: SIGINT to its group now, SIGKILL if it is still there after the grace.
+    /// Stops the agents: SIGINT to every group now (their loops then wait the grace and kill).
     pub fn stop(&self) {
         self.interrupt.store(true, Ordering::SeqCst);
+        for &p in self.pids.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            signal_group(p, libc::SIGINT);
+        }
+    }
+
+    /// SIGKILL to every group still running.
+    pub fn kill(&self) {
+        for &p in self.pids.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            signal_group(p, libc::SIGKILL);
+        }
+    }
+
+    fn add(&self, pid: i32) {
+        self.pids.lock().unwrap_or_else(|e| e.into_inner()).push(pid);
+    }
+
+    fn remove(&self, pid: i32) {
+        self.pids.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != pid);
     }
 }
 
@@ -45,7 +63,7 @@ pub struct RunEnd {
     pub spawn_error: Option<String>,
 }
 
-const GRACE: Duration = Duration::from_secs(3);
+pub const GRACE: Duration = Duration::from_secs(3);
 
 enum Line {
     Out(String),
@@ -80,7 +98,7 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
             return end;
         }
     };
-    run.pid.store(child.id() as i32, Ordering::SeqCst);
+    run.add(child.id() as i32);
     if let Some(mut stdin) = child.stdin.take() {
         let p = launch.prompt.to_string();
         std::thread::spawn(move || {
@@ -136,7 +154,7 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
     }
     let st = status.or_else(|| child.wait().ok());
     end.exited_ok = st.is_some_and(|s| s.success());
-    run.pid.store(0, Ordering::SeqCst);
+    run.remove(child.id() as i32);
     end
 }
 

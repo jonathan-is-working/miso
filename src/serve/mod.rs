@@ -103,6 +103,10 @@ struct UsageState {
 }
 
 pub struct Shared {
+    /// Repositories with a reviewed turn running.
+    repos: Mutex<std::collections::HashSet<PathBuf>>,
+    /// Turns running now (the shutdown waits for them).
+    active: std::sync::atomic::AtomicUsize,
     /// Bearer token every connection must present (the client sends it with `--remote-auth-token-env`).
     token: String,
     usage: Mutex<UsageState>,
@@ -132,6 +136,8 @@ impl Server {
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let _ = std::fs::create_dir_all(&state_dir);
         let shared = Arc::new(Shared {
+            repos: Mutex::new(Default::default()),
+            active: Default::default(),
             token,
             usage: Mutex::new(UsageState::default()),
             cfg,
@@ -154,14 +160,51 @@ impl Server {
         }
     }
 
-    /// Stops accepting and interrupts the running agents.
+    /// Stops accepting, stops the running agents and waits for their turns to end.
     pub fn stop(&self) {
-        self.shared.stop.store(true, Ordering::SeqCst);
-        for t in self.shared.threads.lock().unwrap_or_else(|e| e.into_inner()).values() {
-            if let Some(r) = &t.running {
-                r.stop();
-            }
+        shutdown(&self.shared);
+    }
+
+    /// What a signal handler needs to shut the server down.
+    pub fn shared(&self) -> Arc<Shared> {
+        self.shared.clone()
+    }
+}
+
+/// Orderly end: SIGINT to every agent group at once, then the turns get the grace (and a second)
+/// to finish what they do, the reviewers' guard checks included, then survivors are killed.
+pub fn shutdown(sh: &Arc<Shared>) {
+    sh.stop.store(true, Ordering::SeqCst);
+    let runs: Vec<Arc<exec::Running>> = lock(&sh.threads).values().filter_map(|t| t.running.clone()).collect();
+    for r in &runs {
+        r.stop();
+    }
+    let wait = |limit: Duration| {
+        let end = std::time::Instant::now() + limit;
+        while sh.active.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(40));
         }
+    };
+    wait(exec::GRACE + Duration::from_secs(1));
+    for r in &runs {
+        r.kill();
+    }
+    wait(Duration::from_secs(2));
+}
+
+/// Counts a running turn for the shutdown.
+struct ActiveTurn(Arc<Shared>);
+
+impl ActiveTurn {
+    fn new(sh: &Arc<Shared>) -> ActiveTurn {
+        sh.active.fetch_add(1, Ordering::SeqCst);
+        ActiveTurn(sh.clone())
+    }
+}
+
+impl Drop for ActiveTurn {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -802,7 +845,9 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
     let resp = tr.turn_response();
     let client_id = p["clientUserMessageId"].as_str().map(String::from);
     let (sh, tx) = (sh.clone(), tx.clone());
+    let active = ActiveTurn::new(&sh);
     std::thread::spawn(move || {
+        let _active = active;
         let send = |v: Vec<Value>| v.into_iter().for_each(|n| drop(tx.send(n)));
         send(tr.begin(client_id.as_deref(), &input));
         if title_helper {
@@ -843,6 +888,8 @@ mod tests {
         )
         .unwrap();
         Arc::new(Shared {
+            repos: Mutex::new(Default::default()),
+            active: Default::default(),
             token: "test-token".into(),
             usage: Mutex::new(UsageState::default()),
             cfg,
