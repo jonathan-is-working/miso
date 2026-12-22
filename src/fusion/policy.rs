@@ -2,7 +2,7 @@
 //! Pure functions over the candidate list, the signals and the quota readings: no I/O.
 
 use super::signals::{Kind, Risk, Scope, Signals};
-use super::{Class, Role, Tier};
+use super::{Class, Pattern, Role, Tier};
 use crate::registry::{AgentKind, Profile};
 
 /// The class a request needs at this tier.
@@ -121,6 +121,53 @@ fn ids<'a>(it: impl Iterator<Item = &'a Profile>) -> String {
         format!("{}, {} and {} more", v[0], v[1], v.len() - 2)
     } else {
         v.join(", ")
+    }
+}
+
+/// What a turn changed, counted on its diff.
+#[allow(dead_code)] // used by the fusion turn wiring
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChangeStats {
+    pub files: usize,
+    /// Added and removed lines.
+    pub lines: usize,
+}
+
+/// Whether the turn that just wrote `changed` is reviewed, and how. Only a turn that wrote is
+/// ever reviewed (the caller leaves read-only answers alone). `Eco` and `Standard` never review.
+/// `High` reviews when a trigger holds: `min_lines` written lines, a high risk, three files or
+/// more, or the selector's `review_worth`. `Max` reviews any written line. A review is a cascade
+/// when the main is below the top class (a judge, then a stronger agent if needed) and a
+/// critique when it is already top class (critics, then the main revises).
+#[allow(dead_code)] // used by the fusion turn wiring
+pub fn choose_pattern(
+    tier: Tier,
+    s: &Signals,
+    main_class: Class,
+    changed: ChangeStats,
+    review_worth: bool,
+    min_lines: usize,
+) -> (Pattern, String) {
+    if !matches!(tier, Tier::High | Tier::Max) {
+        return (Pattern::Single, format!("{tier}: no review"));
+    }
+    if changed.lines == 0 && changed.files == 0 {
+        return (Pattern::Single, "nothing written: no review".into());
+    }
+    let trigger = match tier {
+        Tier::Max => Some("max: every written change is reviewed".to_string()),
+        _ if changed.lines >= min_lines.max(1) => Some(format!("{} line(s) written (from {min_lines})", changed.lines)),
+        _ if s.risk == Risk::High => Some("high risk".to_string()),
+        _ if changed.files >= 3 => Some(format!("{} files written", changed.files)),
+        _ if review_worth => Some("the selector found it worth a review".to_string()),
+        _ => None,
+    };
+    match trigger {
+        None => (Pattern::Single, format!("small change ({} line(s), {} file(s)): no review", changed.lines, changed.files)),
+        Some(why) if main_class < Class::Frontier => {
+            (Pattern::Cascade, format!("{why}; {main_class} main: a judge reads, a stronger agent takes over if needed"))
+        }
+        Some(why) => (Pattern::Critique, format!("{why}; frontier main: critics read, the main revises")),
     }
 }
 
@@ -313,5 +360,50 @@ mod tests {
             assert_eq!(required_class(&sig, Tier::High), high, "{sig:?} high");
             assert_eq!(required_class(&sig, Tier::Max), max, "{sig:?} max");
         }
+    }
+
+    fn sg(risk: Risk) -> Signals {
+        s(Kind::Edit, Scope::Small, risk)
+    }
+
+    #[test]
+    fn choose_pattern_table() {
+        use Class::*;
+        use Pattern::*;
+        let c = |files, lines| ChangeStats { files, lines };
+        let table = [
+            // (tier, risk, class, changed, review_worth, expected)
+            (Tier::Eco, Risk::High, Balanced, c(5, 500), true, Single),
+            (Tier::Standard, Risk::High, Balanced, c(5, 500), true, Single),
+            (Tier::High, Risk::Low, Balanced, c(1, 5), false, Single),
+            (Tier::High, Risk::Low, Balanced, c(1, 20), false, Cascade),
+            (Tier::High, Risk::Low, Balanced, c(1, 19), false, Single),
+            (Tier::High, Risk::High, Fast, c(1, 2), false, Cascade),
+            (Tier::High, Risk::Low, Fast, c(3, 6), false, Cascade),
+            (Tier::High, Risk::Low, Fast, c(2, 6), false, Single),
+            (Tier::High, Risk::Low, Balanced, c(1, 2), true, Cascade),
+            (Tier::High, Risk::Low, Frontier, c(1, 40), false, Critique),
+            (Tier::High, Risk::High, Frontier, c(1, 1), false, Critique),
+            (Tier::Max, Risk::Low, Balanced, c(1, 1), false, Cascade),
+            (Tier::Max, Risk::Low, Frontier, c(1, 1), false, Critique),
+            (Tier::Max, Risk::Low, Frontier, c(0, 0), false, Single),
+            (Tier::High, Risk::High, Frontier, c(0, 0), true, Single),
+        ];
+        for (tier, risk, class, changed, worth, want) in table {
+            let (p, why) = choose_pattern(tier, &sg(risk), class, changed, worth, 20);
+            assert_eq!(p, want, "{tier} {risk} {class} {changed:?} worth={worth}: {why}");
+            assert!(!why.is_empty());
+        }
+    }
+
+    #[test]
+    fn choose_pattern_honours_the_configured_minimum_and_names_the_trigger() {
+        let (p, why) = choose_pattern(Tier::High, &sg(Risk::Low), Class::Balanced, ChangeStats { files: 1, lines: 8 }, false, 5);
+        assert_eq!(p, Pattern::Cascade);
+        assert!(why.contains("8 line(s) written (from 5)"), "{why}");
+        let (_, why) = choose_pattern(Tier::High, &sg(Risk::High), Class::Fast, ChangeStats { files: 1, lines: 1 }, false, 20);
+        assert!(why.contains("high risk"), "{why}");
+        let (_, why) = choose_pattern(Tier::Max, &sg(Risk::Low), Class::Frontier, ChangeStats { files: 1, lines: 1 }, false, 20);
+        assert!(why.contains("critics read"), "{why}");
     }
 }
