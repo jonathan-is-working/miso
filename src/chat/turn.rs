@@ -137,6 +137,24 @@ impl Chat {
                     self.pass_ended(entry, env);
                 }
             }
+            Msg::FusionPlanned(gen, entry, r) => {
+                if !matches!(self.phase, Phase::Guard { gen: g } if g == gen) {
+                    return;
+                }
+                self.phase = Phase::Idle;
+                // Esc while the turn was being read: no review
+                if self.fusion_wait.take() != Some((gen, entry)) {
+                    return;
+                }
+                self.fusion_planned(entry, *r, env);
+            }
+            Msg::Restored(gen, r) => {
+                if !matches!(self.phase, Phase::Guard { gen: g } if g == gen) {
+                    return;
+                }
+                self.phase = Phase::Idle;
+                self.fusion_restored(r, env);
+            }
             Msg::Guarded(gen, entry, before, r) => {
                 if !matches!(self.phase, Phase::Guard { gen: g, .. } if g == gen) {
                     return;
@@ -749,7 +767,11 @@ impl Chat {
                 });
             }
             // the next pass of a multi-pass command (/review), when one is queued
-            None => self.pass_ended(entry, env),
+            None => match self.fusion_candidate(entry) {
+                // a fusion tier reads what the turn wrote, off the UI thread, and may review it
+                Some(job) => self.start_fusion_plan(entry, job, env),
+                None => self.pass_ended(entry, env),
+            },
         }
         // tell the user, when they are elsewhere
         if state != State::Interrupted && (self.focused == Some(false) || (self.focused.is_none() && took > Duration::from_secs(30))) {
@@ -778,6 +800,7 @@ impl Chat {
             // snapshots or an end check in progress: they finish (data must not be left half
             // reverted), but nothing follows them
             Phase::Guard { .. } => {
+                self.fusion_wait = None;
                 if self.chain.take().is_some() {
                     self.info(vec![Line::styled("  ■ review stopped: the remaining passes were dropped", Style::default().fg(th::warn()))]);
                 }

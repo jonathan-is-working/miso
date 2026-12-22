@@ -1,7 +1,5 @@
 //! Who reviews: the choice of critics, judge and escalation profile among the healthy profiles.
 
-#![allow(dead_code)] // the judge and escalate pickers wait for the fusion turn wiring
-
 use super::health::Health;
 use super::Role;
 use crate::registry::{AgentKind, Profile};

@@ -105,6 +105,8 @@ pub(super) struct Reply {
     /// The reviewed turn this entry belongs to (main pass and review passes share it): `/undo`
     /// on any of them undoes them all. Saved.
     pub(super) chain_id: Option<String>,
+    /// How a fusion tier handled this turn (pattern, reason, reviewers), for `/why`. Not saved.
+    pub(super) fusion_note: Option<String>,
     /// The pass wrote files although it was read-only: they were put back. Not saved.
     pub(super) wrote: bool,
 }
@@ -146,6 +148,7 @@ impl Reply {
             review: false,
             review_note: None,
             chain_id: None,
+            fusion_note: None,
             wrote: false,
         }
     }
@@ -234,6 +237,10 @@ pub(super) enum Msg {
     /// A review pass was checked for writes (and what it wrote put back), or why it could not be:
     /// entry, the snapshot from before the pass, the report.
     Guarded(u64, usize, String, Result<super::review::GuardReport, String>),
+    /// A finished turn was read (diff, pattern, reviewers) off the UI thread.
+    FusionPlanned(u64, usize, Box<Result<super::fusionrun::FusionPlan, String>>),
+    /// The rejected draft was put back: the files put back, the files kept (edited since).
+    Restored(u64, Result<super::snapshot::Undone, String>),
 }
 
 pub(super) struct Job {
@@ -415,6 +422,8 @@ pub(super) struct Chat {
     pub(super) chain: Option<super::review::Chain>,
     /// The pass waiting for its snapshots (`Phase::Guard`), with the generation it waits for.
     pub(super) prepared: Option<(u64, PassSpec)>,
+    /// A finished turn being read for review (`Phase::Guard`): generation and entry.
+    pub(super) fusion_wait: Option<(u64, usize)>,
     /// The end checks of the last `/review` (for `/review revert`).
     pub(super) last_guards: Vec<super::review::GuardRecord>,
     /// A failed turn `/retry` applies to.

@@ -257,6 +257,8 @@ pub(super) struct PassPlan {
     pub resume_session: bool,
     /// Snapshot before the pass, as a normal turn (`/undo`).
     pub snap: bool,
+    /// Exchanges of the conversation handed to the agent in the prompt.
+    pub handed: usize,
 }
 
 /// The passes of one command and what follows them.
@@ -270,7 +272,9 @@ pub(super) struct Chain {
 }
 
 pub(super) enum Follow {
-    Review(ReviewRun),
+    Review(Box<ReviewRun>),
+    /// A reviewed turn (fusion·high, fusion·max).
+    Fusion(Box<super::fusionrun::FusionRun>),
 }
 
 /// State of a `/review`.
@@ -291,12 +295,17 @@ pub(super) struct ReviewRun {
 
 /// Everything `/review` shows about a verdict, as plain strings (the first is the header).
 pub(super) fn verdict_text(who: &str, p: &Parsed) -> Vec<String> {
+    verdict_text_as("◇ review by ", who, p)
+}
+
+/// `verdict_text` with the words that open the header ("◇ review by ", "◆ judge ").
+pub(super) fn verdict_text_as(head: &str, who: &str, p: &Parsed) -> Vec<String> {
     match p {
         Parsed::Ok(v) => {
             let n = v.issues.len();
             let mut out = vec![match v.max_severity() {
-                Some(m) => format!("◇ review by {who}: {} · {n} issue{} ({m})", v.verdict, if n == 1 { "" } else { "s" }),
-                None => format!("◇ review by {who}: {} · no issues", v.verdict),
+                Some(m) => format!("{head}{who}: {} · {n} issue{} ({m})", v.verdict, if n == 1 { "" } else { "s" }),
+                None => format!("{head}{who}: {} · no issues", v.verdict),
             }];
             for i in &v.issues {
                 out.push(format!("  {:<8} {}", i.severity.to_string(), issue_text(&i.file, i.line, &i.message)));
@@ -307,7 +316,7 @@ pub(super) fn verdict_text(who: &str, p: &Parsed) -> Vec<String> {
             out
         }
         Parsed::Unknown(t) => {
-            let mut out = vec![format!("◇ review by {who}: no structured verdict (its text follows, nothing is acted upon)")];
+            let mut out = vec![format!("{head}{who}: no structured verdict (its text follows, nothing is acted upon)")];
             out.extend(t.trim().lines().map(|l| format!("  {l}")));
             out
         }
@@ -506,6 +515,7 @@ impl Chat {
                 guard: true,
                 resume_session: false,
                 snap: false,
+                handed: 0,
             })
             .collect();
         let run = ReviewRun {
@@ -517,7 +527,7 @@ impl Chat {
             revising: false,
             check_failed: false,
         };
-        self.start_chain(Chain { id: None, pending, follow: Follow::Review(run), current: None }, env);
+        self.start_chain(Chain { id: None, pending, follow: Follow::Review(Box::new(run)), current: None }, env);
     }
 
     pub(super) fn start_chain(&mut self, chain: Chain, env: &Env) {
@@ -527,7 +537,7 @@ impl Chat {
 
     /// Start the next queued pass; when the queue is empty let the follow queue more or stop.
     /// The pass itself starts once its snapshots are taken (`Msg::PassReady`).
-    fn launch_next(&mut self, env: &Env) {
+    pub(super) fn launch_next(&mut self, env: &Env) {
         loop {
             let Some(plan) = self.chain.as_mut().and_then(|c| c.pending.pop_front()) else {
                 if self.chain_exhausted(env) {
@@ -545,7 +555,7 @@ impl Chat {
 
     /// Create the entry of a pass and take its snapshots off the UI thread.
     fn prepare_plan(&mut self, plan: PassPlan, env: &Env) -> usize {
-        let PassPlan { label, decision, prompt, read_only, permissions, aside, guard, resume_session, snap, .. } = plan;
+        let PassPlan { label, decision, prompt, read_only, permissions, aside, guard, resume_session, snap, handed, .. } = plan;
         let mut reply = Reply::new();
         reply.decision = Some(decision.clone());
         reply.aside = aside;
@@ -556,8 +566,8 @@ impl Chat {
         let entry = self.entries.len() - 1;
         self.gen += 1;
         let gen = self.gen;
-        if aside {
-            self.emit(vec![Line::raw(""), Line::styled(format!("  ◇ {label}"), dim())]);
+        if aside || label.starts_with('◆') || label.starts_with('◇') {
+            self.emit(vec![Line::raw(""), Line::styled(format!("  {label}"), dim())]);
         } else {
             let w = self.w();
             self.emit(render_user(&label, w));
@@ -568,7 +578,7 @@ impl Chat {
         } else {
             None
         };
-        let spec = PassSpec { entry, decision, prompt, images: vec![], read_only, permissions, resume, handed: 0, aside, guard: None };
+        let spec = PassSpec { entry, decision, prompt, images: vec![], read_only, permissions, resume, handed, aside, guard: None };
         self.prepared = Some((gen, spec));
         self.phase = Phase::Guard { gen };
         let (cwd, tx) = (self.cwd(env), self.tx.clone());
@@ -605,8 +615,10 @@ impl Chat {
                     "⚠ could not check that {who} left the files alone ({}): the working tree may have changed, /review fix is blocked for this review",
                     adapters::short(&e, 200)
                 ));
-                if let Some(Chain { follow: Follow::Review(run), .. }) = self.chain.as_mut() {
-                    run.check_failed = true;
+                match self.chain.as_mut() {
+                    Some(Chain { follow: Follow::Review(run), .. }) => run.check_failed = true,
+                    Some(Chain { follow: Follow::Fusion(run), .. }) => run.check_failed = true,
+                    _ => {}
                 }
             }
         }
@@ -670,6 +682,9 @@ impl Chat {
             self.chain = None;
             self.info(vec![Line::styled("  ■ review stopped: the remaining passes were dropped", Style::default().fg(th::warn()))]);
             return false;
+        }
+        if matches!(self.chain.as_ref().map(|c| &c.follow), Some(Follow::Fusion(_))) {
+            return self.fusion_record(entry, state, text, who, env);
         }
         let Some(Chain { follow: Follow::Review(run), .. }) = self.chain.as_mut() else { return false };
         if run.revising {
@@ -787,11 +802,13 @@ impl Chat {
             guard: false,
             resume_session: true,
             snap: true,
+            handed: 0,
         };
         if let Some(c) = self.chain.as_mut() {
             c.pending.push_back(plan);
-            let Follow::Review(r) = &mut c.follow;
-            r.revising = true;
+            if let Follow::Review(r) = &mut c.follow {
+                r.revising = true;
+            }
         }
         let _ = env;
         true

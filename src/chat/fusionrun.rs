@@ -1,0 +1,412 @@
+//! Reviewed turns (fusion·high and fusion·max) on the chain machinery of `review`.
+//!
+//! When a turn that wrote has finished, a worker thread waits for its end snapshot, counts the
+//! change, asks `choose_pattern` and picks the reviewers. Unless the pattern is Single, a `Chain`
+//! with `Follow::Fusion` drives the passes: the pure `Orchestrator` says what comes next, this
+//! file turns each `Launch` into a `PassPlan` (reviewers are guarded read-only aside passes, the
+//! escalation and the revision are normal writing passes) and carries out `Restore`.
+
+use super::review::{verdict_text_as, Chain, Follow, PassPlan};
+use super::*;
+use crate::fusion::orchestrator::{Launch, Limits, Orchestrator, Outcome, PassOutcome, Roster, Step};
+use crate::fusion::policy::{self, ChangeStats};
+use crate::fusion::verdict::{self, Parsed};
+use crate::fusion::{prompts, roles, signals, Pattern, Role, Tier};
+use std::path::Path;
+
+/// The profiles that will take the roles of this turn.
+#[derive(Default)]
+pub(super) struct FusionRoster {
+    pub judge: Option<Profile>,
+    pub escalate: Option<Profile>,
+    pub critics: Vec<Profile>,
+}
+
+/// What the worker found out about a finished turn.
+pub(super) struct FusionPlan {
+    pub pattern: Pattern,
+    pub reason: String,
+    pub diff: String,
+    pub stat: String,
+    /// Snapshot at the end of the main pass (the draft is `start..end`).
+    pub end: String,
+    pub roster: FusionRoster,
+}
+
+/// State of a reviewed turn while its passes run.
+pub(super) struct FusionRun {
+    orch: Orchestrator,
+    roster: FusionRoster,
+    task: String,
+    main: Decision,
+    draft_start: String,
+    draft_end: String,
+    /// The diff the reviewers read (capped), and whether it was cut.
+    shown: String,
+    truncated: bool,
+    stat: String,
+    /// The role of the pass in flight.
+    role: Role,
+    /// The end check of a reviewer failed: its verdict cannot be trusted.
+    pub check_failed: bool,
+}
+
+/// Added and removed lines of a unified diff (not the file headers).
+pub fn count_lines(diff: &str) -> usize {
+    diff.lines().filter(|l| (l.starts_with('+') && !l.starts_with("+++")) || (l.starts_with('-') && !l.starts_with("---"))).count()
+}
+
+/// The worker's job: wait for the end snapshot, read the change, choose the pattern and the
+/// reviewers. Pure of the chat: everything comes in as arguments.
+pub fn plan_turn(
+    cfg: &Config,
+    cwd: &Path,
+    tier: Tier,
+    user: &str,
+    decision: &Decision,
+    start: &str,
+    slot: Option<snapshot::EndSlot>,
+) -> Result<FusionPlan, String> {
+    let end = slot
+        .and_then(|s| s.wait(Duration::from_secs(30)))
+        .flatten()
+        .or_else(|| snapshot::take_end(cwd))
+        .ok_or("no end-of-turn snapshot")?;
+    let (diff, stat) = snapshot::diff(cwd, start, &end)?;
+    let files = snapshot::files_between(cwd, start, &end)?.len();
+    let changed = ChangeStats { files, lines: count_lines(&diff) };
+    let sig = signals::signals(user, 0);
+    let main = &decision.profile;
+    let (pattern, reason) = policy::choose_pattern(tier, &sig, main.class, changed, decision.review_worth, cfg.routing.review_min_lines);
+    let mut roster = FusionRoster::default();
+    if pattern != Pattern::Single {
+        let mut agents: Vec<AgentKind> = cfg.profiles.iter().filter(|p| p.enabled).map(|p| p.agent).collect();
+        agents.sort_by_key(|a| *a as u8);
+        agents.dedup();
+        let quotas = crate::limits::gather_cached(cfg, &agents);
+        let left = |p: &Profile| crate::limits::for_profile(p, &quotas).map(|q| q.min_remaining);
+        let (health, now, avoid) = (crate::fusion::health::Health::load_default(), sessions::now(), cfg.avoid_below_pct / 100.0);
+        let capable = |p: &Profile| adapters::review_capable(cfg, p);
+        match pattern {
+            Pattern::Cascade => {
+                roster.judge = roles::pick_judge(main, &cfg.profiles, &health, &left, avoid, now, capable).cloned();
+                roster.escalate = roles::pick_escalate(main, &cfg.profiles, &health, &left, avoid, now).cloned();
+            }
+            _ => {
+                let n = cfg.routing.critics.max(1);
+                roster.critics = roles::pick_critics_with_quota(&cfg.profiles, Some(main), &health, now, n, &left, avoid, capable)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+            }
+        }
+    }
+    Ok(FusionPlan { pattern, reason, diff, stat, end, roster })
+}
+
+fn remarks_text(r: &[verdict::MergedIssue]) -> Vec<String> {
+    let mut out = vec![format!("◆ remarks, not acted upon: {} issue{}", r.len(), if r.len() == 1 { "" } else { "s" })];
+    for m in r {
+        let at = match (&m.issue.file, m.issue.line) {
+            (Some(f), Some(l)) => format!("{f}:{l} — "),
+            (Some(f), None) => format!("{f} — "),
+            _ => String::new(),
+        };
+        out.push(format!("  {:<8} {at}{}  (reported by {})", m.issue.severity.to_string(), m.issue.message, m.reported_by.join(", ")));
+    }
+    out
+}
+
+impl Chat {
+    /// A main turn just ended: is it one to review? (tier, wrote, finished, not a pass of a chain)
+    pub(super) fn fusion_candidate(&self, entry: usize) -> Option<(String, Decision, String, Option<snapshot::EndSlot>)> {
+        if !matches!(self.tier, Tier::High | Tier::Max) || self.chain.is_some() {
+            return None;
+        }
+        let Some(Entry::Turn { user, reply, .. }) = self.entries.get(entry) else { return None };
+        if reply.state != State::Done || reply.read_only || reply.aside || reply.chain_id.is_some() || reply.superseded {
+            return None;
+        }
+        Some((user.clone(), reply.decision.clone()?, reply.snap.clone()?, reply.end_slot.clone()))
+    }
+
+    /// Count the change and choose the reviewers off the UI thread; `Msg::FusionPlanned` answers.
+    pub(super) fn start_fusion_plan(&mut self, entry: usize, job: (String, Decision, String, Option<snapshot::EndSlot>), env: &Env) {
+        let (user, decision, start, slot) = job;
+        self.gen += 1;
+        let gen = self.gen;
+        self.phase = Phase::Guard { gen };
+        self.fusion_wait = Some((gen, entry));
+        let (cfg, cwd, tier, tx) = (env.cfg.clone(), self.cwd(env), self.tier, self.tx.clone());
+        std::thread::spawn(move || {
+            let r = plan_turn(&cfg, &cwd, tier, &user, &decision, &start, slot);
+            let _ = tx.send(Msg::FusionPlanned(gen, entry, Box::new(r)));
+        });
+    }
+
+    /// The worker's answer: start the reviewed turn, or note why not.
+    pub(super) fn fusion_planned(&mut self, entry: usize, r: Result<FusionPlan, String>, env: &Env) {
+        let dim_ = dim();
+        let plan = match r {
+            Ok(p) => p,
+            Err(e) => {
+                self.info(vec![Line::styled(format!("  ◆ review skipped: {}", adapters::short(&e, 200)), dim_)]);
+                return;
+            }
+        };
+        let tier = self.tier;
+        let who = |p: &Option<Profile>| p.as_ref().map(|p| p.id.clone()).unwrap_or_else(|| "none".into());
+        let roles_text = match plan.pattern {
+            Pattern::Cascade => format!("judge {}, escalate {}", who(&plan.roster.judge), who(&plan.roster.escalate)),
+            Pattern::Critique => format!("critics {}", plan.roster.critics.iter().map(|p| p.id.clone()).collect::<Vec<_>>().join(", ")),
+            Pattern::Single => String::new(),
+        };
+        let note = format!(
+            "fusion·{tier} · {} — {}{}",
+            plan.pattern,
+            plan.reason,
+            if roles_text.is_empty() { String::new() } else { format!(" · {roles_text}") }
+        );
+        let Some(Entry::Turn { user, reply, .. }) = self.entries.get_mut(entry) else { return };
+        reply.fusion_note = Some(note.clone());
+        if plan.pattern == Pattern::Single {
+            return;
+        }
+        let (task, Some(main), Some(start)) = (user.clone(), reply.decision.clone(), reply.snap.clone()) else { return };
+        let id = store::new_id();
+        reply.chain_id = Some(id.clone());
+        let (shown, truncated) = prompts::cap_diff(&plan.diff, env.cfg.routing.review_diff_chars);
+        let roster =
+            Roster { judge: plan.roster.judge.is_some(), escalate: plan.roster.escalate.is_some(), critics: plan.roster.critics.len() };
+        let limits = Limits { max_passes: env.cfg.routing.max_passes, review_rounds: env.cfg.routing.review_rounds };
+        let run = FusionRun {
+            orch: Orchestrator::new(plan.pattern, limits, roster),
+            roster: plan.roster,
+            task,
+            main,
+            draft_start: start,
+            draft_end: plan.end,
+            shown,
+            truncated,
+            stat: plan.stat,
+            role: Role::Main,
+            check_failed: false,
+        };
+        self.info(vec![Line::styled(format!("  ◆ {note}"), dim_)]);
+        self.chain = Some(Chain { id: Some(id), pending: VecDeque::new(), follow: Follow::Fusion(Box::new(run)), current: None });
+        let step = match self.chain.as_mut() {
+            Some(Chain { follow: Follow::Fusion(run), .. }) => run.orch.on_main_done(),
+            _ => return,
+        };
+        if self.fusion_apply(step, env) {
+            self.launch_next(env);
+        }
+    }
+
+    /// Carry out what the orchestrator asked. True: a pass was queued, launch it.
+    pub(super) fn fusion_apply(&mut self, step: Step, env: &Env) -> bool {
+        match step {
+            Step::Launch(l) => match self.fusion_plan_pass(l, env) {
+                Some(plan) => {
+                    if let Some(c) = self.chain.as_mut() {
+                        c.pending.push_back(plan);
+                    }
+                    true
+                }
+                None => {
+                    self.chain = None;
+                    self.info(vec![Line::styled("  ◆ review stopped: no profile for the next pass", dim())]);
+                    false
+                }
+            },
+            Step::Restore => {
+                let Some(Chain { follow: Follow::Fusion(run), .. }) = self.chain.as_ref() else { return false };
+                let (start, end) = (run.draft_start.clone(), run.draft_end.clone());
+                self.gen += 1;
+                let gen = self.gen;
+                self.phase = Phase::Guard { gen };
+                let (cwd, tx) = (self.cwd(env), self.tx.clone());
+                std::thread::spawn(move || {
+                    let r = snapshot::restore_turn(&cwd, &start, &end, false);
+                    let _ = tx.send(Msg::Restored(gen, r));
+                });
+                false
+            }
+            Step::Done(out) => {
+                self.chain = None;
+                self.fusion_done(out);
+                false
+            }
+        }
+    }
+
+    fn fusion_done(&mut self, out: Outcome) {
+        let mut lines: Vec<Line<'static>> = out.notes.iter().map(|n| Line::styled(format!("  ◆ {n}"), dim())).collect();
+        if !out.remarks.is_empty() {
+            for (i, l) in remarks_text(&out.remarks).into_iter().enumerate() {
+                lines.push(Line::styled(if i == 0 { format!("  {l}") } else { l }, dim()));
+            }
+        }
+        if !lines.is_empty() {
+            self.info(lines);
+        }
+    }
+
+    /// The draft was put back (or could not be): the stronger agent starts over.
+    pub(super) fn fusion_restored(&mut self, r: Result<snapshot::Undone, String>, env: &Env) {
+        let warn = Style::default().fg(th::due());
+        if self.chain.is_none() {
+            return;
+        }
+        match r {
+            Ok(snapshot::Undone { files, kept }) => {
+                let mut l = vec![Line::styled(
+                    format!("  ↶ draft put back ({} file(s)); the stronger agent starts over", files.len()),
+                    Style::default().fg(th::ok()),
+                )];
+                l.extend(files_lines(&files));
+                if !kept.is_empty() {
+                    l.push(Line::styled(
+                        format!("    kept (edited since the draft ended): {}", adapters::short(&kept.join(", "), 200)),
+                        warn,
+                    ));
+                }
+                self.info(l);
+                let step = match self.chain.as_mut() {
+                    Some(Chain { follow: Follow::Fusion(run), .. }) => run.orch.restored(),
+                    _ => return,
+                };
+                if self.fusion_apply(step, env) {
+                    self.launch_next(env);
+                }
+            }
+            Err(e) => {
+                self.chain = None;
+                self.info(vec![Line::styled(
+                    format!("  ◆ the draft could not be put back ({}): review stopped, files left as they are", adapters::short(&e, 200)),
+                    warn,
+                )]);
+            }
+        }
+    }
+
+    /// The plan of the pass an orchestrator step asks for.
+    fn fusion_plan_pass(&mut self, l: Launch, env: &Env) -> Option<PassPlan> {
+        let Some(Chain { follow: Follow::Fusion(run), .. }) = self.chain.as_mut() else { return None };
+        let reviewer = |p: &Profile, role: Role, word: &str, prompt: String| PassPlan {
+            label: format!("◇ {word} {}", p.id),
+            role,
+            decision: super::review::review_decision(p.clone(), "fusion review"),
+            prompt,
+            read_only: true,
+            permissions: adapters::REVIEW.to_string(),
+            aside: true,
+            guard: true,
+            resume_session: false,
+            snap: false,
+            handed: 0,
+        };
+        match l {
+            Launch::Judge => {
+                run.role = Role::Judge;
+                let p = run.roster.judge.clone()?;
+                Some(reviewer(&p, Role::Judge, "judge", prompts::judge(&run.task, &run.shown, run.truncated, &run.stat)))
+            }
+            Launch::Critic(i) => {
+                run.role = Role::Critic;
+                let p = run.roster.critics.get(i)?.clone();
+                Some(reviewer(&p, Role::Critic, "critic", prompts::critic(&run.task, &run.shown, run.truncated, &run.stat)))
+            }
+            Launch::Revise { issues } => {
+                run.role = Role::Revise;
+                let decision = run.main.clone();
+                Some(PassPlan {
+                    label: format!("◆ revise {}", decision.profile.id),
+                    role: Role::Revise,
+                    prompt: prompts::revise(&run.task, &issues),
+                    decision,
+                    read_only: false,
+                    permissions: self.permissions.clone(),
+                    aside: false,
+                    guard: false,
+                    resume_session: true,
+                    snap: true,
+                    handed: 0,
+                })
+            }
+            Launch::Escalate { issues, rejected } => {
+                run.role = Role::Escalate;
+                let p = run.roster.escalate.clone()?;
+                let same = super::super::fusion::roles::family(&p) == super::super::fusion::roles::family(&run.main.profile);
+                let prompt = prompts::escalate(&run.task, &run.shown, &issues, rejected);
+                let kind = p.agent;
+                // the same agent resumes its own session; another one is handed the conversation
+                let (prompt, handed) = if same {
+                    (prompt, 0)
+                } else {
+                    let (excerpt, handed) = handoff(&self.entries, context_budget(env.cfg.chat.context_chars, None));
+                    (build_prompt(&prompt, None, kind, &excerpt, handed, false), handed)
+                };
+                Some(PassPlan {
+                    label: format!("◆ escalate {}", p.id),
+                    role: Role::Escalate,
+                    decision: super::review::review_decision(
+                        p,
+                        if rejected { "fusion: the draft was rejected, start over" } else { "fusion: takes the draft over" },
+                    ),
+                    prompt,
+                    read_only: false,
+                    permissions: self.permissions.clone(),
+                    aside: false,
+                    guard: false,
+                    resume_session: same,
+                    snap: true,
+                    handed,
+                })
+            }
+        }
+    }
+
+    /// A pass of a reviewed turn ended: tell the orchestrator and carry out its answer.
+    pub(super) fn fusion_record(&mut self, entry: usize, state: State, text: String, who: String, env: &Env) -> bool {
+        let (role, context, check_failed) = match self.chain.as_ref() {
+            Some(Chain { follow: Follow::Fusion(run), .. }) => (run.role, run.shown.clone(), run.check_failed),
+            _ => return false,
+        };
+        let failed = state != State::Done || check_failed;
+        let reviewer = matches!(role, Role::Judge | Role::Critic);
+        let (verdict, wrote) = match (failed, reviewer) {
+            (false, true) => {
+                let parsed = verdict::parse_verdict_in(&text, &context);
+                let word = if role == Role::Judge { "judge" } else { "critic" };
+                let lines = verdict_text_as(&format!("◆ {word} "), &who, &parsed);
+                let color = match &parsed {
+                    Parsed::Ok(v) => match v.verdict {
+                        verdict::Decision::Accept => th::ok(),
+                        verdict::Decision::Revise => th::warn(),
+                        verdict::Decision::Reject => th::due(),
+                    },
+                    Parsed::Unknown(_) => th::warn(),
+                };
+                let lines: Vec<Line<'static>> = lines
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, l)| Line::styled(l, if i == 0 { Style::default().fg(color).add_modifier(Modifier::BOLD) } else { dim() }))
+                    .collect();
+                if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(entry) {
+                    reply.review_note = Some(super::review::note_text(&who, &parsed));
+                }
+                self.info(lines);
+                (parsed, false)
+            }
+            _ => (Parsed::Unknown(String::new()), !reviewer && !failed),
+        };
+        let out = PassOutcome { who, verdict, wrote, failed };
+        let step = match self.chain.as_mut() {
+            Some(Chain { follow: Follow::Fusion(run), .. }) => run.orch.on_pass_end(role, out),
+            _ => return false,
+        };
+        self.persist(env);
+        self.fusion_apply(step, env)
+    }
+}

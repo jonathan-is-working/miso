@@ -562,6 +562,27 @@ impl Chat {
                         if r.handed > 0 {
                             l.push(kv("context", &format!("{} exchange(s) handed over", r.handed)));
                         }
+                        // the review of the last turn that was read for one: pattern, reason, reviewers
+                        let fusion = self.entries.iter().rev().find_map(|e| match e {
+                            Entry::Turn { reply, .. } => reply.fusion_note.clone(),
+                            _ => None,
+                        });
+                        if let Some(f) = fusion {
+                            l.extend(wrap_line(&format!("  review       {f}"), w, dim()));
+                        }
+                        let passes: Vec<String> = self
+                            .entries
+                            .iter()
+                            .filter_map(|e| match e {
+                                Entry::Turn { user, reply, .. } if reply.chain_id.is_some() && (user.starts_with('◇') || user.starts_with('◆')) => {
+                                    Some(user.clone())
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        if !passes.is_empty() {
+                            l.extend(wrap_line(&format!("  passes       {}", adapters::short(&passes.join(" · "), 300)), w, dim()));
+                        }
                         self.info(l);
                     }
                 }

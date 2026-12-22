@@ -125,7 +125,6 @@ fn ids<'a>(it: impl Iterator<Item = &'a Profile>) -> String {
 }
 
 /// What a turn changed, counted on its diff.
-#[allow(dead_code)] // used by the fusion turn wiring
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ChangeStats {
     pub files: usize,
@@ -139,7 +138,6 @@ pub struct ChangeStats {
 /// more, or the selector's `review_worth`. `Max` reviews any written line. A review is a cascade
 /// when the main is below the top class (a judge, then a stronger agent if needed) and a
 /// critique when it is already top class (critics, then the main revises).
-#[allow(dead_code)] // used by the fusion turn wiring
 pub fn choose_pattern(
     tier: Tier,
     s: &Signals,

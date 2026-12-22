@@ -10,8 +10,6 @@
 //! One round only: nothing reviews the revision. A pass that fails or answers without a
 //! structured verdict never fails the turn; it ends the review with a note.
 
-#![allow(dead_code)] // wired into the chat in the next commit
-
 use super::verdict::{self, Issue, MergedIssue, Parsed, Severity, Verdict};
 use super::{Pattern, Role};
 
@@ -115,6 +113,7 @@ impl Orchestrator {
     }
 
     /// Passes started so far, the main one included.
+    #[cfg(test)]
     pub fn passes(&self) -> usize {
         self.passes
     }
