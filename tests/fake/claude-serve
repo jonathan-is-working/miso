@@ -2,10 +2,14 @@
 # Fake `claude` for the app-server tests: streams text, runs a command, writes a file.
 # FAKE_SLEEP=n keeps the turn open n seconds (interrupt tests). Records argv in $FAKE_LOG.
 echo "$*" >> "${FAKE_LOG:-/dev/null}"
-case "$*" in *"/usage"*) exit 0 ;; esac  # the quota probe: nothing to report
+case "$*" in *"/usage"*)  # the quota probe
+  echo '{"result":"Current session: 25% used · resets 7pm (UTC)\nCurrent week (all models): 8% used · resets Nov 20, 7pm (UTC)"}'
+  exit 0 ;;
+esac
 prompt=$(cat)
 sid="fake-serve-session"
 echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$sid\",\"model\":\"fake-model\"}"
+echo "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"unifiedWindows\":{\"five_hour\":{\"utilization\":0.31,\"resetsAt\":$(( $(date +%s) + 3600 ))},\"seven_day\":{\"utilization\":0.09,\"resetsAt\":$(( $(date +%s) + 86400 ))}}}}"
 echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Looking "}}}'
 echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"around."}}}'
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Looking around."}]}}'

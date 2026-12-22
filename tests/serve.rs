@@ -230,3 +230,31 @@ fn unknown_methods_get_a_json_rpc_error() {
     let (r, _) = call(&mut ws, "m", "model/list", json!({}));
     assert_eq!(r["result"]["data"][0]["displayName"], "miso · standard");
 }
+
+#[test]
+fn rate_limits_are_read_before_a_turn_and_pushed_after_it() {
+    let f = fixture("usage", None, None);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    // before any turn: the reference profile's agent, from its quota reading (no reset time in /usage text)
+    let (r, _) = call(&mut ws, "rl", "account/rateLimits/read", Value::Null);
+    let rl = &r["result"]["rateLimits"];
+    assert_eq!(rl["limitId"], "claude");
+    assert_eq!((rl["primary"]["usedPercent"].as_i64(), rl["primary"]["windowDurationMins"].as_i64()), (Some(25), Some(300)));
+    assert_eq!((rl["secondary"]["usedPercent"].as_i64(), rl["secondary"]["windowDurationMins"].as_i64()), (Some(8), Some(10080)));
+    assert_eq!(r["result"]["ordinaryUsageAllowed"], true);
+    // a turn: the agent's own rate-limit event gives exact numbers, pushed once the turn ended
+    let (_, mut notes) =
+        call(&mut ws, "t", "turn/start", json!({"threadId": thread, "input": [{"type": "text", "text": "hi", "text_elements": []}]}));
+    notes.extend(until_completed(&mut ws));
+    let upd = loop {
+        if let Some(n) = notes.iter().find(|n| n["method"] == "account/rateLimits/updated") {
+            break n.clone();
+        }
+        notes.push(read(&mut ws));
+    };
+    let rl = &upd["params"]["rateLimits"];
+    assert_eq!(rl["primary"]["usedPercent"], 31);
+    assert_eq!(rl["secondary"]["usedPercent"], 9);
+    assert!(rl["primary"]["resetsAt"].as_i64().unwrap() > 1_700_000_000);
+}

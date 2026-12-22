@@ -92,7 +92,7 @@ fn agent_name(a: AgentKind) -> &'static str {
 }
 
 /// Rows of `q` that limit this (agent, model).
-fn applicable<'a>(agent: AgentKind, model: Option<&str>, q: &'a AgentQuota) -> Vec<&'a QuotaRow> {
+pub(crate) fn applicable<'a>(agent: AgentKind, model: Option<&str>, q: &'a AgentQuota) -> Vec<&'a QuotaRow> {
     let m = model.unwrap_or("").to_lowercase();
     match agent {
         AgentKind::Claude => q

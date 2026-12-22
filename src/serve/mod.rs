@@ -9,6 +9,7 @@
 pub mod exec;
 pub mod translate;
 pub mod ui;
+pub mod usage;
 
 use crate::adapters::{self, Event};
 use crate::registry::{AgentKind, Config};
@@ -46,7 +47,16 @@ struct Thread {
     warned: [bool; 4],
 }
 
+/// What the usage display follows: the agent that served the last turn.
+#[derive(Default)]
+struct UsageState {
+    agent: Option<(AgentKind, Option<String>)>,
+    /// Rate-limit windows the agents reported during their turns.
+    events: HashMap<usize, Vec<crate::adapters::LimitWindow>>,
+}
+
 pub struct Shared {
+    usage: Mutex<UsageState>,
     cfg: Config,
     cwd: PathBuf,
     state_dir: PathBuf,
@@ -73,6 +83,7 @@ impl Server {
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let _ = std::fs::create_dir_all(&state_dir);
         let shared = Arc::new(Shared {
+            usage: Mutex::new(UsageState::default()),
             cfg,
             cwd,
             state_dir,
@@ -154,6 +165,14 @@ fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, v: Value) {
     let Some(method) = v["method"].as_str() else { return };
     // a notification (initialized...) has no id
     let Some(id) = v.get("id").cloned() else { return };
+    if method == "account/rateLimits/read" {
+        // reading a quota can take seconds (`claude -p /usage`): answered from a thread
+        let (sh, tx) = (sh.clone(), tx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(json!({"id": id, "result": usage::read_result(rate_limits(&sh))}));
+        });
+        return;
+    }
     let reply = match dispatch(sh, tx, method, &v["params"]) {
         Ok(result) => json!({"id": id, "result": result}),
         Err((code, message)) => json!({"id": id, "error": {"code": code, "message": message}}),
@@ -429,6 +448,35 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
     }
 }
 
+/// The `RateLimitSnapshot` of the agent holding the conversation (before any turn: the
+/// reference profile's agent), from its quota reading and what it reported during its turns.
+fn rate_limits(sh: &Shared) -> Value {
+    let (agent, model, events) = {
+        let u = lock(&sh.usage);
+        match &u.agent {
+            Some((a, m)) => (*a, m.clone(), u.events.get(&(*a as usize)).cloned().unwrap_or_default()),
+            None => {
+                let p = sh.cfg.profiles.iter().find(|p| p.id == sh.cfg.reference).or_else(|| sh.cfg.profiles.iter().find(|p| p.enabled));
+                let (a, m) = p.map(|p| (p.agent, p.model.clone())).unwrap_or((AgentKind::Claude, None));
+                (a, m, u.events.get(&(a as usize)).cloned().unwrap_or_default())
+            }
+        }
+    };
+    let reading = if agent == AgentKind::Acp { vec![] } else { crate::limits::gather_cached(&sh.cfg, &[agent]) };
+    let q = reading.first();
+    let wins = usage::windows(agent, model.as_deref(), q, &events, now_secs());
+    usage::snapshot(agent, &wins, q.map(|q| q.extra.as_slice()).unwrap_or(&[]))
+}
+
+/// After a turn: the client's usage display follows the agent that just ran.
+fn push_rate_limits(sh: &Arc<Shared>, tx: &Sender<Value>) {
+    let (sh, tx) = (sh.clone(), tx.clone());
+    std::thread::spawn(move || {
+        crate::limits::invalidate();
+        let _ = tx.send(translate::note("account/rateLimits/updated", json!({"rateLimits": rate_limits(&sh)})));
+    });
+}
+
 /// `command/exec`: the client's `/diff` screen asks the server to run git. Only `git` is run
 /// here (the connection is unauthenticated, even if loopback); agents have their own path.
 fn command_exec(sh: &Shared, p: &Value) -> Rpc {
@@ -515,6 +563,7 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
             send(tr.finish("completed", None));
         } else {
             run_turn(&sh, &id, &mut tr, &request, &cwd, &run, &send);
+            push_rate_limits(&sh, &tx);
         }
         if let Some(t) = lock(&sh.threads).get_mut(&id) {
             t.running = None;
@@ -576,10 +625,14 @@ fn run_turn(
     if let Some(d) = exec::GitDiffer::start(cwd) {
         tr.set_differ(Box::new(d));
     }
+    lock(&sh.usage).agent = Some((kind, decision.profile.model.clone()));
     let mut got_session = None;
     let end = exec::run_agent(adapter.as_ref(), &launch, cwd, run, &mut |ev| {
         match &ev {
             Event::Session(s) => got_session = Some(s.clone()),
+            Event::RateLimits(w) => {
+                lock(&sh.usage).events.insert(kind as usize, w.clone());
+            }
             Event::Result { final_text: Some(t), .. } if !tr.has_text() => send(tr.event(Event::Text(t.clone()))),
             _ => {}
         }
@@ -619,6 +672,7 @@ mod tests {
         )
         .unwrap();
         Arc::new(Shared {
+            usage: Mutex::new(UsageState::default()),
             cfg,
             cwd: dir.clone(),
             state_dir: dir,
