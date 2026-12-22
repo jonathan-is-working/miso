@@ -1,3 +1,4 @@
+use super::fusionrun::render_reviewer;
 use super::*;
 
 impl Chat {
@@ -311,21 +312,26 @@ impl Chat {
                     out.push(Line::styled(format!("  code {}", code.map(|c| c.to_string()).unwrap_or("?".into())), dim()));
                 }
                 Entry::Turn { user, skill, reply } => {
-                    let shown = match (&reply.display, skill) {
-                        (Some(d), _) => d.clone(),
-                        (None, Some(s)) => format!("${} {user}", s.name).trim_end().to_string(),
-                        (None, None) => user.clone(),
-                    };
-                    out.extend(render_user(&shown, w));
-                    out.extend(render_head(reply, w));
-                    let mut i = 0;
-                    while i < reply.parts.len() {
-                        let end = segment_end(&reply.parts, i, self.tools_full);
-                        out.extend(render_segment(&reply.parts[i..end], w, &self.root, self.tools_full, None));
-                        i = end;
-                    }
-                    if feet || reply.ended() {
-                        out.extend(render_foot(reply, w));
+                    // a judge or a critic: one line, or its verdict in full (Ctrl-T)
+                    if matches!(reply.role, Some(crate::fusion::Role::Judge | crate::fusion::Role::Critic)) {
+                        out.extend(render_reviewer(reply, self.passes_open));
+                    } else {
+                        let shown = match (&reply.display, skill) {
+                            (Some(d), _) => d.clone(),
+                            (None, Some(s)) => format!("${} {user}", s.name).trim_end().to_string(),
+                            (None, None) => user.clone(),
+                        };
+                        out.extend(render_user(&shown, w));
+                        out.extend(render_head(reply, w));
+                        let mut i = 0;
+                        while i < reply.parts.len() {
+                            let end = segment_end(&reply.parts, i, self.tools_full);
+                            out.extend(render_segment(&reply.parts[i..end], w, &self.root, self.tools_full, None));
+                            i = end;
+                        }
+                        if feet || reply.ended() {
+                            out.extend(render_foot(reply, w));
+                        }
                     }
                     let closing = match reply.chain_id.as_deref() {
                         Some(id) if last_of(id) == Some(n) => summary_of(id),

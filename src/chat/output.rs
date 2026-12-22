@@ -248,6 +248,23 @@ impl Chat {
         self.img_key = Some(key);
     }
 
+    pub(super) fn reply_collapsed(&self, entry: usize) -> bool {
+        matches!(self.entries.get(entry), Some(Entry::Turn { reply, .. }) if reply.collapsed)
+    }
+
+    /// Ctrl-T: reviewer passes in full / as one line each, from the next one on.
+    pub(super) fn toggle_passes(&mut self) {
+        self.passes_open = !self.passes_open;
+        self.flash = Some((
+            if self.passes_open {
+                "review passes: in full from now on (Ctrl-T to fold them again)".to_string()
+            } else {
+                "review passes: one line each from now on (Ctrl-T to unfold)".to_string()
+            },
+            false,
+        ));
+    }
+
     pub(super) fn reply_mut(&mut self, entry: usize) -> Option<&mut Reply> {
         match self.entries.get_mut(entry) {
             Some(Entry::Turn { reply, .. }) => Some(reply),
@@ -275,6 +292,12 @@ impl Chat {
         let root = self.root.clone();
         let full = self.tools_full;
         let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(entry) else { return };
+        if reply.collapsed {
+            // a reviewer pass shown as one line: its verdict line says it all
+            (reply.head_done, reply.committed, reply.text_lines) = (true, reply.parts.len(), 0);
+            reply.foot_done |= reply.ended();
+            return;
+        }
         let mut out = vec![];
         if !reply.head_done && (reply.decision.is_some() || reply.ended()) {
             out.extend(render_head(reply, w));

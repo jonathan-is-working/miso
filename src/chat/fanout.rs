@@ -281,7 +281,9 @@ impl Chat {
                 Some(Entry::Turn { user, .. }) => user.clone(),
                 _ => continue,
             };
-            self.emit(vec![Line::raw(""), Line::styled(format!("  {label}"), dim())]);
+            if !self.reply_collapsed(*e) {
+                self.emit(vec![Line::raw(""), Line::styled(format!("  {label}"), dim())]);
+            }
             self.sync(*e);
         }
         if !warnings.is_empty() {

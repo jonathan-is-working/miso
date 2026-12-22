@@ -260,6 +260,7 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
         branch: git_branch(&env.cwd),
         spinner_on: crate::dashboard::load_spinner_setting(),
         tools_full: crate::dashboard::load_tools_setting(),
+        passes_open: false,
         wipe: false,
         clip_focus: std::sync::Arc::new(AtomicBool::new(true)),
         dirs_untold: [true; 4],

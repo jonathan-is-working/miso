@@ -113,6 +113,9 @@ pub(super) struct Reply {
     pub(super) verdict: Option<(String, usize)>,
     /// The verdict as shown in full (first line, issues, summary), kept for the expanded view. Saved.
     pub(super) verdict_lines: Vec<String>,
+    /// A reviewer pass written as one line (see `Chat::passes_open`): no label, head or foot of
+    /// its own in the scrollback. Not saved.
+    pub(super) collapsed: bool,
     /// The pass wrote files although it was read-only: they were put back. Not saved.
     pub(super) wrote: bool,
     /// The task this pass was recorded under (for the marks set after it ended). Not saved.
@@ -162,6 +165,7 @@ impl Reply {
             chain_id: None,
             fusion_note: None,
             fusion_summary: None,
+            collapsed: false,
             verdict: None,
             verdict_lines: vec![],
             wrote: false,
@@ -513,6 +517,9 @@ pub(super) struct Chat {
     pub(super) spinner_on: bool,
     /// `/tools full`: every tool call in full, not one summary line per group
     pub(super) tools_full: bool,
+    /// Ctrl-T: the reviewer passes of a reviewed turn are written in full, not as one line each
+    /// (what is already in the scrollback stays as it was written).
+    pub(super) passes_open: bool,
     pub(super) verb_seed: u64,
     /// A conversation was reopened: clear the terminal, scrollback included, before showing it.
     pub(super) wipe: bool,

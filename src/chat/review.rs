@@ -623,6 +623,9 @@ impl Chat {
         reply.aside = aside;
         reply.read_only = read_only;
         reply.review = guard;
+        // a reviewer pass is one line unless the user asked for them in full (Ctrl-T)
+        reply.collapsed = guard && !self.passes_open && matches!(self.chain.as_ref().map(|c| &c.follow), Some(Follow::Fusion(_)));
+        let collapsed = reply.collapsed;
         reply.chain_id = self.chain.as_ref().and_then(|c| c.id.clone());
         reply.role = Some(role);
         reply.pattern = match self.chain.as_ref().map(|c| &c.follow) {
@@ -631,7 +634,7 @@ impl Chat {
         };
         self.entries.push(Entry::Turn { user: label.clone(), skill: None, reply });
         let entry = self.entries.len() - 1;
-        if !label_now {
+        if !label_now || collapsed {
         } else if aside || label.starts_with('◆') || label.starts_with('◇') {
             self.emit(vec![Line::raw(""), Line::styled(format!("  {label}"), dim())]);
         } else {

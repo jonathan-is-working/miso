@@ -298,6 +298,7 @@ impl Chat {
                     ("Tab", "complete; while an agent works: queue the message"),
                     ("Shift-Tab · Alt-M", "mode: edits → auto → plan (read-only) · cycle forced profiles (like /model)"),
                     ("Ctrl-F", "routing tier: standard → high → max → eco (same as /tier, /eco)"),
+                    ("Ctrl-T", "review passes (judge, critics): one line each / in full, from the next one on"),
                     ("↑ / ↓ · Ctrl-R", "message history (kept across runs) · search it"),
                     ("Enter while codex works", "add the message to its running turn (other agents: queued)"),
                     ("Ctrl-V · drop a file", "attach an image (claude, codex)"),

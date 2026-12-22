@@ -106,6 +106,54 @@ pub fn count_lines(diff: &str) -> usize {
     diff.lines().filter(|l| (l.starts_with('+') && !l.starts_with("+++")) || (l.starts_with('-') && !l.starts_with("---"))).count()
 }
 
+/// "◇ judge claude-sonnet · revise (2 issues) · 4 s · $0.012": one line for a pass of a reviewed
+/// turn, what a folded reviewer shows (and `/why` lists).
+pub(super) fn pass_line(r: &Reply) -> String {
+    let role = r.role.unwrap_or(Role::Main);
+    let who = r.decision.as_ref().map(|d| d.profile.id.clone()).unwrap_or_default();
+    let mark = if matches!(role, Role::Judge | Role::Critic) { "◇" } else { "◆" };
+    let what = match (r.state, &r.verdict) {
+        (State::Done, Some((v, n))) if v == "unknown" => {
+            let _ = n;
+            "no structured verdict".to_string()
+        }
+        (State::Done, Some((v, 0))) => format!("{v} · no issues"),
+        (State::Done, Some((v, n))) => format!("{v} · {}", issues_word(*n)),
+        (State::Done, None) => "done".to_string(),
+        (State::Interrupted, _) => "stopped".to_string(),
+        (State::Routing | State::Running, _) => "running".to_string(),
+        (_, _) => format!("failed{}", r.error.as_deref().map(|e| format!(" — {}", adapters::short(e, 80))).unwrap_or_default()),
+    };
+    let time = r.elapsed.map(|d| format!(" · {}", secs(d))).unwrap_or_default();
+    let cost = r.usage.cost_usd.map(|c| format!(" · ${c:.3}")).unwrap_or_default();
+    format!("{mark} {role} {who} · {what}{time}{cost}")
+}
+
+/// A reviewer pass in a transcript or the history view: one line, or its whole verdict when the
+/// passes are unfolded. Colour as when it was written.
+pub(super) fn render_reviewer(r: &Reply, open: bool) -> Vec<Line<'static>> {
+    let color = pass_color(r);
+    let mut out = vec![Line::raw("")];
+    if open && !r.verdict_lines.is_empty() {
+        for (i, l) in r.verdict_lines.iter().enumerate() {
+            out.push(Line::styled(l.clone(), if i == 0 { Style::default().fg(color).add_modifier(Modifier::BOLD) } else { dim() }));
+        }
+    } else {
+        out.push(Line::styled(format!("  {}", pass_line(r)), Style::default().fg(color)));
+    }
+    out
+}
+
+fn pass_color(r: &Reply) -> ratatui::style::Color {
+    match (r.state, r.verdict.as_ref().map(|v| v.0.as_str())) {
+        (State::Done, Some("accept")) => th::ok(),
+        (State::Done, Some("reject")) => th::due(),
+        (State::Done, Some(_)) => th::warn(),
+        (State::Done, None) => th::muted(),
+        _ => th::due(),
+    }
+}
+
 /// How a pass of a reviewed turn went, for the one-line summary.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PassBrief {
@@ -674,7 +722,7 @@ impl Chat {
                     },
                     Parsed::Unknown(_) => th::warn(),
                 };
-                let lines: Vec<Line<'static>> = lines
+                let mut lines: Vec<Line<'static>> = lines
                     .into_iter()
                     .enumerate()
                     .map(|(i, l)| Line::styled(l, if i == 0 { Style::default().fg(color).add_modifier(Modifier::BOLD) } else { dim() }))
@@ -684,11 +732,21 @@ impl Chat {
                     reply.verdict = Some(verdict_brief(&parsed));
                     reply.verdict_lines = lines_text.clone();
                     mark_verdict(reply.task_id.as_deref(), &parsed);
+                    if reply.collapsed {
+                        lines = vec![Line::styled(format!("  {}", pass_line(reply)), Style::default().fg(color))];
+                    }
                 }
                 self.info(lines);
                 (parsed, false)
             }
-            _ => (Parsed::Unknown(String::new()), !reviewer && !failed),
+            _ => {
+                // a folded reviewer that failed has no foot to say so: its line does
+                if let (true, Some(Entry::Turn { reply, .. })) = (reviewer && self.reply_collapsed(entry), self.entries.get(entry)) {
+                    let line = Line::styled(format!("  {}", pass_line(reply)), Style::default().fg(pass_color(reply)));
+                    self.info(vec![line]);
+                }
+                (Parsed::Unknown(String::new()), !reviewer && !failed)
+            }
         };
         let out = PassOutcome { who, verdict, wrote, failed };
         let step = match self.chain.as_mut() {
@@ -776,6 +834,45 @@ mod tests {
         assert!(chain_summary(Tier::High, Pattern::Cascade, "m", &failed, false).ends_with("judge j failed"));
         assert!(matches!(summary_tone(&[brief(Role::Judge, "j", Some("accept"), 0)]), Tone::Good));
         assert!(matches!(summary_tone(&critics), Tone::Warn));
+    }
+
+    fn judged(verdict: &str, n: usize) -> Reply {
+        let cfg = Config::parse(crate::registry::tests::SAMPLE).unwrap();
+        let mut r = Reply::new();
+        r.decision = Some(super::super::review::review_decision(cfg.profiles[0].clone(), "t"));
+        r.role = Some(Role::Judge);
+        r.state = State::Done;
+        r.elapsed = Some(Duration::from_secs(4));
+        r.usage.cost_usd = Some(0.0123);
+        r.verdict = Some((verdict.into(), n));
+        r.verdict_lines = vec![format!("◆ judge x: {verdict}"), "  high     a.rs:3 — bug".into()];
+        r
+    }
+
+    #[test]
+    fn a_folded_pass_is_one_line_with_verdict_issues_time_and_cost() {
+        let id = judged("revise", 2).decision.unwrap().profile.id;
+        assert_eq!(pass_line(&judged("revise", 2)), format!("◇ judge {id} · revise · 2 issues · 4 s · $0.012"));
+        assert!(pass_line(&judged("accept", 0)).contains("accept · no issues"));
+        assert!(pass_line(&judged("unknown", 0)).contains("no structured verdict"));
+        let mut failed = judged("accept", 0);
+        (failed.state, failed.error, failed.verdict) = (State::Failed, Some("boom".into()), None);
+        assert!(pass_line(&failed).contains("failed — boom"));
+    }
+
+    #[test]
+    fn a_reviewer_in_the_transcript_is_folded_or_unfolded_by_the_toggle() {
+        let text = |ls: Vec<Line>| ls.iter().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect::<String>()).collect::<Vec<_>>();
+        let r = judged("revise", 1);
+        let folded = text(render_reviewer(&r, false));
+        assert_eq!(folded.len(), 2, "a blank line and one line: {folded:?}");
+        let open = text(render_reviewer(&r, true));
+        assert_eq!(open.len(), 3);
+        assert!(open[2].contains("a.rs:3"));
+        // nothing recorded (an old conversation): one line even when unfolded
+        let mut old = judged("revise", 1);
+        old.verdict_lines.clear();
+        assert_eq!(text(render_reviewer(&old, true)).len(), 2);
     }
 
     #[test]
