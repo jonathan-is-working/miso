@@ -4,14 +4,20 @@
 //!
 //! A snapshot is a git commit object built with a private index (`GIT_INDEX_FILE`): tracked
 //! and untracked files, `.gitignore` respected. The user's index, HEAD and branches are never
-//! touched; a ref under `refs/sr/` keeps the object from being garbage-collected. Outside a
-//! git repository there are no snapshots.
+//! touched; a ref under `refs/miso/snapshots/` keeps the object from being garbage-collected. Outside a
+//! git repository there are no snapshots. Snapshots made before the rename have their ref under
+//! `refs/sr/snapshots/`: they are resolved by object id like any other, and pruning counts both
+//! namespaces together.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Most snapshots kept per repository (older refs are deleted).
 const KEEP: usize = 200;
+
+/// Where new snapshots are anchored, and where they were before the rename.
+const REF_NS: &str = "refs/miso/snapshots/";
+const LEGACY_REF_NS: &str = "refs/sr/snapshots/";
 
 fn git(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<String, String> {
     let mut c = Command::new("git");
@@ -46,7 +52,7 @@ fn tree(root: &Path) -> Result<String, String> {
     let gitdir = PathBuf::from(git(root, None, &["rev-parse", "--absolute-git-dir"])?);
     // unique per call, so that nothing else (another process included) shares the file
     let seq = INDEX_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let index = gitdir.join(format!("sr-index-{}-{seq}", std::process::id()));
+    let index = gitdir.join(format!("miso-index-{}-{seq}", std::process::id()));
     // start from the real index: its stat cache makes `add -A` fast
     let _ = std::fs::copy(gitdir.join("index"), &index);
     // keep the original's mtime: git re-reads (instead of trusting the stat cache of) the files
@@ -77,14 +83,15 @@ pub fn take(cwd: &Path) -> Result<String, String> {
     let root = root(cwd).ok_or("not a git repository")?;
     let t = tree(&root)?;
     let c = git(&root, None, &["commit-tree", &t, "-m", "miso snapshot"])?;
-    git(&root, None, &["update-ref", &format!("refs/sr/snapshots/{c}"), &c])?;
-    prune(&root);
+    git(&root, None, &["update-ref", &format!("{REF_NS}{c}"), &c])?;
+    prune(&root, KEEP);
     Ok(c)
 }
 
-fn prune(root: &Path) {
-    let Ok(list) = git(root, None, &["for-each-ref", "--sort=-creatordate", "--format=%(refname)", "refs/sr/snapshots/"]) else { return };
-    for r in list.lines().skip(KEEP) {
+/// Keeps the `keep` most recent snapshot refs of both namespaces together, deletes the others.
+fn prune(root: &Path, keep: usize) {
+    let Ok(list) = git(root, None, &["for-each-ref", "--sort=-creatordate", "--format=%(refname)", REF_NS, LEGACY_REF_NS]) else { return };
+    for r in list.lines().skip(keep) {
         let _ = git(root, None, &["update-ref", "-d", r]);
     }
 }
@@ -340,6 +347,62 @@ mod tests {
         git(&dir, None, &["add", "."]).unwrap();
         git(&dir, None, &["commit", "-qm", "init"]).unwrap();
         dir
+    }
+
+    /// A snapshot commit dated `secs` seconds after the epoch (distinct dates order the refs).
+    fn dated_snapshot(dir: &Path, tag: &str, secs: u64) -> String {
+        let t = git(dir, None, &["write-tree"]).unwrap();
+        let o = Command::new("git")
+            .args(["commit-tree", &t, "-m", tag])
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "miso")
+            .env("GIT_AUTHOR_EMAIL", "m@l")
+            .env("GIT_COMMITTER_NAME", "miso")
+            .env("GIT_COMMITTER_EMAIL", "m@l")
+            .env("GIT_COMMITTER_DATE", format!("@{secs} +0000"))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    fn refs(dir: &Path) -> Vec<String> {
+        git(dir, None, &["for-each-ref", "--format=%(refname)", "refs/miso/", "refs/sr/"]).unwrap().lines().map(String::from).collect()
+    }
+
+    #[test]
+    fn new_snapshots_use_refs_miso() {
+        let dir = repo("refns");
+        let c = take(&dir).unwrap();
+        assert_eq!(refs(&dir), vec![format!("refs/miso/snapshots/{c}")]);
+    }
+
+    #[test]
+    fn a_snapshot_under_refs_sr_is_still_restorable_and_counted_by_pruning() {
+        let dir = repo("legacy");
+        // a snapshot made by the previous version: anchored under refs/sr only
+        let old = take(&dir).unwrap();
+        git(&dir, None, &["update-ref", "-d", &format!("{REF_NS}{old}")]).unwrap();
+        git(&dir, None, &["update-ref", &format!("{LEGACY_REF_NS}{old}"), &old]).unwrap();
+        std::fs::write(dir.join("a.txt"), "changed\n").unwrap();
+        // restoring resolves by object id: the namespace does not matter
+        restore(&dir, &old).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+
+        // pruning counts both namespaces: the oldest of three goes, a legacy one younger than the limit stays
+        let a = dated_snapshot(&dir, "a", 1_000);
+        let b = dated_snapshot(&dir, "b", 2_000);
+        let c = dated_snapshot(&dir, "c", 3_000);
+        git(&dir, None, &["update-ref", &format!("{LEGACY_REF_NS}{a}"), &a]).unwrap();
+        git(&dir, None, &["update-ref", &format!("{LEGACY_REF_NS}{b}"), &b]).unwrap();
+        git(&dir, None, &["update-ref", &format!("{REF_NS}{c}"), &c]).unwrap();
+        git(&dir, None, &["update-ref", "-d", &format!("{LEGACY_REF_NS}{old}")]).unwrap();
+        prune(&dir, 2);
+        let left = refs(&dir);
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert!(left.contains(&format!("{LEGACY_REF_NS}{b}")), "legacy ref within the limit is kept: {left:?}");
+        assert!(left.contains(&format!("{REF_NS}{c}")));
+        // a legacy snapshot still held by its ref restores after the prune
+        restore(&dir, &b).unwrap();
     }
 
     #[test]
