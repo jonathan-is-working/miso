@@ -159,6 +159,28 @@ pub(super) fn note_text(who: &str, p: &Parsed) -> String {
     }
 }
 
+/// What `pick_writer` needs to know of one conversation entry.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct WriterFacts {
+    pub read_only: bool,
+    pub aside: bool,
+    pub superseded: bool,
+    pub undone: bool,
+    pub done: bool,
+    pub has_decision: bool,
+}
+
+/// The writer of the change to review: the LAST turn that was allowed to write (not a side or
+/// read-only pass, not superseded by a retry). `(index, valid)`: valid when it finished and was
+/// not undone; otherwise its snapshots say nothing about the tree (the working tree is reviewed
+/// and `/review fix` is refused). Entries that are not turns are `None`.
+pub(super) fn pick_writer(entries: &[Option<WriterFacts>]) -> Option<(usize, bool)> {
+    entries.iter().enumerate().rev().find_map(|(i, f)| {
+        let f = (*f)?;
+        (!f.read_only && !f.aside && !f.superseded && f.has_decision).then_some((i, f.done && !f.undone))
+    })
+}
+
 /// The diff to review: (diff, stat, where it comes from). The turn's own diff when its
 /// snapshots are known (`turn`: start and, when taken, end), else the working tree against HEAD.
 pub fn collect_diff(cwd: &Path, turn: Option<(&str, Option<&str>)>, who: &str) -> Result<(String, String, String), String> {
@@ -200,13 +222,37 @@ impl Chat {
             )]);
             return;
         }
-        // the writer: the last turn that finished and was allowed to write
-        let writer = self.entries.iter().enumerate().rev().find_map(|(i, e)| match e {
-            Entry::Turn { user, reply, .. } if !reply.read_only && !reply.aside && !reply.superseded && reply.state == State::Done => {
+        // the writer: the last turn that was allowed to write; stale when it did not finish or was undone
+        let facts: Vec<Option<WriterFacts>> = self
+            .entries
+            .iter()
+            .map(|e| match e {
+                Entry::Turn { reply, .. } => Some(WriterFacts {
+                    read_only: reply.read_only,
+                    aside: reply.aside,
+                    superseded: reply.superseded,
+                    undone: reply.undone,
+                    done: reply.state == State::Done,
+                    has_decision: reply.decision.is_some(),
+                }),
+                _ => None,
+            })
+            .collect();
+        let pick = pick_writer(&facts);
+        let writer = pick.and_then(|(i, _)| match &self.entries[i] {
+            Entry::Turn { user, reply, .. } => {
                 reply.decision.as_ref().map(|d| (i, user.clone(), d.clone(), reply.snap.clone(), reply.snap_end.clone()))
             }
             _ => None,
         });
+        let writer_valid = pick.is_some_and(|(_, v)| v);
+        if fix && !writer_valid {
+            self.info(vec![Line::styled(
+                "  /review fix: the last writing turn did not finish or was undone, so there is no change to hand the issues back to; run /review alone",
+                warn,
+            )]);
+            return;
+        }
         let writer_profile = writer.as_ref().map(|w| &w.2.profile);
         let n = env.cfg.routing.critics.max(1);
         let critics: Vec<Profile> = roles::pick_critics(
@@ -232,14 +278,17 @@ impl Chat {
             return;
         }
         let who = writer_profile.map(|p| p.agent_name()).unwrap_or_else(|| "the agent".into());
-        let turn = writer.as_ref().and_then(|w| w.3.as_deref().map(|s| (s, w.4.as_deref())));
-        let (diff, stat, source) = match collect_diff(&cwd, turn, &who) {
+        let turn = writer.as_ref().filter(|_| writer_valid).and_then(|w| w.3.as_deref().map(|s| (s, w.4.as_deref())));
+        let (diff, stat, mut source) = match collect_diff(&cwd, turn, &who) {
             Ok(x) => x,
             Err(e) => {
                 self.info(vec![Line::styled(format!("  /review: {e}"), warn)]);
                 return;
             }
         };
+        if writer.is_some() && !writer_valid {
+            source.push_str(" (the last writing turn did not finish or was undone)");
+        }
         let (shown, truncated) = prompts::cap_diff(&diff, env.cfg.routing.review_diff_chars);
         let task = writer.as_ref().map(|w| w.1.clone()).unwrap_or_else(|| "(unknown: review the uncommitted changes)".into());
         let asked = if focus.is_empty() { task.clone() } else { format!("{task}\n\nReview focus: {focus}") };
@@ -597,6 +646,36 @@ mod tests {
         let (d, _, src) = collect_diff(&dir, Some((&start, Some(&end))), "claude").unwrap();
         assert!(d.contains("+edit") && src.contains("working tree"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn facts(done: bool, undone: bool) -> Option<WriterFacts> {
+        Some(WriterFacts { read_only: false, aside: false, superseded: false, undone, done, has_decision: true })
+    }
+
+    #[test]
+    fn the_writer_is_the_last_writing_turn_and_valid_only_when_done_and_not_undone() {
+        assert_eq!(pick_writer(&[]), None);
+        assert_eq!(pick_writer(&[facts(true, false)]), Some((0, true)));
+        // the latest writing turn failed: stale, never the older Done one
+        assert_eq!(pick_writer(&[facts(true, false), facts(false, false)]), Some((1, false)));
+        // the latest was undone
+        assert_eq!(pick_writer(&[facts(true, false), facts(true, true)]), Some((1, false)));
+        // a later turn done again makes a valid writer
+        assert_eq!(pick_writer(&[facts(false, false), facts(true, false)]), Some((1, true)));
+    }
+
+    #[test]
+    fn side_read_only_superseded_and_non_turn_entries_are_not_writers() {
+        let mut ro = facts(true, false);
+        ro.as_mut().unwrap().read_only = true;
+        let mut aside = facts(true, false);
+        aside.as_mut().unwrap().aside = true;
+        let mut sup = facts(true, false);
+        sup.as_mut().unwrap().superseded = true;
+        let mut nod = facts(true, false);
+        nod.as_mut().unwrap().has_decision = false;
+        assert_eq!(pick_writer(&[facts(true, false), ro, aside, sup, nod, None]), Some((0, true)));
+        assert_eq!(pick_writer(&[ro, aside, None]), None);
     }
 
     #[test]
