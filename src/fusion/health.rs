@@ -169,6 +169,22 @@ impl Health {
     }
 }
 
+/// Record how a run ended in the state directory: `None` is a success (the agent is available
+/// again), `Some` a failure. Best effort: health is advice for the routing, never a reason to
+/// fail a run.
+pub fn note_outcome(agent: AgentKind, failure: Option<&super::failure::Failure>) {
+    let mut h = Health::load_default();
+    let before = h.clone();
+    let now = crate::sessions::now();
+    match failure {
+        None => h.record_success(agent, now),
+        Some(f) => h.record_failure(agent, f.kind, f.reset_at, &f.detail, now),
+    }
+    if h != before {
+        let _ = h.save();
+    }
+}
+
 /// The profiles whose agent is not cooling down at `now` (reviewer and critic selection).
 pub fn healthy<'a>(profiles: &'a [crate::registry::Profile], health: &Health, now: u64) -> Vec<&'a crate::registry::Profile> {
     profiles.iter().filter(|p| health.cooling(p.agent, now).is_none()).collect()

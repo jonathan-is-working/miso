@@ -24,6 +24,10 @@ pub struct Outcome {
     pub model: Option<String>,
     /// Latest quota windows reported during the run.
     pub limits: Vec<crate::adapters::LimitWindow>,
+    /// Why the run failed (rate limit, auth, crash...), when it did.
+    pub failure: Option<crate::fusion::failure::Failure>,
+    /// The agent called a tool: it may have touched files.
+    pub tools_seen: bool,
 }
 
 pub struct Style {
@@ -89,6 +93,8 @@ pub fn execute(
         session: None,
         model: None,
         limits: vec![],
+        failure: None,
+        tools_seen: false,
     };
 
     let mut cmd = adapter.command(launch);
@@ -204,6 +210,7 @@ pub fn execute(
                             delta_buf.push_str(&d);
                         }
                         Event::Tool(t) => {
+                            out.tools_seen = true;
                             newline(&mut at_line_start);
                             println!("{}", st.dim(&format!("  ▸ {t}")));
                         }
@@ -212,15 +219,18 @@ pub fn execute(
                             println!("{}", st.yellow(&format!("  ! {w}")));
                         }
                         Event::ToolCall { title, .. } => {
+                            out.tools_seen = true;
                             newline(&mut at_line_start);
                             println!("{}", st.dim(&format!("  ▸ {title}")));
                         }
                         Event::ToolResult { ok: false, output, .. } => {
+                            out.tools_seen = true;
                             newline(&mut at_line_start);
                             let first = output.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed");
                             println!("{}", st.yellow(&format!("    └ {}", crate::adapters::short(first, 200))));
                         }
-                        Event::ToolResult { .. } | Event::Plan(_) | Event::Context { .. } => {}
+                        Event::ToolResult { .. } => out.tools_seen = true,
+                        Event::Plan(_) | Event::Context { .. } => {}
                         Event::Denials(n) => {
                             newline(&mut at_line_start);
                             let b = format!("{n} permission request(s) denied in headless mode");
@@ -318,7 +328,24 @@ pub fn execute(
         }
     };
 
+    let result_detail = result.as_ref().and_then(|(ok, d)| if *ok { None } else { d.clone() });
     (out.status, out.error) = classify(interrupted.load(Ordering::SeqCst), status.success(), out.exit_code, result, &stderr_hint());
+    match out.status {
+        Status::Finished => crate::fusion::health::note_outcome(launch.profile.agent, None),
+        Status::Failed => {
+            let tail = stderr_tail.iter().cloned().collect::<Vec<_>>().join("\n");
+            let ev = crate::fusion::failure::EventsSummary {
+                result_detail,
+                limits: out.limits.clone(),
+                timed_out: false,
+                tools_seen: out.tools_seen,
+            };
+            let f = crate::fusion::failure::classify_failure(launch.profile.agent, out.exit_code, &tail, &ev);
+            crate::fusion::health::note_outcome(launch.profile.agent, Some(&f));
+            out.failure = Some(f);
+        }
+        _ => {}
+    }
     out
 }
 

@@ -597,6 +597,22 @@ impl Chat {
                 _ => (State::Done, None),
             }
         };
+        // health: a success clears the agent's cooldown, a failure opens the one its kind calls for
+        let failure = (state == State::Failed).then(|| {
+            let ev = crate::fusion::failure::EventsSummary {
+                result_detail: job.result.as_ref().and_then(|(ok, d)| if *ok { None } else { d.clone() }),
+                limits: job.limits.clone(),
+                timed_out: false,
+                tools_seen: false,
+            };
+            let tail = job.stderr.iter().cloned().collect::<Vec<_>>().join("\n");
+            crate::fusion::failure::classify_failure(job.kind, code, &tail, &ev)
+        });
+        match (&failure, state) {
+            (Some(f), _) => crate::fusion::health::note_outcome(job.kind, Some(f)),
+            (None, State::Done) => crate::fusion::health::note_outcome(job.kind, None),
+            _ => {}
+        }
         let entry = job.entry;
         let kind = job.kind;
         let tx = self.tx.clone();
