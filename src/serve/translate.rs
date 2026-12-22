@@ -1,0 +1,573 @@
+//! Translation of an agent's `Event`s into the notifications a Codex client expects for a turn
+//! (`item/started`, `item/agentMessage/delta`, `item/completed`, `turn/diff/updated`,
+//! `thread/tokenUsage/updated`, `turn/completed`...). Pure: no I/O besides the [`Differ`].
+
+use crate::adapters::Event;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// Output of a tool kept in an item, characters at most (the TUI folds it anyway).
+const OUTPUT_MAX: usize = 4000;
+
+/// One file touched by the turn, as the client shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub path: String,
+    /// add | delete | update
+    pub kind: &'static str,
+    pub diff: String,
+}
+
+/// Where the file diffs come from (git snapshots in production, a stub in tests).
+pub trait Differ: Send {
+    /// The changes of these paths since the turn started.
+    fn changes(&mut self, paths: &[String]) -> Vec<Change>;
+    /// The unified diff of the whole turn, as of the last `changes` call (or now).
+    fn turn_diff(&mut self) -> String;
+}
+
+/// No git repository: files are named, without diff.
+pub struct NoDiff;
+
+impl Differ for NoDiff {
+    fn changes(&mut self, paths: &[String]) -> Vec<Change> {
+        paths.iter().map(|p| Change { path: p.clone(), kind: "update", diff: String::new() }).collect()
+    }
+    fn turn_diff(&mut self) -> String {
+        String::new()
+    }
+}
+
+enum Open {
+    Command { item: Value },
+    File { item: Value, paths: Vec<String> },
+}
+
+pub struct Translator {
+    pub thread_id: String,
+    pub turn_id: String,
+    cwd: PathBuf,
+    differ: Box<dyn Differ>,
+    seq: u32,
+    started_at: u64,
+    /// The assistant message being streamed: (item id, text so far).
+    msg: Option<(String, String)>,
+    tools: HashMap<String, Open>,
+    total: [u64; 2],
+    last: [u64; 2],
+    window: Option<u64>,
+    /// Every item of the turn, completed (the `turn/completed` summary).
+    done: Vec<Value>,
+    last_text: Option<String>,
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn cut(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let head: String = s.chars().take(max).collect();
+        format!("{head}\n[…]")
+    }
+}
+
+/// The notification `{method, params}` with its emission time, as the real server sends them.
+pub fn note(method: &str, params: Value) -> Value {
+    json!({"method": method, "params": params, "emittedAtMs": now_ms()})
+}
+
+impl Translator {
+    pub fn new(thread_id: &str, turn_id: &str, cwd: &Path, differ: Box<dyn Differ>) -> Translator {
+        Translator {
+            thread_id: thread_id.into(),
+            turn_id: turn_id.into(),
+            cwd: cwd.to_path_buf(),
+            differ,
+            seq: 0,
+            started_at: now_secs(),
+            msg: None,
+            tools: HashMap::new(),
+            total: [0, 0],
+            last: [0, 0],
+            window: None,
+            done: vec![],
+            last_text: None,
+        }
+    }
+
+    fn ids(&self) -> Value {
+        json!({"threadId": self.thread_id, "turnId": self.turn_id})
+    }
+
+    fn with_ids(&self, mut extra: Value) -> Value {
+        if let (Some(o), Some(i)) = (extra.as_object_mut(), self.ids().as_object()) {
+            for (k, v) in i {
+                o.insert(k.clone(), v.clone());
+            }
+        }
+        extra
+    }
+
+    fn next_id(&mut self, prefix: &str) -> String {
+        self.seq += 1;
+        format!("{prefix}-{}-{}", &self.turn_id[..self.turn_id.len().min(8)], self.seq)
+    }
+
+    fn turn_json(&self, status: &str, error: Option<&str>, items: &[Value], done: bool) -> Value {
+        let ended = now_secs();
+        json!({
+            "id": self.turn_id,
+            "clientTurnId": null,
+            "rootTurnId": self.turn_id,
+            "items": items,
+            "itemsView": if items.is_empty() { "notLoaded" } else { "summary" },
+            "status": status,
+            "error": error.map(|m| json!({"message": m, "codexErrorInfo": null, "additionalDetails": null})),
+            "startedAt": self.started_at,
+            "completedAt": done.then_some(ended),
+            "durationMs": done.then(|| ended.saturating_sub(self.started_at) * 1000),
+        })
+    }
+
+    /// The response of `turn/start`.
+    pub fn turn_response(&self) -> Value {
+        json!({"turn": self.turn_json("inProgress", None, &[], false)})
+    }
+
+    /// Notifications that open a turn: active status, `turn/started`, the user's message.
+    pub fn begin(&mut self, client_message_id: Option<&str>, input: &[Value]) -> Vec<Value> {
+        let item = json!({
+            "type": "userMessage",
+            "id": self.next_id("user"),
+            "clientId": client_message_id,
+            "content": input,
+        });
+        let ms = now_ms();
+        let mut started = item.clone();
+        started["startedAtMs"] = json!(ms);
+        let mut completed = item;
+        completed["startedAtMs"] = json!(ms);
+        completed["completedAtMs"] = json!(ms);
+        completed["contentTokenCount"] = json!(0);
+        vec![
+            note("thread/status/changed", json!({"threadId": self.thread_id, "status": {"type": "active", "activeFlags": []}})),
+            note("turn/started", json!({"threadId": self.thread_id, "turn": self.turn_json("inProgress", None, &[], false)})),
+            note("item/started", self.with_ids(json!({"item": started}))),
+            note("item/completed", self.with_ids(json!({"item": completed}))),
+        ]
+    }
+
+    /// A whole assistant message (started, one delta, completed): the route line, a warning.
+    pub fn say(&mut self, text: &str, phase: &str) -> Vec<Value> {
+        let id = self.next_id("msg");
+        let mut out = vec![note("item/started", self.with_ids(json!({"item": Self::message(&id, "", phase)})))];
+        out.push(note("item/agentMessage/delta", self.with_ids(json!({"itemId": id, "delta": text}))));
+        let item = Self::message(&id, text, phase);
+        out.push(note("item/completed", self.with_ids(json!({"item": item}))));
+        self.done.push(item);
+        out
+    }
+
+    fn message(id: &str, text: &str, phase: &str) -> Value {
+        json!({"type": "agentMessage", "id": id, "text": text, "phase": phase, "memoryCitation": null})
+    }
+
+    /// Closes the streamed message, if any.
+    fn close_message(&mut self, full: Option<&str>) -> Vec<Value> {
+        let Some((id, buf)) = self.msg.take() else { return vec![] };
+        let text = full.map(String::from).unwrap_or(buf);
+        let item = Self::message(&id, &text, "final_answer");
+        self.last_text = Some(text);
+        self.done.push(item.clone());
+        vec![note("item/completed", self.with_ids(json!({"item": item})))]
+    }
+
+    fn abs(&self, p: &str) -> String {
+        let p = Path::new(p.trim());
+        if p.is_absolute() {
+            p.display().to_string()
+        } else {
+            self.cwd.join(p).display().to_string()
+        }
+    }
+
+    /// Notifications for one event of the agent.
+    pub fn event(&mut self, ev: Event) -> Vec<Value> {
+        match ev {
+            Event::TextDelta(d) => {
+                let mut out = vec![];
+                if self.msg.is_none() {
+                    let id = self.next_id("msg");
+                    out.push(note("item/started", self.with_ids(json!({"item": Self::message(&id, "", "final_answer")}))));
+                    self.msg = Some((id, String::new()));
+                }
+                if let Some((id, buf)) = &mut self.msg {
+                    buf.push_str(&d);
+                    let id = id.clone();
+                    out.push(note("item/agentMessage/delta", self.with_ids(json!({"itemId": id, "delta": d}))));
+                }
+                out
+            }
+            Event::Text(t) => {
+                if self.msg.is_some() {
+                    return self.close_message(Some(&t));
+                }
+                // no deltas came before (codex, agy): the message in one piece
+                let out = self.say(&t, "final_answer");
+                self.last_text = Some(t);
+                out
+            }
+            Event::ToolCall { id, title, input } => {
+                let mut out = self.close_message(None);
+                out.extend(self.tool_start(&id, &title, &input));
+                out
+            }
+            Event::Tool(t) => {
+                let mut out = self.close_message(None);
+                let id = self.next_id("tool");
+                out.extend(self.tool_start(&id, &t, &Value::Null));
+                out.extend(self.tool_end(&id, true, ""));
+                out
+            }
+            Event::ToolResult { id, ok, output } => self.tool_end(&id, ok, &output),
+            Event::Plan(steps) => {
+                let plan: Vec<Value> = steps
+                    .iter()
+                    .map(|(s, t)| {
+                        let status = match s.as_str() {
+                            "in_progress" => "inProgress",
+                            "completed" => "completed",
+                            _ => "pending",
+                        };
+                        json!({"step": t, "status": status})
+                    })
+                    .collect();
+                vec![note("turn/plan/updated", self.with_ids(json!({"explanation": null, "plan": plan})))]
+            }
+            Event::Usage { input_tokens, output_tokens, .. } => {
+                let (i, o) = (input_tokens.unwrap_or(0), output_tokens.unwrap_or(0));
+                self.total[0] += i;
+                self.total[1] += o;
+                self.last = [i, o];
+                vec![self.usage_note()]
+            }
+            Event::Context { used, window } => {
+                if window.is_some() {
+                    self.window = window;
+                }
+                if let Some(u) = used {
+                    self.last[0] = u;
+                }
+                vec![self.usage_note()]
+            }
+            Event::Warning(w) => self.say(&format!("⚠ {w}"), "commentary"),
+            Event::Blocked(b) => self.say(&format!("✗ {b}"), "commentary"),
+            Event::Denials(n) => self.say(&format!("✗ {n} permission request(s) denied (approvals are not forwarded)"), "commentary"),
+            // consumed by the caller (session id, model) or irrelevant to the client
+            Event::Session(_) | Event::Model(_) | Event::RateLimits(_) | Event::Result { .. } => vec![],
+        }
+    }
+
+    fn usage_note(&self) -> Value {
+        let usage = |a: [u64; 2]| {
+            json!({"totalTokens": a[0] + a[1], "inputTokens": a[0], "cachedInputTokens": 0, "cacheWriteInputTokens": 0,
+                   "outputTokens": a[1], "reasoningOutputTokens": 0})
+        };
+        note(
+            "thread/tokenUsage/updated",
+            self.with_ids(json!({"tokenUsage": {"total": usage(self.total), "last": usage(self.last), "modelContextWindow": self.window}})),
+        )
+    }
+
+    fn tool_start(&mut self, id: &str, title: &str, input: &Value) -> Vec<Value> {
+        self.seq += 1;
+        let item_id =
+            if id.is_empty() { format!("exec-{}-{}", &self.turn_id[..self.turn_id.len().min(8)], self.seq) } else { format!("exec-{id}") };
+        let paths = crate::guard::tool_paths(title, input);
+        let ms = now_ms();
+        if paths.is_empty() {
+            let (command, actions) = command_of(title, input);
+            let item = json!({
+                "type": "commandExecution", "id": item_id, "command": command, "cwd": self.cwd.display().to_string(),
+                "processId": null, "source": "agent", "status": "inProgress", "commandActions": actions,
+                "aggregatedOutput": null, "exitCode": null, "durationMs": null, "startedAtMs": ms,
+            });
+            self.tools.insert(id.to_string(), Open::Command { item: item.clone() });
+            vec![note("item/started", self.with_ids(json!({"item": item})))]
+        } else {
+            let abs: Vec<String> = paths.iter().map(|p| self.abs(p)).collect();
+            let changes: Vec<Value> =
+                abs.iter().map(|p| json!({"path": p, "kind": {"type": "update", "move_path": null}, "diff": ""})).collect();
+            let item = json!({"type": "fileChange", "id": item_id, "changes": changes, "status": "inProgress"});
+            self.tools.insert(id.to_string(), Open::File { item: item.clone(), paths: abs });
+            vec![note("item/started", self.with_ids(json!({"item": item})))]
+        }
+    }
+
+    fn tool_end(&mut self, id: &str, ok: bool, output: &str) -> Vec<Value> {
+        let Some(open) = self.tools.remove(id) else { return vec![] };
+        match open {
+            Open::Command { mut item } => {
+                item["status"] = json!(if ok { "completed" } else { "failed" });
+                item["aggregatedOutput"] = json!(cut(output, OUTPUT_MAX));
+                item["exitCode"] = json!(if ok { 0 } else { 1 });
+                let started = item["startedAtMs"].as_u64().unwrap_or_else(now_ms);
+                item["durationMs"] = json!(now_ms().saturating_sub(started));
+                self.done.push(item.clone());
+                vec![note("item/completed", self.with_ids(json!({"item": item})))]
+            }
+            Open::File { mut item, paths } => {
+                let mut out = vec![];
+                if ok {
+                    let changes = self.differ.changes(&paths);
+                    item["changes"] =
+                        Value::Array(changes.iter().map(|c| json!({"path": c.path, "kind": kind_json(c.kind), "diff": c.diff})).collect());
+                }
+                item["status"] = json!(if ok { "completed" } else { "failed" });
+                self.done.push(item.clone());
+                out.push(note("item/completed", self.with_ids(json!({"item": item}))));
+                if ok {
+                    let diff = self.differ.turn_diff();
+                    out.push(note("turn/diff/updated", self.with_ids(json!({"diff": diff}))));
+                }
+                out
+            }
+        }
+    }
+
+    /// The end of the turn: pending message and tools are closed, then the idle status and
+    /// `turn/completed`. `status` is completed | failed | interrupted.
+    pub fn finish(&mut self, status: &str, error: Option<&str>) -> Vec<Value> {
+        let mut out = self.close_message(None);
+        let pending: Vec<String> = self.tools.keys().cloned().collect();
+        for id in pending {
+            out.extend(self.tool_end(&id, status == "completed", ""));
+        }
+        let diff = self.differ.turn_diff();
+        if !diff.is_empty() {
+            out.push(note("turn/diff/updated", self.with_ids(json!({"diff": diff}))));
+        }
+        let final_items: Vec<Value> = self
+            .last_text
+            .as_ref()
+            .map(|t| vec![json!({"type": "agentMessage", "id": "final", "text": t, "phase": "final_answer", "memoryCitation": null})])
+            .unwrap_or_default();
+        out.push(note("thread/status/changed", json!({"threadId": self.thread_id, "status": {"type": "idle"}})));
+        out.push(note("turn/completed", json!({"threadId": self.thread_id, "turn": self.turn_json(status, error, &final_items, true)})));
+        out
+    }
+
+    /// Replaces where the file diffs come from (once the working folder is known to be a repository).
+    pub fn set_differ(&mut self, d: Box<dyn Differ>) {
+        self.differ = d;
+    }
+
+    /// Whether an assistant message was sent in this turn.
+    pub fn has_text(&self) -> bool {
+        self.last_text.is_some() || self.msg.is_some()
+    }
+}
+
+fn kind_json(k: &str) -> Value {
+    match k {
+        "add" => json!({"type": "add"}),
+        "delete" => json!({"type": "delete"}),
+        _ => json!({"type": "update", "move_path": null}),
+    }
+}
+
+/// The command shown for a tool call and its classification for the "Explored / Ran" grouping.
+fn command_of(title: &str, input: &Value) -> (String, Value) {
+    let (name, rest) = title.split_once(' ').unwrap_or((title, ""));
+    let shell = matches!(name, "Bash" | "Shell" | "exec_command" | "run_command");
+    let command = if shell { input["command"].as_str().map(String::from).unwrap_or_else(|| rest.to_string()) } else { title.to_string() };
+    let path = input["file_path"].as_str().or_else(|| input["path"].as_str()).unwrap_or(rest).to_string();
+    let action = match name {
+        "Read" | "NotebookRead" | "read_file" | "view_file" => {
+            let n = Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
+            json!({"type": "read", "command": command, "name": n, "path": path})
+        }
+        "Glob" | "LS" | "list_dir" | "list_files" => json!({"type": "listFiles", "command": command, "path": null}),
+        "Grep" | "grep_search" | "find_by_name" => {
+            json!({"type": "search", "command": command, "query": input["pattern"].as_str().unwrap_or(rest), "path": null})
+        }
+        _ => json!({"type": "unknown", "command": command}),
+    };
+    (command, json!([action]))
+}
+
+/// Splits a git diff into `(path, kind, body)` per file; `body` is the content for an added or
+/// deleted file and the hunks for an update, as the real server sends them.
+pub fn split_git_diff(diff: &str) -> Vec<(String, &'static str, String)> {
+    let mut out = vec![];
+    for section in diff.split("diff --git ").skip(1) {
+        let head = section.lines().next().unwrap_or("");
+        let Some(path) = head.rsplit_once(" b/").map(|(_, b)| b.to_string()) else { continue };
+        let kind = if section.contains("\nnew file mode") {
+            "add"
+        } else if section.contains("\ndeleted file mode") {
+            "delete"
+        } else {
+            "update"
+        };
+        let hunks = section.find("\n@@").map(|i| &section[i + 1..]).unwrap_or("");
+        let body = match kind {
+            "update" => hunks.to_string(),
+            _ => hunks.lines().skip(1).map(|l| format!("{}\n", l.get(1..).unwrap_or(""))).collect::<String>(),
+        };
+        out.push((path, kind, body));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Stub;
+    impl Differ for Stub {
+        fn changes(&mut self, paths: &[String]) -> Vec<Change> {
+            paths.iter().map(|p| Change { path: p.clone(), kind: "add", diff: "hi\n".into() }).collect()
+        }
+        fn turn_diff(&mut self) -> String {
+            "diff --git a/n.txt b/n.txt\n".into()
+        }
+    }
+
+    fn methods(v: &[Value]) -> Vec<String> {
+        v.iter().map(|n| n["method"].as_str().unwrap().to_string()).collect()
+    }
+
+    fn tr() -> Translator {
+        Translator::new("th", "01234567-turn", Path::new("/work"), Box::new(Stub))
+    }
+
+    #[test]
+    fn begin_opens_the_turn_and_echoes_the_user_message() {
+        let mut t = tr();
+        let n = t.begin(Some("cid"), &[json!({"type": "text", "text": "hi", "text_elements": []})]);
+        assert_eq!(methods(&n), ["thread/status/changed", "turn/started", "item/started", "item/completed"]);
+        assert_eq!(n[3]["params"]["item"]["type"], "userMessage");
+        assert_eq!(n[3]["params"]["item"]["clientId"], "cid");
+        assert_eq!(n[0]["params"]["status"]["type"], "active");
+    }
+
+    #[test]
+    fn deltas_then_the_whole_message_make_one_item() {
+        let mut t = tr();
+        let mut all = t.event(Event::TextDelta("po".into()));
+        all.extend(t.event(Event::TextDelta("ng".into())));
+        all.extend(t.event(Event::Text("pong".into())));
+        assert_eq!(methods(&all), ["item/started", "item/agentMessage/delta", "item/agentMessage/delta", "item/completed"]);
+        assert_eq!(all[3]["params"]["item"]["text"], "pong");
+        assert_eq!(all[3]["params"]["item"]["phase"], "final_answer");
+    }
+
+    #[test]
+    fn a_message_without_deltas_is_sent_in_one_piece() {
+        let mut t = tr();
+        let n = t.event(Event::Text("done".into()));
+        assert_eq!(methods(&n), ["item/started", "item/agentMessage/delta", "item/completed"]);
+    }
+
+    #[test]
+    fn shell_calls_become_command_executions() {
+        let mut t = tr();
+        let s = t.event(Event::ToolCall { id: "t1".into(), title: "Bash ls -la".into(), input: json!({"command": "ls -la"}) });
+        assert_eq!(s[0]["params"]["item"]["type"], "commandExecution");
+        assert_eq!(s[0]["params"]["item"]["command"], "ls -la");
+        assert_eq!(s[0]["params"]["item"]["status"], "inProgress");
+        let e = t.event(Event::ToolResult { id: "t1".into(), ok: true, output: "a\nb".into() });
+        let it = &e[0]["params"]["item"];
+        assert_eq!(
+            (it["status"].as_str(), it["exitCode"].as_i64(), it["aggregatedOutput"].as_str()),
+            (Some("completed"), Some(0), Some("a\nb"))
+        );
+        let f = t.event(Event::ToolCall { id: "t2".into(), title: "Shell false".into(), input: Value::Null });
+        assert_eq!(f[0]["params"]["item"]["command"], "false");
+        let e = t.event(Event::ToolResult { id: "t2".into(), ok: false, output: "no".into() });
+        assert_eq!(e[0]["params"]["item"]["status"], "failed");
+        assert_eq!(e[0]["params"]["item"]["exitCode"], 1);
+    }
+
+    #[test]
+    fn reads_are_classified_for_the_explored_grouping() {
+        let mut t = tr();
+        let s = t.event(Event::ToolCall { id: "r".into(), title: "Read /w/src/a.rs".into(), input: json!({"file_path": "/w/src/a.rs"}) });
+        let a = &s[0]["params"]["item"]["commandActions"][0];
+        assert_eq!((a["type"].as_str(), a["name"].as_str(), a["path"].as_str()), (Some("read"), Some("a.rs"), Some("/w/src/a.rs")));
+    }
+
+    #[test]
+    fn edits_become_file_changes_with_a_turn_diff() {
+        let mut t = tr();
+        let s =
+            t.event(Event::ToolCall { id: "w".into(), title: "Write n.txt".into(), input: json!({"file_path": "n.txt", "content": "hi"}) });
+        assert_eq!(s[0]["params"]["item"]["type"], "fileChange");
+        assert_eq!(s[0]["params"]["item"]["changes"][0]["path"], "/work/n.txt");
+        let e = t.event(Event::ToolResult { id: "w".into(), ok: true, output: String::new() });
+        assert_eq!(methods(&e), ["item/completed", "turn/diff/updated"]);
+        assert_eq!(e[0]["params"]["item"]["changes"][0]["kind"]["type"], "add");
+        assert_eq!(e[0]["params"]["item"]["changes"][0]["diff"], "hi\n");
+        assert!(e[1]["params"]["diff"].as_str().unwrap().starts_with("diff --git"));
+    }
+
+    #[test]
+    fn a_text_before_a_tool_is_closed_first() {
+        let mut t = tr();
+        t.event(Event::TextDelta("let me look".into()));
+        let n = t.event(Event::ToolCall { id: "x".into(), title: "Grep foo".into(), input: json!({"pattern": "foo"}) });
+        assert_eq!(methods(&n), ["item/completed", "item/started"]);
+        assert_eq!(n[0]["params"]["item"]["text"], "let me look");
+    }
+
+    #[test]
+    fn usage_accumulates_and_context_sets_the_window() {
+        let mut t = tr();
+        t.event(Event::Usage { input_tokens: Some(10), output_tokens: Some(5), cost_usd: None });
+        let n = t.event(Event::Usage { input_tokens: Some(20), output_tokens: Some(1), cost_usd: None });
+        let u = &n[0]["params"]["tokenUsage"];
+        assert_eq!(u["total"]["totalTokens"], 36);
+        assert_eq!(u["last"]["totalTokens"], 21);
+        let n = t.event(Event::Context { used: Some(50), window: Some(200_000) });
+        assert_eq!(n[0]["params"]["tokenUsage"]["modelContextWindow"], 200_000);
+    }
+
+    #[test]
+    fn plan_statuses_use_the_client_spelling() {
+        let mut t = tr();
+        let n = t.event(Event::Plan(vec![("in_progress".into(), "a".into()), ("completed".into(), "b".into())]));
+        assert_eq!(n[0]["params"]["plan"][0]["status"], "inProgress");
+        assert_eq!(n[0]["params"]["plan"][1]["status"], "completed");
+    }
+
+    #[test]
+    fn finish_reports_status_and_closes_what_is_open() {
+        let mut t = tr();
+        t.event(Event::TextDelta("partial".into()));
+        t.event(Event::ToolCall { id: "k".into(), title: "Bash sleep 9".into(), input: Value::Null });
+        let n = t.finish("interrupted", None);
+        let m = methods(&n);
+        assert_eq!(&m[m.len() - 2..], ["thread/status/changed", "turn/completed"]);
+        assert_eq!(n.last().unwrap()["params"]["turn"]["status"], "interrupted");
+        let f = t.finish("failed", Some("boom"));
+        assert_eq!(f.last().unwrap()["params"]["turn"]["error"]["message"], "boom");
+    }
+
+    #[test]
+    fn git_diff_is_split_per_file() {
+        let d = "diff --git a/a.txt b/a.txt\nnew file mode 100644\nindex 000..111\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+hi\ndiff --git a/b.txt b/b.txt\nindex 1..2 100644\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-x\n+y\n";
+        let v = split_git_diff(d);
+        assert_eq!(v[0], ("a.txt".into(), "add", "hi\n".into()));
+        assert_eq!((v[1].0.as_str(), v[1].1), ("b.txt", "update"));
+        assert!(v[1].2.starts_with("@@ -1 +1 @@"));
+    }
+}

@@ -1,0 +1,660 @@
+//! `miso serve`: a Codex-compatible app-server (JSON-RPC over WebSocket, one message per text
+//! frame) backed by Miso's router, so that the stock Codex TUI (`codex --remote ws://...`) is
+//! the front-end while the turns are executed by the claude / codex / agy CLIs.
+//!
+//! Spike limits: approvals are not forwarded (agents run headless with `[chat] permissions`),
+//! one pass per turn (no cascade / critique review), screens other than the conversation
+//! (plugins, skills, apps, rate limits...) answer an error or an empty list.
+
+pub mod exec;
+pub mod translate;
+pub mod ui;
+
+use crate::adapters::{self, Event};
+use crate::registry::{AgentKind, Config};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::Write;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tungstenite::Message;
+
+type Rpc = Result<Value, (i64, String)>;
+
+const METHOD_NOT_FOUND: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
+
+/// One conversation of the client.
+struct Thread {
+    cwd: PathBuf,
+    /// Last model id the client chose (`miso-high`, a profile id...).
+    model: Option<String>,
+    /// The hidden helper thread that only asks for a title.
+    title_helper: bool,
+    /// Native session id per agent, so that a follow-up resumes.
+    sessions: [Option<String>; 4],
+    holder: Option<AgentKind>,
+    running: Option<Arc<exec::Running>>,
+    name: Option<String>,
+    created: u64,
+    warned: [bool; 4],
+}
+
+pub struct Shared {
+    cfg: Config,
+    cwd: PathBuf,
+    state_dir: PathBuf,
+    threads: Mutex<HashMap<String, Thread>>,
+    /// `config/batchWrite` edits, kept in memory only (never written to a Codex config).
+    trusted: Mutex<Vec<String>>,
+    seq: AtomicU64,
+    stop: AtomicBool,
+}
+
+/// A started server.
+pub struct Server {
+    pub addr: SocketAddr,
+    shared: Arc<Shared>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Server {
+    /// Binds `listen` (`ws://127.0.0.1:PORT`, port 0 = a free one) and serves in a thread.
+    pub fn start(cfg: Config, listen: &str, cwd: PathBuf, state_dir: PathBuf) -> Result<Server, String> {
+        let hostport = listen.strip_prefix("ws://").unwrap_or(listen);
+        let listener = TcpListener::bind(hostport).map_err(|e| format!("cannot listen on {hostport}: {e}"))?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let _ = std::fs::create_dir_all(&state_dir);
+        let shared = Arc::new(Shared {
+            cfg,
+            cwd,
+            state_dir,
+            threads: Mutex::new(HashMap::new()),
+            trusted: Mutex::new(vec![]),
+            seq: AtomicU64::new(1),
+            stop: AtomicBool::new(false),
+        });
+        let sh = shared.clone();
+        let handle = std::thread::spawn(move || accept_loop(listener, sh));
+        Ok(Server { addr, shared, handle: Some(handle) })
+    }
+
+    /// Serves until `stop` (or forever for `miso serve`).
+    pub fn wait(mut self) {
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+
+    /// Stops accepting and interrupts the running agents.
+    pub fn stop(&self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        for t in self.shared.threads.lock().unwrap_or_else(|e| e.into_inner()).values() {
+            if let Some(r) = &t.running {
+                r.stop();
+            }
+        }
+    }
+}
+
+fn accept_loop(listener: TcpListener, sh: Arc<Shared>) {
+    while !sh.stop.load(Ordering::SeqCst) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let sh = sh.clone();
+                std::thread::spawn(move || {
+                    let _ = stream.set_nonblocking(false);
+                    connection(stream, sh);
+                });
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(30)),
+        }
+    }
+}
+
+fn connection(stream: TcpStream, sh: Arc<Shared>) {
+    // the real server does not echo the compression header: traffic stays plain text
+    let Ok(mut ws) = tungstenite::accept(stream) else { return };
+    let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(25)));
+    let (tx, rx): (Sender<Value>, Receiver<Value>) = channel();
+    loop {
+        while let Ok(v) = rx.try_recv() {
+            if ws.send(Message::text(v.to_string())).is_err() {
+                return;
+            }
+        }
+        if sh.stop.load(Ordering::SeqCst) {
+            let _ = ws.close(None);
+            return;
+        }
+        match ws.read() {
+            Ok(Message::Text(t)) => {
+                if let Ok(v) = serde_json::from_str::<Value>(t.as_str()) {
+                    handle_message(&sh, &tx, v);
+                }
+            }
+            Ok(Message::Close(_)) => return,
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(_) => return,
+        }
+    }
+}
+
+fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, v: Value) {
+    let Some(method) = v["method"].as_str() else { return };
+    // a notification (initialized...) has no id
+    let Some(id) = v.get("id").cloned() else { return };
+    let reply = match dispatch(sh, tx, method, &v["params"]) {
+        Ok(result) => json!({"id": id, "result": result}),
+        Err((code, message)) => json!({"id": id, "error": {"code": code, "message": message}}),
+    };
+    let _ = tx.send(reply);
+}
+
+fn debug_log(sh: &Shared, line: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(sh.state_dir.join("serve-debug.log")) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+/// A UUID (version 7 layout: millisecond clock, then a counter and the process id).
+fn new_id(sh: &Shared) -> String {
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let n = sh.seq.fetch_add(1, Ordering::SeqCst);
+    let rnd = (std::process::id() as u64) << 20 ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    format!(
+        "{:08x}-{:04x}-7{:03x}-{:04x}-{:012x}",
+        ms >> 16,
+        ms & 0xffff,
+        (rnd >> 48) & 0xfff,
+        0x8000 | ((rnd >> 32) & 0x3fff),
+        rnd & 0xffff_ffff_ffff
+    )
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// The model the client shows for a thread that did not choose one.
+fn default_model(sh: &Shared) -> String {
+    format!("miso-{}", crate::fusion::Tier::from_config(&sh.cfg.routing))
+}
+
+pub fn model_list(cfg: &Config, default: &str) -> Value {
+    let entry = |id: &str, name: &str, desc: &str, effort: &str| {
+        json!({
+            "id": id, "model": id, "displayName": name, "description": desc, "hidden": false,
+            "defaultReasoningEffort": effort,
+            "supportedReasoningEfforts": [
+                {"reasoningEffort": "low", "description": "Fast"},
+                {"reasoningEffort": "medium", "description": "Balanced"},
+                {"reasoningEffort": "high", "description": "Thorough"},
+            ],
+            "inputModalities": ["text"], "supportsPersonality": false, "additionalSpeedTiers": [], "serviceTiers": [],
+            "isDefault": id == default,
+            "upgrade": null, "upgradeInfo": null, "availabilityNux": null, "modelSpecialty": null, "multiAgentVersion": null,
+        })
+    };
+    let mut data = vec![
+        entry("miso-standard", "miso · standard", "Miso picks the agent; one pass", "medium"),
+        entry("miso-high", "miso · high", "Miso picks a stronger agent", "high"),
+        entry("miso-max", "miso · max", "Miso picks the strongest agent", "high"),
+        entry("miso-eco", "miso · eco", "Quota-saving routing", "low"),
+    ];
+    for p in cfg.profiles.iter().filter(|p| p.enabled) {
+        let effort = p.effort.as_deref().filter(|e| ["low", "medium", "high"].contains(e)).unwrap_or("medium");
+        data.push(entry(&p.id, &p.id, &format!("Manual: {}", p.label()), effort));
+    }
+    json!({"data": data, "nextCursor": null})
+}
+
+fn config_json(sh: &Shared, cwd: Option<&str>) -> Value {
+    let mut projects = serde_json::Map::new();
+    // Miso decides what agents may do: the client's trust prompt would be a dead end
+    for dir in sh
+        .trusted
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(String::as_str)
+        .chain([sh.cwd.to_str().unwrap_or(""), cwd.unwrap_or("")])
+    {
+        if !dir.is_empty() && dir != "." {
+            projects.insert(dir.to_string(), json!({"trust_level": "trusted"}));
+        }
+    }
+    let tui = json!({
+        "default_hosts": {}, "default_cloud_environments": {}, "notifications": true, "notification_method": "auto",
+        "notification_condition": "unfocused", "animations": true, "screen_reader_detection_done": true,
+        "show_tooltips": false, "show_server_version_notice": false, "vim_mode_default": false,
+        "alternate_screen": "auto", "status_line_use_colors": true,
+        "status_line": ["model-with-reasoning", "current-dir", "run-state", "context-used"],
+        "presets": {}, "model_availability_nux": {}
+    });
+    let mut tui = tui;
+    let sections = [
+        "global",
+        "chat",
+        "composer",
+        "editor",
+        "vim_normal",
+        "vim_operator",
+        "vim_search",
+        "vim_text_object",
+        "pager",
+        "list",
+        "agents",
+        "approval",
+    ];
+    tui["keymap"] = Value::Object(sections.iter().map(|k| (k.to_string(), json!({}))).collect());
+    let mut config = json!({
+        "model": default_model(sh),
+        "approval_policy": "never",
+        "approvals_reviewer": "user",
+        "sandbox_mode": "danger-full-access",
+        "model_reasoning_effort": "medium",
+        "service_tier": "default",
+        "hide_agent_reasoning": false,
+        "shell_environment_policy": {},
+        "history": {"persistence": "save-all"},
+        "include_permissions_instructions": true,
+        "background_terminal_max_timeout": 300000,
+        "include_environment_context_time": true,
+        "cli_auth_credentials_store": "file",
+        "profiles": {},
+        "project_root_markers": [".git"],
+        "include_apps_instructions": true,
+        "file_opener": "vscode",
+        "plugins": {}
+    });
+    config["projects"] = Value::Object(projects);
+    config["tui"] = tui;
+    json!({"config": config, "origins": {}})
+}
+
+fn thread_json(sh: &Shared, id: &str, t: &Thread) -> Value {
+    let cwd = t.cwd.display().to_string();
+    json!({
+        "id": id,
+        "environments": [{"environmentId": "local", "cwd": cwd, "runtimeWorkspaceRoots": [cwd]}],
+        "extra": null, "sessionId": id, "forkedFromId": null, "attachedToThreadId": null, "parentThreadId": null,
+        "preview": "", "ephemeral": t.title_helper, "section": null, "sectionEnteredAt": null, "projectId": null,
+        "historyMode": "paginated", "modelProvider": "miso",
+        "model": t.model.clone().unwrap_or_else(|| default_model(sh)), "reasoningEffort": "medium",
+        "createdAt": t.created, "updatedAt": now_secs(), "recencyAt": now_secs(),
+        "status": {"type": "idle"}, "path": null, "cwd": cwd, "cliVersion": env!("CARGO_PKG_VERSION"),
+        "originator": "miso", "source": "vscode", "canAcceptDirectInput": true,
+        "threadSource": if t.title_helper { "thread_title" } else { "user" },
+        "agentNickname": null, "agentRole": null, "gitInfo": null, "name": t.name,
+        "daybreakEnabled": null, "daybreakProgramPropagationEnrolled": false, "turns": []
+    })
+}
+
+fn thread_response(sh: &Shared, id: &str, t: &Thread) -> Value {
+    let cwd = t.cwd.display().to_string();
+    json!({
+        "thread": thread_json(sh, id, t),
+        "model": t.model.clone().unwrap_or_else(|| default_model(sh)), "modelProvider": "miso", "serviceTier": "default",
+        "disabledPluginIds": [], "cwd": cwd, "runtimeWorkspaceRoots": [cwd], "instructionSources": [],
+        "approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": {"type": "dangerFullAccess"},
+        "activePermissionProfile": null, "reasoningEffort": "medium", "multiAgentMode": "explicitRequestOnly"
+    })
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// One JSON-RPC request. `tx` carries the notifications the request starts (a turn).
+pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -> Rpc {
+    let thread_id = || p["threadId"].as_str().map(String::from).ok_or((INVALID_PARAMS, "threadId is required".to_string()));
+    match method {
+        "initialize" => Ok(json!({
+            "userAgent": format!("miso/{}", env!("CARGO_PKG_VERSION")),
+            "codexHome": sh.state_dir.join("codex-home").display().to_string(),
+            "platformFamily": "unix", "platformOs": std::env::consts::OS,
+        })),
+        "account/read" => Ok(json!({"account": {"type": "apiKey"}, "userId": null, "requiresOpenaiAuth": false, "workspaceRouting": null})),
+        "configRequirements/read" => Ok(json!({"supportsIndependentSpeedModes": true, "requirements": null})),
+        "config/read" => Ok(config_json(sh, p["cwd"].as_str())),
+        "config/batchWrite" => {
+            for e in p["edits"].as_array().into_iter().flatten() {
+                // projects."<dir>".trust_level: kept in memory so the client's picture stays coherent
+                let key = e["keyPath"].as_str().unwrap_or("");
+                if let Some(dir) = key.strip_prefix("projects.\"").and_then(|k| k.strip_suffix("\".trust_level")) {
+                    lock(&sh.trusted).push(dir.to_string());
+                }
+            }
+            Ok(json!({"status": "ok", "version": "sha256:miso", "filePath": sh.state_dir.join("codex-config.toml").display().to_string()}))
+        }
+        "modelProvider/list" => Ok(json!({
+            "data": [{"id": "miso", "name": "Miso", "canEdit": false, "baseUrl": null, "settings": {"type": "openai"}}],
+            "defaultProviderId": "miso", "canChangeDefault": false
+        })),
+        "model/list" => Ok(model_list(&sh.cfg, &default_model(sh))),
+        "collaborationMode/list" => Ok(json!({"data": [
+            {"name": "Plan", "mode": "plan", "model": null, "reasoning_effort": "medium"},
+            {"name": "Default", "mode": "default", "model": null, "reasoning_effort": null}]})),
+        "hooks/list" => Ok(
+            json!({"data": p["cwds"].as_array().into_iter().flatten().map(|c| json!({"cwd": c, "hooks": [], "warnings": [], "errors": []})).collect::<Vec<_>>()}),
+        ),
+        "account/bedrock/checkGovCloudRequirements" => Ok(json!({"isGovCloud": false, "shouldWarn": false})),
+        "thread/list" => Ok(json!({"data": [], "readStates": {}, "nextCursor": null, "backwardsCursor": null})),
+        "app/installed" => Ok(json!({"apps": []})),
+        "thread/readState/update" => Ok(json!({"readState": {"firstUnread": null, "revision": "miso"}})),
+        "thread/start" => {
+            let id = new_id(sh);
+            let cwd = p["cwd"].as_str().map(PathBuf::from).unwrap_or_else(|| sh.cwd.clone());
+            let t = Thread {
+                cwd,
+                model: p["model"].as_str().map(String::from),
+                title_helper: p["threadSource"] == "thread_title",
+                sessions: Default::default(),
+                holder: None,
+                running: None,
+                name: None,
+                created: now_secs(),
+                warned: [false; 4],
+            };
+            let resp = thread_response(sh, &id, &t);
+            let started = json!({"method": "thread/started", "params": {"thread": resp["thread"].clone()}});
+            lock(&sh.threads).insert(id, t);
+            let _ = tx.send(started);
+            Ok(resp)
+        }
+        "thread/resume" | "thread/read" => {
+            let id = thread_id()?;
+            let threads = lock(&sh.threads);
+            let t = threads.get(&id).ok_or((INVALID_PARAMS, format!("unknown thread {id}")))?;
+            let r = thread_response(sh, &id, t);
+            Ok(if method == "thread/read" { json!({"thread": r["thread"].clone(), "readState": null}) } else { r })
+        }
+        "thread/unsubscribe" => {
+            let id = thread_id()?;
+            if let Some(r) = lock(&sh.threads).get(&id).and_then(|t| t.running.clone()) {
+                r.stop();
+            }
+            let _ = tx.send(translate::note("thread/status/changed", json!({"threadId": id, "status": {"type": "notLoaded"}})));
+            let _ = tx.send(translate::note("thread/closed", json!({"threadId": id})));
+            Ok(json!({"status": "unsubscribed"}))
+        }
+        "thread/name/set" => {
+            let id = thread_id()?;
+            let name = p["name"].as_str().unwrap_or("").to_string();
+            if let Some(t) = lock(&sh.threads).get_mut(&id) {
+                t.name = Some(name.clone());
+            }
+            let _ = tx.send(translate::note("thread/name/updated", json!({"threadId": id, "threadName": name})));
+            Ok(json!({}))
+        }
+        "turn/start" => start_turn(sh, tx, p),
+        "turn/interrupt" => {
+            let id = thread_id()?;
+            if let Some(r) = lock(&sh.threads).get(&id).and_then(|t| t.running.clone()) {
+                r.stop();
+            }
+            Ok(json!({}))
+        }
+        other => {
+            debug_log(sh, &format!("unknown method {other} {}", p.to_string().chars().take(300).collect::<String>()));
+            Err((METHOD_NOT_FOUND, format!("method not found: {other}")))
+        }
+    }
+}
+
+/// The text of a `turn/start` input: text items, then the paths of attached images.
+fn input_text(input: &[Value]) -> String {
+    let mut text: Vec<String> = input.iter().filter(|i| i["type"] == "text").filter_map(|i| i["text"].as_str().map(String::from)).collect();
+    let images: Vec<&str> = input.iter().filter_map(|i| i["path"].as_str().filter(|_| i["type"] == "localImage")).collect();
+    if !images.is_empty() {
+        text.push(format!("Attached images (read these files): {}", images.join(", ")));
+    }
+    text.join("\n")
+}
+
+/// A short title from a message: first line, cut at a word, 36 characters at most.
+pub fn title_of(prompt: &str) -> String {
+    let body = prompt.rsplit_once("User prompt:").map(|(_, b)| b).unwrap_or(prompt);
+    let line = body.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Conversation");
+    let mut out = String::new();
+    for w in line.split_whitespace() {
+        if out.chars().count() + w.chars().count() + 1 > 36 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    if out.is_empty() {
+        out = line.chars().take(36).collect();
+    }
+    out
+}
+
+fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
+    let id = p["threadId"].as_str().ok_or((INVALID_PARAMS, "threadId is required".to_string()))?.to_string();
+    let input = p["input"].as_array().cloned().unwrap_or_default();
+    let request = input_text(&input);
+    let turn_id = new_id(sh);
+    let run = Arc::new(exec::Running::default());
+    let (cwd, title_helper) = {
+        let mut threads = lock(&sh.threads);
+        let t = threads.get_mut(&id).ok_or((INVALID_PARAMS, format!("unknown thread {id}")))?;
+        if t.running.is_some() {
+            return Err((-32000, "a turn is already running on this thread".into()));
+        }
+        if let Some(m) = p["model"].as_str() {
+            t.model = Some(m.to_string());
+        }
+        t.running = Some(run.clone());
+        (t.cwd.clone(), t.title_helper)
+    };
+    let mut tr = translate::Translator::new(&id, &turn_id, &cwd, Box::new(translate::NoDiff));
+    let resp = tr.turn_response();
+    let client_id = p["clientUserMessageId"].as_str().map(String::from);
+    let (sh, tx) = (sh.clone(), tx.clone());
+    std::thread::spawn(move || {
+        let send = |v: Vec<Value>| v.into_iter().for_each(|n| drop(tx.send(n)));
+        send(tr.begin(client_id.as_deref(), &input));
+        if title_helper {
+            // answered locally: no agent is called for a title
+            let title = json!({"title": title_of(&request)}).to_string();
+            send(tr.event(Event::Text(title)));
+            send(tr.finish("completed", None));
+        } else {
+            run_turn(&sh, &id, &mut tr, &request, &cwd, &run, &send);
+        }
+        if let Some(t) = lock(&sh.threads).get_mut(&id) {
+            t.running = None;
+        }
+    });
+    Ok(resp)
+}
+
+fn run_turn(
+    sh: &Arc<Shared>,
+    id: &str,
+    tr: &mut translate::Translator,
+    request: &str,
+    cwd: &Path,
+    run: &Arc<exec::Running>,
+    send: &dyn Fn(Vec<Value>),
+) {
+    let (model, holder) = {
+        let threads = lock(&sh.threads);
+        threads.get(id).map(|t| (t.model.clone(), t.holder)).unwrap_or((None, None))
+    };
+    let pick = exec::pick_of_model(&sh.cfg, model.as_deref())
+        .unwrap_or_else(|| exec::Pick::Tier(crate::fusion::Tier::from_config(&sh.cfg.routing)));
+    let (decision, notes) = match exec::route(&sh.cfg, cwd, request, &pick, holder) {
+        Ok(r) => r,
+        Err(e) => {
+            send(tr.say(&format!("✗ routing failed: {e}"), "commentary"));
+            send(tr.finish("failed", Some(&e)));
+            return;
+        }
+    };
+    let kind = decision.profile.agent;
+    // the route, as a commentary line above the answer
+    let mut line = exec::route_line(&decision);
+    for n in notes {
+        line.push_str(&format!("\n  {n}"));
+    }
+    send(tr.say(&line, "commentary"));
+    if kind == AgentKind::Acp {
+        let e = "ACP agents are not supported by miso serve yet";
+        send(tr.finish("failed", Some(e)));
+        return;
+    }
+    let level = sh.cfg.chat.permissions.clone();
+    if let Some(w) = adapters::profile_permission_warning(&sh.cfg, &decision.profile, &level) {
+        let first = lock(&sh.threads).get_mut(id).map(|t| !std::mem::replace(&mut t.warned[kind as usize], true)).unwrap_or(false);
+        if first {
+            send(tr.say(&format!("⚠ {w}"), "commentary"));
+        }
+    }
+    // TODO(fusion): review passes (cascade / critique) of the tiers high and max would run here.
+    let resume = lock(&sh.threads).get(id).and_then(|t| t.sessions[kind as usize].clone());
+    let profile = exec::headless_profile(&sh.cfg, &decision.profile);
+    let exe = sh.cfg.exe_for(&decision.profile);
+    let adapter = adapters::for_profile(&sh.cfg, &decision.profile);
+    let launch = adapters::Launch { exe: &exe, profile: &profile, prompt: request, resume: resume.as_deref() };
+    // file diffs come from git snapshots when the folder is a repository
+    if let Some(d) = exec::GitDiffer::start(cwd) {
+        tr.set_differ(Box::new(d));
+    }
+    let mut got_session = None;
+    let end = exec::run_agent(adapter.as_ref(), &launch, cwd, run, &mut |ev| {
+        match &ev {
+            Event::Session(s) => got_session = Some(s.clone()),
+            Event::Result { final_text: Some(t), .. } if !tr.has_text() => send(tr.event(Event::Text(t.clone()))),
+            _ => {}
+        }
+        send(tr.event(ev));
+    });
+    if let Some(t) = lock(&sh.threads).get_mut(id) {
+        if let Some(s) = got_session {
+            t.sessions[kind as usize] = Some(s);
+        }
+        t.holder = Some(kind);
+    }
+    let (status, err) = if let Some(e) = end.spawn_error {
+        ("failed", Some(e))
+    } else if end.interrupted {
+        ("interrupted", None)
+    } else {
+        match end.result {
+            Some((false, d)) => ("failed", Some(d.unwrap_or_else(|| "the agent reported an error".into()))),
+            None if !end.exited_ok => {
+                ("failed", Some(end.stderr_tail.last().cloned().unwrap_or_else(|| "the agent exited with an error".into())))
+            }
+            _ => ("completed", None),
+        }
+    };
+    send(tr.finish(status, err.as_deref()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shared() -> Arc<Shared> {
+        let dir = std::env::temp_dir().join(format!("miso-serve-unit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = Config::parse(
+            "reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"claude\"\nmodel = \"m\"\neffort = \"low\"\n[[profile]]\nid = \"off\"\nagent = \"claude\"\nenabled = false\n",
+        )
+        .unwrap();
+        Arc::new(Shared {
+            cfg,
+            cwd: dir.clone(),
+            state_dir: dir,
+            threads: Mutex::new(HashMap::new()),
+            trusted: Mutex::new(vec![]),
+            seq: AtomicU64::new(1),
+            stop: AtomicBool::new(false),
+        })
+    }
+
+    #[test]
+    fn unknown_methods_are_json_rpc_errors() {
+        let sh = shared();
+        let (tx, _rx) = channel();
+        let e = dispatch(&sh, &tx, "plugin/list", &json!({})).unwrap_err();
+        assert_eq!(e.0, METHOD_NOT_FOUND);
+        let log = std::fs::read_to_string(sh.state_dir.join("serve-debug.log")).unwrap();
+        assert!(log.contains("unknown method plugin/list"));
+    }
+
+    #[test]
+    fn config_requirements_must_answer() {
+        let sh = shared();
+        let (tx, _rx) = channel();
+        let r = dispatch(&sh, &tx, "configRequirements/read", &json!(null)).unwrap();
+        assert_eq!(r, json!({"supportsIndependentSpeedModes": true, "requirements": null}));
+    }
+
+    #[test]
+    fn model_list_has_tiers_then_enabled_profiles() {
+        let sh = shared();
+        let (tx, _rx) = channel();
+        let r = dispatch(&sh, &tx, "model/list", &json!({})).unwrap();
+        let ids: Vec<&str> = r["data"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["miso-standard", "miso-high", "miso-max", "miso-eco", "a"]);
+        assert_eq!(r["data"][0]["displayName"], "miso · standard");
+        assert_eq!(r["data"][0]["isDefault"], true);
+    }
+
+    #[test]
+    fn thread_start_registers_the_thread_and_announces_it() {
+        let sh = shared();
+        let (tx, rx) = channel();
+        let r = dispatch(&sh, &tx, "thread/start", &json!({"cwd": "/work", "threadSource": "user"})).unwrap();
+        let id = r["thread"]["id"].as_str().unwrap();
+        assert_eq!(id.len(), 36);
+        assert_eq!(r["thread"]["cwd"], "/work");
+        assert_eq!(rx.try_recv().unwrap()["method"], "thread/started");
+        assert!(dispatch(&sh, &tx, "thread/read", &json!({"threadId": id})).is_ok());
+        assert!(dispatch(&sh, &tx, "turn/interrupt", &json!({"threadId": id})).is_ok());
+    }
+
+    #[test]
+    fn batch_write_trusts_the_folder_in_memory() {
+        let sh = shared();
+        let (tx, _rx) = channel();
+        let w = json!({"edits": [{"keyPath": "projects.\"/x/y\".trust_level", "value": "trusted"}]});
+        assert_eq!(dispatch(&sh, &tx, "config/batchWrite", &w).unwrap()["status"], "ok");
+        let c = dispatch(&sh, &tx, "config/read", &json!({"cwd": "/z"})).unwrap();
+        assert_eq!(c["config"]["projects"]["/x/y"]["trust_level"], "trusted");
+        assert_eq!(c["config"]["projects"]["/z"]["trust_level"], "trusted");
+    }
+
+    #[test]
+    fn model_ids_pick_a_tier_or_an_enabled_profile() {
+        let sh = shared();
+        assert_eq!(exec::pick_of_model(&sh.cfg, Some("miso-high")), Some(exec::Pick::Tier(crate::fusion::Tier::High)));
+        assert_eq!(exec::pick_of_model(&sh.cfg, Some("a")), Some(exec::Pick::Profile("a".into())));
+        assert_eq!(exec::pick_of_model(&sh.cfg, Some("off")), None);
+        assert_eq!(exec::pick_of_model(&sh.cfg, Some("gpt-6")), None);
+    }
+
+    #[test]
+    fn titles_come_from_the_user_prompt() {
+        assert_eq!(title_of("Generate a title.\nUser prompt:\nReply with the single word: pong"), "Reply with the single word: pong");
+        assert!(title_of(&"word ".repeat(30)).chars().count() <= 36);
+    }
+
+    #[test]
+    fn input_text_joins_text_and_names_images() {
+        let i = vec![json!({"type": "text", "text": "look"}), json!({"type": "localImage", "path": "/a.png"})];
+        assert_eq!(input_text(&i), "look\nAttached images (read these files): /a.png");
+    }
+}
