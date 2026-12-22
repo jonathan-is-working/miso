@@ -137,6 +137,9 @@ pub fn resolve_manual(cfg: &Config, choice: &ManualChoice, exe_available: &dyn F
                 strengths: vec![],
                 notes: None,
                 cost_tier: None,
+                class: crate::fusion::Class::Balanced,
+                class_defaulted: false,
+                roles: vec![],
                 extra_args: vec![],
             },
             _ => {

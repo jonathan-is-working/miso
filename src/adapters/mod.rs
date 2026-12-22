@@ -339,6 +339,9 @@ mod interactive_tests {
             strengths: vec![],
             notes: None,
             cost_tier: None,
+            class: crate::fusion::Class::Balanced,
+            class_defaulted: false,
+            roles: vec![],
             extra_args: extra.iter().map(|s| s.to_string()).collect(),
         }
     }

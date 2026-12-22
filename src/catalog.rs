@@ -236,6 +236,7 @@ pub fn add_model(cfg: &mut Config, m: &ModelInfo) {
     if !m.efforts.is_empty() {
         cfg.efforts.insert(id.clone(), m.efforts.clone());
     }
+    let class = class_of(&m.id);
     cfg.profiles.push(Profile {
         id,
         agent: m.agent,
@@ -247,8 +248,26 @@ pub fn add_model(cfg: &mut Config, m: &ModelInfo) {
         strengths: if m.description.is_empty() { vec![] } else { vec![m.description.clone()] },
         notes: Some("native model without a configured profile".into()),
         cost_tier: None,
+        class: class.unwrap_or(crate::fusion::Class::Balanced),
+        class_defaulted: class.is_none(),
+        roles: vec![],
         extra_args: vec![],
     });
+}
+
+/// Class of a native model from its name (`None` = unknown, balanced).
+fn class_of(model: &str) -> Option<crate::fusion::Class> {
+    use crate::fusion::Class;
+    let m = model.to_lowercase();
+    if ["haiku", "mini", "flash", "lite", "nano", "oss"].iter().any(|k| m.contains(k)) {
+        Some(Class::Fast)
+    } else if ["opus", "fable"].iter().any(|k| m.contains(k)) {
+        Some(Class::Frontier)
+    } else if m.contains("sonnet") {
+        Some(Class::Balanced)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

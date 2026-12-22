@@ -210,6 +210,9 @@ mod tests {
             strengths: vec![],
             notes: None,
             cost_tier: None,
+            class: crate::fusion::Class::Balanced,
+            class_defaulted: false,
+            roles: vec![],
             extra_args: vec![],
         };
         let c = Codex.command(&Launch { exe: "codex", profile: &p, prompt: "p", resume: Some("tid") });

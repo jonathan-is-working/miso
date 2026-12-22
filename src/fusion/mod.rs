@@ -88,6 +88,37 @@ impl FromStr for Tier {
     }
 }
 
+/// How capable a configuration is. Ordered: fast < balanced < frontier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Class {
+    Fast,
+    Balanced,
+    Frontier,
+}
+
+impl Class {
+    /// `cost_tier` (low | medium | high) read as a class.
+    pub fn from_cost_tier(t: &str) -> Option<Class> {
+        match t.trim().to_ascii_lowercase().as_str() {
+            "low" => Some(Class::Fast),
+            "medium" => Some(Class::Balanced),
+            "high" => Some(Class::Frontier),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Class {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Class::Fast => "fast",
+            Class::Balanced => "balanced",
+            Class::Frontier => "frontier",
+        })
+    }
+}
+
 /// How a turn is executed (used by the later passes of the plan).
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

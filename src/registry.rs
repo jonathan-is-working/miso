@@ -1,6 +1,7 @@
 //! Catalogue of agent configurations (profiles) loaded from TOML, plus
 //! deterministic admissibility checks.
 
+use crate::fusion::{Class, Role};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -158,6 +159,13 @@ pub struct Profile {
     /// Estimate given by the user: "low" | "medium" | "high".
     #[serde(default)]
     pub cost_tier: Option<String>,
+    /// How capable the configuration is: fusion routing picks the cheapest class that fits the task.
+    pub class: Class,
+    /// `class` was neither written nor derivable from `cost_tier` (`miso doctor` warns).
+    pub class_defaulted: bool,
+    /// Roles this profile may take in a turn (empty = all of them).
+    #[serde(default)]
+    pub roles: Vec<Role>,
     /// Extra CLI arguments, passed verbatim (argv, never a shell string).
     #[serde(default)]
     pub extra_args: Vec<String>,
@@ -188,6 +196,13 @@ struct RawProfile {
     #[serde(default)]
     cost_tier: Option<String>,
     #[serde(default)]
+    class: Option<Class>,
+    /// Only in saved records: `class` was the default.
+    #[serde(default)]
+    class_defaulted: bool,
+    #[serde(default)]
+    roles: Vec<Role>,
+    #[serde(default)]
     extra_args: Vec<String>,
 }
 
@@ -209,6 +224,16 @@ impl TryFrom<RawProfile> for Profile {
         if agent != AgentKind::Acp && (acp.is_some() || r.mode.is_some()) {
             return Err(format!("profile {}: `mode` and `acp` only apply to agent = \"acp:<name>\"", r.id));
         }
+        let (class, class_defaulted) = match (r.class, r.cost_tier.as_deref()) {
+            (Some(c), _) => (c, r.class_defaulted),
+            (None, Some(t)) => (Class::from_cost_tier(t).ok_or_else(|| bad_cost_tier(&r.id, t))?, false),
+            (None, None) => (Class::Balanced, true),
+        };
+        if let Some(t) = r.cost_tier.as_deref() {
+            if Class::from_cost_tier(t).is_none() {
+                return Err(bad_cost_tier(&r.id, t));
+            }
+        }
         Ok(Profile {
             id: r.id,
             agent,
@@ -220,9 +245,16 @@ impl TryFrom<RawProfile> for Profile {
             strengths: r.strengths,
             notes: r.notes,
             cost_tier: r.cost_tier,
+            class,
+            class_defaulted,
+            roles: r.roles,
             extra_args: r.extra_args,
         })
     }
+}
+
+fn bad_cost_tier(id: &str, t: &str) -> String {
+    format!("profile {id}: cost_tier \"{t}\" is not valid (low | medium | high)")
 }
 
 /// `[[acp]]`: an agent that speaks the Agent Client Protocol over stdio.
@@ -702,6 +734,36 @@ id = "agy-off"
 agent = "agy"
 enabled = false
 "#;
+
+    fn one(extra: &str) -> Result<Config, String> {
+        Config::parse(&format!("reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"claude\"\n{extra}"))
+    }
+
+    #[test]
+    fn class_is_written_derived_from_cost_tier_or_defaulted() {
+        use crate::fusion::Class;
+        let p = |extra: &str| one(extra).unwrap().profiles.remove(0);
+        let x = p("class = \"frontier\"\ncost_tier = \"low\"");
+        assert_eq!((x.class, x.class_defaulted), (Class::Frontier, false), "an explicit class wins");
+        for (t, c) in [("low", Class::Fast), ("medium", Class::Balanced), ("high", Class::Frontier)] {
+            let x = p(&format!("cost_tier = \"{t}\""));
+            assert_eq!((x.class, x.class_defaulted), (c, false));
+        }
+        let x = p("");
+        assert_eq!((x.class, x.class_defaulted), (Class::Balanced, true));
+        assert!(Class::Fast < Class::Balanced && Class::Balanced < Class::Frontier);
+    }
+
+    #[test]
+    fn invalid_cost_tier_class_and_role_are_rejected() {
+        let e = one("cost_tier = \"cheap\"").unwrap_err();
+        assert!(e.contains("cost_tier \"cheap\"") && e.contains("low | medium | high"), "{e}");
+        assert!(one("class = \"frontier\"\ncost_tier = \"x\"").is_err());
+        assert!(one("class = \"huge\"").is_err());
+        let c = one("roles = [\"main\", \"judge\"]").unwrap();
+        assert_eq!(c.profiles[0].roles, [Role::Main, Role::Judge]);
+        assert!(one("roles = [\"boss\"]").is_err());
+    }
 
     #[test]
     fn strict_permissions_exclude_an_agent_that_would_run_looser() {

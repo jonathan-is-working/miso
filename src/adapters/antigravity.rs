@@ -171,6 +171,9 @@ mod tests {
             strengths: vec![],
             notes: None,
             cost_tier: None,
+            class: crate::fusion::Class::Balanced,
+            class_defaulted: false,
+            roles: vec![],
             extra_args: vec![],
         };
         let c = Antigravity.command(&Launch { exe: "agy", profile: &p, prompt: "--help me", resume: Some("c1") });

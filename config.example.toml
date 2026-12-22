@@ -115,7 +115,11 @@ timeout_secs = 20
 
 # Candidate profiles = (agent, model, effort).
 #  strengths / notes : capabilities DECLARED by you (passed to the selector, not measured)
-#  cost_tier         : ESTIMATE (low | medium | high), only used as a tie-breaker
+#  class             : fast | balanced | frontier. Fusion routing picks the cheapest class that fits the
+#                      task (absent: derived from cost_tier, else balanced, `miso doctor` warns)
+#  roles             : optional list of roles the profile may take (main, judge, escalate, critic,
+#                      revise); absent = all
+#  cost_tier         : ESTIMATE (low | medium | high), validated; tie-breaker in eco
 #  extra_args        : arguments added as is to the CLI (argv, never a shell).
 #                      Options that disable safeguards (bypass/yolo) are refused.
 #  enabled = false   : excludes the profile without deleting it.
@@ -129,6 +133,7 @@ model = "fable"                      # alias of the latest Fable
 effort = "max"
 strengths = ["hardest tasks", "long autonomous sessions", "architecture", "elusive bugs"]
 notes = "the most powerful and the most expensive in quota: only when the task requires it"
+class = "frontier"                       # fast | balanced | frontier
 cost_tier = "high"
 
 [[profile]]
@@ -137,6 +142,7 @@ agent = "claude"
 model = "opus"
 effort = "high"
 strengths = ["hard debugging", "multi-file refactoring", "Rust", "long reasoning"]
+class = "frontier"                       # fast | balanced | frontier
 cost_tier = "high"
 # Example: allow edits without prompting in headless mode (the user's choice):
 # extra_args = ["--permission-mode", "acceptEdits"]
@@ -147,6 +153,7 @@ agent = "claude"
 model = "sonnet"
 effort = "medium"
 strengths = ["everyday tasks", "small fixes", "tests", "documentation"]
+class = "balanced"                       # fast | balanced | frontier
 cost_tier = "medium"
 
 [[profile]]
@@ -155,6 +162,7 @@ agent = "claude"
 model = "haiku"
 effort = "low"
 strengths = ["questions", "greetings", "short explanations", "small obvious edits"]
+class = "fast"                       # fast | balanced | frontier
 cost_tier = "low"
 
 [[profile]]
@@ -163,6 +171,7 @@ agent = "codex"
 # model = "<model-id>"               # omitted = model of ~/.codex/config.toml
 effort = "high"
 strengths = ["feature implementation", "scripts and shell tooling", "TypeScript/Python"]
+class = "balanced"                       # fast | balanced | frontier
 cost_tier = "medium"
 # For codex, prefer -c key=value (accepted by both `exec` and `exec resume`):
 # extra_args = ["-c", "sandbox_mode=\"workspace-write\""]
@@ -172,6 +181,7 @@ id = "agy-gemini-flash"
 agent = "antigravity"
 model = "gemini-3.8-flash-high"      # the effort is in the model name: agy refuses --effort on top
 strengths = ["quick tasks", "web front-end", "browser navigation"]
+class = "fast"                       # fast | balanced | frontier
 cost_tier = "low"
 enabled = true
 
@@ -182,6 +192,7 @@ id = "agy-claude-opus"
 agent = "antigravity"
 model = "claude-opus-4-6-thinking"   # check with `agy models`
 strengths = ["long reasoning", "refactoring", "agy quota separate from Claude Code"]
+class = "frontier"                       # fast | balanced | frontier
 cost_tier = "low"
 
 [[profile]]
@@ -189,6 +200,7 @@ id = "agy-claude-sonnet"
 agent = "antigravity"
 model = "claude-sonnet-4-6"          # check with `agy models`
 strengths = ["everyday tasks", "agy quota separate from Claude Code"]
+class = "balanced"                       # fast | balanced | frontier
 cost_tier = "low"
 
 [[profile]]
@@ -196,6 +208,7 @@ id = "agy-gpt-oss"
 agent = "antigravity"
 model = "gpt-oss-120b-medium"        # check with `agy models`
 strengths = ["simple tasks", "scripts"]
+class = "fast"                       # fast | balanced | frontier
 cost_tier = "low"
 
 # ACP agents (Agent Client Protocol, JSON-RPC over the agent's stdio): any agent that speaks it

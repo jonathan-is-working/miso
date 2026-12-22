@@ -392,6 +392,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
                     p.notes.as_deref().map(|n| format!(" — {n}")).unwrap_or_default()
                 );
                 println!("    cost estimate: {}", p.cost_tier.as_deref().unwrap_or("unknown"));
+                println!("    class: {}{}", p.class, if p.class_defaulted { " (default)" } else { "" });
                 let obs = store.as_ref().map(|s| s.observations(&p.id)).unwrap_or_default();
                 println!("    observed locally (technical ends): {} finished, {} failed, {} interrupted", obs.0, obs.1, obs.2);
                 println!("    model availability: not checked (see `miso doctor`)");
@@ -1051,6 +1052,9 @@ fn acp_report(st: &Style, cfg: &Config, cwd: &Path, models: bool) {
                     strengths: vec![],
                     notes: None,
                     cost_tier: None,
+                    class: crate::fusion::Class::Balanced,
+                    class_defaulted: false,
+                    roles: vec![],
                     extra_args: vec![],
                 };
                 let cmd =
@@ -1160,6 +1164,9 @@ fn doctor(st: &Style, cfg: &Config) {
             strengths: vec![],
             notes: None,
             cost_tier: None,
+            class: crate::fusion::Class::Balanced,
+            class_defaulted: false,
+            roles: vec![],
             extra_args: vec![],
         };
         let row: String = adapters::LEVELS
@@ -1189,7 +1196,16 @@ fn doctor(st: &Style, cfg: &Config) {
             }
             _ => "availability not checked (the CLI does not list its models) — any error shows at launch".into(),
         };
-        println!("  {} ({} / {m}): {verdict}", p.id, p.agent);
+        let class = if p.class_defaulted { st.yellow(&format!("{} (default)", p.class)) } else { p.class.to_string() };
+        println!("  {} ({} / {m}): class {class}; {verdict}", p.id, p.agent);
+    }
+    let defaulted: Vec<&str> = cfg.profiles.iter().filter(|p| p.class_defaulted && p.enabled).map(|p| p.id.as_str()).collect();
+    if !defaulted.is_empty() {
+        println!(
+            "  {} no `class` (nor `cost_tier`) for {}: treated as balanced; set class = \"fast\" | \"balanced\" | \"frontier\"",
+            st.yellow("!"),
+            defaulted.join(", ")
+        );
     }
     println!("{}", st.bold("Selector"));
     match &cfg.selector {

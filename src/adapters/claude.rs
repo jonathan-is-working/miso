@@ -299,6 +299,9 @@ mod tests {
             strengths: vec![],
             notes: None,
             cost_tier: None,
+            class: crate::fusion::Class::Balanced,
+            class_defaulted: false,
+            roles: vec![],
             extra_args: vec!["--permission-mode".into(), "acceptEdits".into()],
         };
         let c = Claude.command(&Launch { exe: "claude", profile: &p, prompt: "-rm -rf", resume: Some("s1") });
