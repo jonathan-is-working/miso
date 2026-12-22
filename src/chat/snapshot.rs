@@ -49,6 +49,14 @@ fn tree(root: &Path) -> Result<String, String> {
     let index = gitdir.join(format!("sr-index-{}-{seq}", std::process::id()));
     // start from the real index: its stat cache makes `add -A` fast
     let _ = std::fs::copy(gitdir.join("index"), &index);
+    // keep the original's mtime: git re-reads (instead of trusting the stat cache of) the files
+    // whose mtime is not older than the index, so a same-size rewrite within the same second as
+    // the last `git add` is still seen as a change
+    if let Ok(m) = std::fs::metadata(gitdir.join("index")).and_then(|m| m.modified()) {
+        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&index) {
+            let _ = f.set_modified(m);
+        }
+    }
     let r = git(root, Some(&index), &["add", "-A", "--", "."]).and_then(|_| git(root, Some(&index), &["write-tree"]));
     let r = r.and_then(|t| {
         // an empty tree for a work tree that has files is a failed read, never a snapshot: undoing
@@ -338,9 +346,7 @@ mod tests {
         std::fs::write(dir.join("draft.txt"), "untracked before\n").unwrap();
 
         let snap = take(&dir).unwrap();
-        // what an agent might do (a pause: a same-size rewrite within the filesystem's timestamp
-        // tick of the original write would look unchanged to git's stat cache)
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        // what an agent might do (a same-size rewrite right after the last `git add`)
         std::fs::write(dir.join("a.txt"), "two\n").unwrap();
         std::fs::write(dir.join("new.txt"), "x\n").unwrap();
         std::fs::remove_file(dir.join("draft.txt")).unwrap();
