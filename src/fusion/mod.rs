@@ -1,0 +1,192 @@
+//! Fusion routing: modes, tiers and the shape of a turn. Pure types, no I/O.
+
+use crate::registry::RoutingConfig;
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::str::FromStr;
+
+/// How much review a turn gets. `Eco` is the quota-saving routing (one pass).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tier {
+    Eco,
+    Standard,
+    High,
+    Max,
+}
+
+impl Tier {
+    /// The fusion tiers in the order `Ctrl-F` cycles through them (then eco).
+    pub const CYCLE: [Tier; 4] = [Tier::Standard, Tier::High, Tier::Max, Tier::Eco];
+
+    /// `eco` mode wins; otherwise the configured tier.
+    pub fn from_config(cfg: &RoutingConfig) -> Tier {
+        if cfg.mode == "eco" {
+            return Tier::Eco;
+        }
+        cfg.tier.parse().unwrap_or(Tier::Standard)
+    }
+
+    /// A fusion tier stays itself; eco falls back to standard (what `/eco` returns to).
+    pub fn fusion_or_default(self) -> Tier {
+        if self == Tier::Eco {
+            Tier::Standard
+        } else {
+            self
+        }
+    }
+
+    /// `/eco`: eco goes back to `last` (the last fusion tier), anything else goes to eco.
+    pub fn toggle_eco(self, last: Tier) -> Tier {
+        if self.is_eco() {
+            last.fusion_or_default()
+        } else {
+            Tier::Eco
+        }
+    }
+
+    pub fn is_eco(self) -> bool {
+        self == Tier::Eco
+    }
+
+    /// The next tier in the cycle standard -> high -> max -> eco -> standard.
+    pub fn next(self) -> Tier {
+        let i = Tier::CYCLE.iter().position(|t| *t == self).unwrap_or(0);
+        Tier::CYCLE[(i + 1) % Tier::CYCLE.len()]
+    }
+
+    /// Footer label: `eco` or `fusion·high`.
+    pub fn label(self) -> String {
+        match self {
+            Tier::Eco => "eco".into(),
+            t => format!("fusion·{t}"),
+        }
+    }
+}
+
+impl fmt::Display for Tier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Tier::Eco => "eco",
+            Tier::Standard => "standard",
+            Tier::High => "high",
+            Tier::Max => "max",
+        })
+    }
+}
+
+impl FromStr for Tier {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Tier, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "eco" => Ok(Tier::Eco),
+            "standard" => Ok(Tier::Standard),
+            "high" => Ok(Tier::High),
+            "max" => Ok(Tier::Max),
+            other => Err(format!("unknown tier \"{other}\": expected standard | high | max | eco")),
+        }
+    }
+}
+
+/// How a turn is executed (used by the later passes of the plan).
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pattern {
+    /// One pass, no review.
+    Single,
+    /// A judge reads, then a stronger profile escalates if needed.
+    Cascade,
+    /// Critics read in parallel, then the main revises.
+    Critique,
+}
+
+impl fmt::Display for Pattern {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Pattern::Single => "single",
+            Pattern::Cascade => "cascade",
+            Pattern::Critique => "critique",
+        })
+    }
+}
+
+impl FromStr for Pattern {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Pattern, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "single" => Ok(Pattern::Single),
+            "cascade" => Ok(Pattern::Cascade),
+            "critique" => Ok(Pattern::Critique),
+            other => Err(format!("unknown pattern \"{other}\": expected single | cascade | critique")),
+        }
+    }
+}
+
+/// What a pass does within a turn.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Main,
+    Judge,
+    Escalate,
+    Critic,
+    Revise,
+}
+
+impl fmt::Display for Role {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Role::Main => "main",
+            Role::Judge => "judge",
+            Role::Escalate => "escalate",
+            Role::Critic => "critic",
+            Role::Revise => "revise",
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tier_round_trips_through_text_and_serde() {
+        for t in Tier::CYCLE {
+            assert_eq!(t.to_string().parse::<Tier>().unwrap(), t);
+            assert_eq!(serde_json::to_string(&t).unwrap(), format!("\"{t}\""));
+        }
+        assert!("ultra".parse::<Tier>().unwrap_err().contains("expected standard"));
+        assert_eq!("Single".parse::<Pattern>().unwrap(), Pattern::Single);
+        assert_eq!(serde_json::to_string(&Role::Escalate).unwrap(), "\"escalate\"");
+    }
+
+    #[test]
+    fn from_config_lets_eco_win() {
+        let mut c = RoutingConfig::default();
+        assert_eq!(Tier::from_config(&c), Tier::Standard);
+        c.tier = "max".into();
+        assert_eq!(Tier::from_config(&c), Tier::Max);
+        c.mode = "eco".into();
+        assert_eq!(Tier::from_config(&c), Tier::Eco);
+    }
+
+    #[test]
+    fn the_cycle_goes_standard_high_max_eco() {
+        let mut t = Tier::Standard;
+        let seen: Vec<Tier> = (0..5)
+            .map(|_| {
+                let cur = t;
+                t = t.next();
+                cur
+            })
+            .collect();
+        assert_eq!(seen, [Tier::Standard, Tier::High, Tier::Max, Tier::Eco, Tier::Standard]);
+        assert_eq!(Tier::High.label(), "fusion·high");
+        assert_eq!(Tier::Eco.label(), "eco");
+        assert_eq!(Tier::High.toggle_eco(Tier::High), Tier::Eco);
+        assert_eq!(Tier::Eco.toggle_eco(Tier::Max), Tier::Max);
+        assert_eq!(Tier::Eco.toggle_eco(Tier::Eco), Tier::Standard);
+    }
+}

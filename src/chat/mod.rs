@@ -197,6 +197,8 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
         acp: None,
         catalog: std::sync::Arc::new(std::sync::Mutex::new(None)),
         permissions: env.cfg.chat.permissions.clone(),
+        tier: crate::fusion::Tier::from_config(&env.cfg.routing),
+        fusion_tier: crate::fusion::Tier::from_config(&env.cfg.routing).fusion_or_default(),
         flash: None,
         popup: None,
         popup_dismissed: None,

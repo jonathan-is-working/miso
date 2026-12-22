@@ -4,6 +4,7 @@ mod catalog;
 mod chat;
 mod context;
 mod dashboard;
+mod fusion;
 mod interactive;
 mod limits;
 mod proc;

@@ -310,6 +310,9 @@ pub(super) struct Chat {
     /// Native model catalogue (loaded in the background at start).
     pub(super) catalog: std::sync::Arc<std::sync::Mutex<Option<crate::catalog::Catalog>>>,
     pub(super) permissions: String,
+    /// Routing mode of this session (`eco` or a fusion tier), and the last fusion tier for `/eco` to go back to.
+    pub(super) tier: crate::fusion::Tier,
+    pub(super) fusion_tier: crate::fusion::Tier,
     pub(super) flash: Option<(String, bool)>,
     pub(super) popup: Option<Popup>,
     /// Input for which the user closed the popup with Esc.
