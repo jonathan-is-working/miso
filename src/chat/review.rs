@@ -97,6 +97,42 @@ pub fn revert_left(cwd: &Path, before: &str, report: &GuardReport) -> Result<sna
     snapshot::restore_turn_only(cwd, before, &report.after, false, Some(&only))
 }
 
+/// A pass that wrote, with the snapshots around it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChainPass {
+    pub start: String,
+    pub end: String,
+}
+
+/// `/undo` of a reviewed turn: the writing passes (oldest first) are put back one by one, newest
+/// first, each with `restore_turn` on its own snapshots. What changed outside them (a file the
+/// user edited while a reviewer read) is in none of their ranges, so it is never touched, and a
+/// file edited after a pass ended is kept (unless `all`).
+pub fn undo_passes(cwd: &Path, passes: &[ChainPass], all: bool) -> Result<snapshot::Undone, String> {
+    let mut files: Vec<(char, String)> = vec![];
+    let mut kept: Vec<String> = vec![];
+    for p in passes.iter().rev() {
+        let u = snapshot::restore_turn(cwd, &p.start, &p.end, all)?;
+        for f in u.files {
+            if !files.iter().any(|(_, x)| *x == f.1) {
+                files.push(f);
+            }
+        }
+        for k in u.kept {
+            if !kept.contains(&k) {
+                kept.push(k);
+            }
+        }
+    }
+    // a file kept by a later pass's undo may be exactly as the first pass found it by now (an
+    // earlier pass had already put it back): not an edit worth reporting
+    if let Some(first) = passes.first() {
+        let differs: std::collections::HashSet<String> = snapshot::changed(cwd, &first.start)?.into_iter().map(|(_, p)| p).collect();
+        kept.retain(|k| differs.contains(k));
+    }
+    Ok(snapshot::Undone { files, kept })
+}
+
 /// A path as the repository knows it: relative to the repository root, `.` and `..` resolved.
 /// Relative paths are taken from `cwd`. None for a path outside the repository.
 pub fn repo_relative(root: &Path, cwd: &Path, p: &str) -> Option<String> {
@@ -225,6 +261,8 @@ pub(super) struct PassPlan {
 
 /// The passes of one command and what follows them.
 pub(super) struct Chain {
+    /// Shared by the entries of the turn (`Reply.chain_id`), when the chain is one reviewed turn.
+    pub id: Option<String>,
     pub pending: VecDeque<PassPlan>,
     pub follow: Follow,
     /// The entry of the pass running now.
@@ -479,7 +517,7 @@ impl Chat {
             revising: false,
             check_failed: false,
         };
-        self.start_chain(Chain { pending, follow: Follow::Review(run), current: None }, env);
+        self.start_chain(Chain { id: None, pending, follow: Follow::Review(run), current: None }, env);
     }
 
     pub(super) fn start_chain(&mut self, chain: Chain, env: &Env) {
@@ -513,6 +551,7 @@ impl Chat {
         reply.aside = aside;
         reply.read_only = read_only;
         reply.review = guard;
+        reply.chain_id = self.chain.as_ref().and_then(|c| c.id.clone());
         self.entries.push(Entry::Turn { user: label.clone(), skill: None, reply });
         let entry = self.entries.len() - 1;
         self.gen += 1;
@@ -1061,6 +1100,75 @@ mod tests {
         assert_eq!(repo_relative(&root, &dir.join("sub"), "../a.txt"), Some("a.txt".into()));
         assert_eq!(repo_relative(&root, &dir, "../../outside"), None);
         assert_eq!(repo_relative(&root, &dir, root.to_str().unwrap()), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn undoing_a_reviewed_turn_reverts_every_writing_pass_and_keeps_the_users_file() {
+        let dir = temp_repo("chain");
+        // main pass writes a.txt
+        let s0 = snapshot::take(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "main\n").unwrap();
+        let s1 = snapshot::take(&dir).unwrap();
+        // a judge reads; meanwhile the user edits c.txt
+        std::fs::write(dir.join("c.txt"), "user\n").unwrap();
+        // the escalation writes b.txt and touches a.txt again
+        let s2 = snapshot::take(&dir).unwrap();
+        std::fs::write(dir.join("b.txt"), "escalated\n").unwrap();
+        std::fs::write(dir.join("a.txt"), "escalated too\n").unwrap();
+        let s3 = snapshot::take(&dir).unwrap();
+        let passes = vec![ChainPass { start: s0, end: s1 }, ChainPass { start: s2, end: s3 }];
+
+        let u = undo_passes(&dir, &passes, false).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(dir.join("c.txt")).unwrap(), "user\n", "the user's file is in no pass's range");
+        let mut f: Vec<_> = u.files.iter().map(|(_, p)| p.clone()).collect();
+        f.sort();
+        assert_eq!(f, names(&["a.txt", "b.txt"]));
+        assert!(u.kept.is_empty(), "{:?}", u.kept);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_edit_after_a_pass_ended_is_kept_by_the_chain_undo() {
+        let dir = temp_repo("chainkept");
+        let s0 = snapshot::take(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "main\n").unwrap();
+        let s1 = snapshot::take(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "main + user\n").unwrap();
+        let u = undo_passes(&dir, &[ChainPass { start: s0, end: s1 }], false).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "main + user\n");
+        assert_eq!(u.kept, names(&["a.txt"]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_rejected_draft_put_back_then_an_escalation_undoes_cleanly() {
+        let dir = temp_repo("reject");
+        let s0 = snapshot::take(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "draft\n").unwrap();
+        std::fs::write(dir.join("d.txt"), "draft\n").unwrap();
+        let s1 = snapshot::take(&dir).unwrap();
+        // while the judge read, the user edited a draft file and an unrelated one
+        std::fs::write(dir.join("d.txt"), "draft + user\n").unwrap();
+        std::fs::write(dir.join("c.txt"), "user\n").unwrap();
+        // reject: the draft is put back, keeping the human edit
+        let r = snapshot::restore_turn(&dir, &s0, &s1, false).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(dir.join("d.txt")).unwrap(), "draft + user\n", "the human edit survives the restore");
+        assert_eq!(std::fs::read_to_string(dir.join("c.txt")).unwrap(), "user\n");
+        assert_eq!(r.kept, names(&["d.txt"]));
+        // the escalation starts over and writes a.txt
+        let s2 = snapshot::take(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "fresh\n").unwrap();
+        let s3 = snapshot::take(&dir).unwrap();
+        let passes = vec![ChainPass { start: s0, end: s1 }, ChainPass { start: s2, end: s3 }];
+        let u = undo_passes(&dir, &passes, false).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(dir.join("c.txt")).unwrap(), "user\n");
+        // a.txt was already as the first pass found it: not reported as kept
+        assert!(!u.kept.contains(&"a.txt".to_string()), "{:?}", u.kept);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

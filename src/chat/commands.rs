@@ -862,6 +862,10 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
             self.info(vec![Line::styled(format!("  {why}"), dim())]);
             return;
         };
+        // a reviewed turn goes back whole, whichever of its passes this is
+        if let Some(cid) = self.entries.get(i).and_then(|e| if let Entry::Turn { reply, .. } = e { reply.chain_id.clone() } else { None }) {
+            return self.undo_chain(env, &cid, all);
+        }
         // never fall back to the whole-tree restore while the turn's end snapshot is pending, failed
         // or lost: it would revert what the user edited since the reply
         let plan = snapshot::plan_undo(snap_end.as_deref(), end_slot.as_ref(), legacy, all);
@@ -932,6 +936,89 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
         }
     }
 
+    /// `/undo` of a reviewed turn (main pass and the passes that followed): every pass that wrote
+    /// is put back, the newest first; what the user edited meanwhile is kept.
+    fn undo_chain(&mut self, env: &Env, cid: &str, all: bool) {
+        let warn = Style::default().fg(th::due());
+        let members: Vec<usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| match e {
+                Entry::Turn { reply, .. } if reply.chain_id.as_deref() == Some(cid) && reply.snap.is_some() && !reply.undone => Some(i),
+                _ => None,
+            })
+            .collect();
+        let mut passes = vec![];
+        for &m in &members {
+            let Some(Entry::Turn { reply, .. }) = self.entries.get(m) else { continue };
+            let (snap, snap_end, slot, legacy) =
+                (reply.snap.clone().unwrap_or_default(), reply.snap_end.clone(), reply.end_slot.clone(), !reply.snap_v2);
+            match snapshot::plan_undo(snap_end.as_deref(), slot.as_ref(), legacy, all) {
+                snapshot::UndoPlan::Turn(end) => passes.push(super::review::ChainPass { start: snap, end }),
+                snapshot::UndoPlan::Wait => {
+                    self.undo_wait = Some(UndoWait { entry: m, snap, all });
+                    self.flash = Some(("/undo: waiting for the end-of-turn snapshot…".into(), false));
+                    return;
+                }
+                snapshot::UndoPlan::Refuse(why) => return self.info(vec![Line::styled(format!("  /undo: {why}"), warn)]),
+                snapshot::UndoPlan::Full => {
+                    return self
+                        .info(vec![Line::styled("  /undo: a pass of this reviewed turn has no end snapshot; nothing was put back", warn)])
+                }
+            }
+        }
+        let now = match snapshot::take(&self.cwd(env)) {
+            Ok(c) => c,
+            Err(e) => return self.info(vec![Line::styled(format!("  /undo: {e}"), warn)]),
+        };
+        match super::review::undo_passes(&self.cwd(env), &passes, all) {
+            Ok(u) => {
+                for e in self.entries.iter_mut() {
+                    if let Entry::Turn { reply, .. } = e {
+                        if reply.chain_id.as_deref() == Some(cid) {
+                            reply.undone = true;
+                        }
+                    }
+                }
+                let after = snapshot::take(&self.cwd(env));
+                self.undo_note = !u.files.is_empty();
+                let first = members.first().and_then(|m| match &self.entries[*m] {
+                    Entry::Turn { user, .. } => Some(adapters::short(user, 50)),
+                    _ => None,
+                });
+                let mut l = vec![Line::styled(
+                    format!(
+                        "  ↶ files put back as before \"{}\" and the {} review pass(es) after it",
+                        first.unwrap_or_default(),
+                        members.len().saturating_sub(1)
+                    ),
+                    Style::default().fg(th::ok()),
+                )];
+                if u.files.is_empty() {
+                    l.push(Line::styled("    (that turn changed no file)", dim()));
+                }
+                l.extend(files_lines(&u.files));
+                if !u.kept.is_empty() {
+                    l.push(Line::styled(
+                        format!("    kept (edited since, /undo all takes them too): {}", adapters::short(&u.kept.join(", "), 200)),
+                        warn,
+                    ));
+                }
+                match (after, members.last()) {
+                    (Ok(after), Some(last)) => {
+                        self.redo.push((now, after, *last));
+                        l.push(Line::styled("    the conversation stays; the next agent is told · /redo cancels", dim()));
+                    }
+                    _ => l.push(Line::styled("    /redo is not available for this undo", warn)),
+                }
+                self.info(l);
+                self.persist(env);
+            }
+            Err(e) => self.info(vec![Line::styled(format!("  /undo failed: {e}"), warn)]),
+        }
+    }
+
     /// Drop an `/undo` still waiting for an end snapshot, telling the user.
     pub(super) fn cancel_undo_wait(&mut self, why: &str) {
         if self.undo_wait.take().is_some() {
@@ -947,8 +1034,16 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
         // only what the undo changed comes back; files edited since the undo are kept
         match snapshot::redo(&self.cwd(env), &undo_end, &before_undo) {
             Ok(r) => {
-                if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(i) {
-                    reply.undone = false;
+                let cid = match self.entries.get(i) {
+                    Some(Entry::Turn { reply, .. }) => reply.chain_id.clone(),
+                    _ => None,
+                };
+                for (j, e) in self.entries.iter_mut().enumerate() {
+                    if let Entry::Turn { reply, .. } = e {
+                        if j == i || (cid.is_some() && reply.chain_id == cid) {
+                            reply.undone = false;
+                        }
+                    }
                 }
                 let mut l = vec![Line::styled(
                     "  ↷ undo cancelled: the files it put back are as they were before /undo",

@@ -102,6 +102,9 @@ pub(super) struct Reply {
     /// One line about a finished review ("review by claude: revise, 2 issues"): the only part
     /// of it later agents are handed (saved).
     pub(super) review_note: Option<String>,
+    /// The reviewed turn this entry belongs to (main pass and review passes share it): `/undo`
+    /// on any of them undoes them all. Saved.
+    pub(super) chain_id: Option<String>,
     /// The pass wrote files although it was read-only: they were put back. Not saved.
     pub(super) wrote: bool,
 }
@@ -142,6 +145,7 @@ impl Reply {
             superseded: false,
             review: false,
             review_note: None,
+            chain_id: None,
             wrote: false,
         }
     }

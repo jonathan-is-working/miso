@@ -60,6 +60,9 @@ pub enum SavedEntry {
         /// one line about a finished review, handed to later agents instead of its text
         #[serde(default, skip_serializing_if = "Option::is_none")]
         review_note: Option<String>,
+        /// the reviewed turn this entry belongs to
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chain_id: Option<String>,
         /// the message as typed (large pastes as markers), when it differs from `user`
         #[serde(default, skip_serializing_if = "Option::is_none")]
         display: Option<String>,
@@ -259,6 +262,7 @@ mod tests {
                     aside: false,
                     superseded: false,
                     review_note: None,
+                    chain_id: None,
                     display: None,
                 },
             ],
