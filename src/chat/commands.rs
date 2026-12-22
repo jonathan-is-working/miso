@@ -1,6 +1,22 @@
 use super::*;
 
 impl Chat {
+    /// Switch the routing mode; a fusion tier is remembered for `/eco` to return to.
+    pub(super) fn set_tier(&mut self, t: crate::fusion::Tier) {
+        self.tier = t;
+        if !t.is_eco() {
+            self.fusion_tier = t;
+        }
+    }
+
+    pub(super) fn tier_text(&self) -> String {
+        if self.tier.is_eco() {
+            "eco (quota-saving, one pass)".into()
+        } else {
+            format!("{} (tier {})", self.tier.label(), self.tier)
+        }
+    }
+
     pub(super) fn submit(&mut self, env: &Env) -> Act {
         let a = self.submit_inner(env);
         // only for the message this submit sent (a command may send nothing)
@@ -247,6 +263,7 @@ impl Chat {
                 for (p, h) in [
                     ("Tab", "complete; while an agent works: queue the message"),
                     ("Shift-Tab · Alt-M", "mode: edits → auto → plan (read-only) · cycle forced profiles (like /model)"),
+                    ("Ctrl-F", "routing tier: standard → high → max → eco (same as /tier, /eco)"),
                     ("↑ / ↓ · Ctrl-R", "message history (kept across runs) · search it"),
                     ("Enter while codex works", "add the message to its running turn (other agents: queued)"),
                     ("Ctrl-V · drop a file", "attach an image (claude, codex)"),
@@ -443,6 +460,23 @@ impl Chat {
                 }
                 self.info(wrap_line(&format!("  permissions {}", permissions_text(&self.permissions)), w, dim()));
             }
+            "eco" => {
+                self.set_tier(self.tier.toggle_eco(self.fusion_tier));
+                self.info(wrap_line(&format!("  routing {}", self.tier_text()), w, dim()));
+            }
+            "tier" | "fusion" => {
+                if arg.is_empty() {
+                    self.info(wrap_line(&format!("  routing {} · /tier standard | high | max | eco (Ctrl-F cycles)", self.tier_text()), w, dim()));
+                } else {
+                    match arg.parse::<crate::fusion::Tier>() {
+                        Ok(t) => {
+                            self.set_tier(t);
+                            self.info(wrap_line(&format!("  routing {}", self.tier_text()), w, dim()));
+                        }
+                        Err(e) => self.info(vec![Line::styled(format!("  {e}"), Style::default().fg(th::due()))]),
+                    }
+                }
+            }
             "new" | "clear" => {
                 self.entries.clear();
                 self.sessions = [None, None, None, None];
@@ -467,6 +501,7 @@ impl Chat {
                     kv("directory", &self.cwd(env).display().to_string()),
                     kv("model", &self.forced_label(env).unwrap_or("auto".into())),
                     kv("permissions", permissions_text(&self.permissions)),
+                    kv("routing", &self.tier_text()),
                     kv("selector", &sel),
                     kv("messages", &self.entries.iter().filter(|e| matches!(e, Entry::Turn { .. })).count().to_string()),
                     kv("skills", &self.skills.len().to_string()),

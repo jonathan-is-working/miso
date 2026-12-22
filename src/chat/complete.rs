@@ -41,6 +41,9 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "usage", args: "", help: "quota left for claude, codex and agy" },
     Command { name: "status", args: "", help: "directory, permissions, selector, native sessions" },
     Command { name: "permissions", args: "[all|read|edits|auto]", help: "what agents may do without asking" },
+    Command { name: "eco", args: "", help: "toggle the quota-saving routing (eco) and the last fusion tier" },
+    Command { name: "tier", args: "[standard|high|max|eco]", help: "routing tier: how much review a turn gets (Ctrl-F cycles)" },
+    Command { name: "fusion", args: "[standard|high|max|eco]", help: "alias of /tier" },
     Command { name: "plan", args: "", help: "plan mode on/off: agents only read and propose (Shift-Tab cycles edits → auto → plan)" },
     Command {
         name: "undo",
