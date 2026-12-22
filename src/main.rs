@@ -46,8 +46,30 @@ struct Cli {
     /// Run this conversation in its own git worktree (branch miso/<id>), whatever chat.worktree says
     #[arg(long)]
     worktree: bool,
+    /// Quota-saving routing for this invocation (same as --tier eco), whatever [routing] says
+    #[arg(long, global = true, conflicts_with = "tier")]
+    eco: bool,
+    /// Routing tier for this invocation: standard | high | max | eco, whatever [routing] says
+    #[arg(long, global = true, value_name = "TIER")]
+    tier: Option<String>,
     #[command(subcommand)]
     cmd: Option<Cmd>,
+}
+
+/// `--eco` / `--tier` override the `[routing]` section for this invocation.
+fn apply_routing(cfg: &mut Config, eco: bool, tier: Option<&str>) -> Result<(), String> {
+    let tier = match (tier, eco) {
+        (Some(t), _) => t.parse::<fusion::Tier>()?,
+        (None, true) => fusion::Tier::Eco,
+        (None, false) => return Ok(()),
+    };
+    if tier.is_eco() {
+        cfg.routing.mode = "eco".into();
+    } else {
+        cfg.routing.mode = "fusion".into();
+        cfg.routing.tier = tier.to_string();
+    }
+    Ok(())
 }
 
 #[derive(Subcommand)]
@@ -192,7 +214,12 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
     let (root, _) = context::project_root(&cwd);
     let project = root.display().to_string();
     let st = Style::detect();
-    let load_cfg = || Config::load(&config_path(cli.config.as_deref(), &root)?);
+    let (config_arg, eco, tier_arg) = (cli.config.clone(), cli.eco, cli.tier.clone());
+    let load_cfg = || {
+        let mut cfg = Config::load(&config_path(config_arg.as_deref(), &root)?)?;
+        apply_routing(&mut cfg, eco, tier_arg.as_deref())?;
+        Ok::<Config, String>(cfg)
+    };
     let open_store = || -> Result<Store, String> {
         let s = Store::open(&sessions::default_dir())?;
         if let Some(w) = &s.warning {
@@ -315,6 +342,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             let cfg = load_cfg()?;
             let (decision, _) = decide(&cfg, &cwd, &prompt, &ManualChoice::default(), true)?;
             print_decision(&st, &decision);
+            println!("  Tier: {}", fusion::Tier::from_config(&cfg.routing).label());
             if let Some(w) = adapters::profile_permission_warning(&cfg, &decision.profile, &cfg.chat.permissions) {
                 println!("  {}", st.yellow(&format!("Permissions: {w}")));
             }
@@ -396,7 +424,7 @@ pub(crate) fn decide(
     manual: &ManualChoice,
     announce: bool,
 ) -> Result<(Decision, Vec<String>), String> {
-    decide_with(cfg, cwd, prompt, manual, announce, None)
+    decide_with(cfg, cwd, prompt, manual, announce, None, fusion::Tier::from_config(&cfg.routing))
 }
 
 /// The terminal behind stdin is gone (window closed, hung up): a TUI loop must quit.
@@ -508,7 +536,8 @@ pub(crate) struct Deps<'a> {
 
 /// `decide`, staying on the agent that holds the conversation when it can: switching agent
 /// loses its native memory (the next one only gets an excerpt), so the selector then only
-/// chooses among that agent's models and efforts.
+/// chooses among that agent's models and efforts. `tier` is the routing mode: for now every
+/// tier takes the eco path (the fusion tiers will add review passes around it).
 pub(crate) fn decide_with(
     cfg: &Config,
     cwd: &Path,
@@ -516,6 +545,7 @@ pub(crate) fn decide_with(
     manual: &ManualChoice,
     announce: bool,
     prefer: Option<&Prefer>,
+    tier: fusion::Tier,
 ) -> Result<(Decision, Vec<String>), String> {
     let exe_ok = |k: AgentKind| registry::resolve_exe(cfg.cli.for_agent(k)).is_some();
     if let Some(r) = decide_manual(cfg, manual, &exe_ok) {
@@ -532,7 +562,7 @@ pub(crate) fn decide_with(
         }
     }
     let deps = Deps { exe_ok: &exe_ok, gather: &limits::gather_cached, llm: None };
-    decide_auto(&full, cwd, prompt, announce, prefer, &deps)
+    decide_auto(&full, cwd, prompt, announce, prefer, &deps, tier)
 }
 
 /// An explicit choice (`--agent`, `--model`, `--profile`…) bypasses the routing.
@@ -552,6 +582,7 @@ fn decide_auto(
     announce: bool,
     prefer: Option<&Prefer>,
     deps: &Deps,
+    _tier: fusion::Tier,
 ) -> Result<(Decision, Vec<String>), String> {
     let say = |m: &str| {
         if announce {
@@ -1212,11 +1243,23 @@ mod decide_tests {
     fn route(cfg: &Config, prefer: Option<&Prefer>, qs: Vec<AgentQuota>) -> (Decision, Vec<String>) {
         let (exe_ok, gather) = (|_: AgentKind| true, move |_: &Config, _: &[AgentKind]| qs.clone());
         let deps = Deps { exe_ok: &exe_ok, gather: &gather, llm: None };
-        decide_auto(cfg, &std::env::temp_dir(), "do something", false, prefer, &deps).unwrap()
+        decide_auto(cfg, &std::env::temp_dir(), "do something", false, prefer, &deps, fusion::Tier::Eco).unwrap()
     }
 
     fn profile(cfg: &Config, id: &str) -> registry::Profile {
         cfg.profiles.iter().find(|p| p.id == id).unwrap().clone()
+    }
+
+    #[test]
+    fn eco_and_tier_flags_override_the_config() {
+        let mut c = cfg();
+        apply_routing(&mut c, false, None).unwrap();
+        assert_eq!(fusion::Tier::from_config(&c.routing), fusion::Tier::Standard);
+        apply_routing(&mut c, true, None).unwrap();
+        assert_eq!(fusion::Tier::from_config(&c.routing), fusion::Tier::Eco);
+        apply_routing(&mut c, false, Some("max")).unwrap();
+        assert_eq!(fusion::Tier::from_config(&c.routing), fusion::Tier::Max);
+        assert!(apply_routing(&mut c, false, Some("ultra")).is_err());
     }
 
     #[test]

@@ -162,11 +162,11 @@ impl Chat {
         let entry = self.entries.len() - 1;
         self.gen += 1;
         let gen = self.gen;
-        let (cwd, tx) = (self.cwd(env), self.tx.clone());
+        let (cwd, tx, tier) = (self.cwd(env), self.tx.clone(), self.tier);
         std::thread::spawn(move || {
             // the snapshot for /undo is taken while the selector thinks
             let snap = if snap { snapshot::take(&cwd).ok() } else { None };
-            let r = crate::decide_with(&cfg, &cwd, &request, &manual, false, prefer.as_ref());
+            let r = crate::decide_with(&cfg, &cwd, &request, &manual, false, prefer.as_ref(), tier);
             let _ = tx.send(Msg::Routed(gen, r, snap));
         });
         self.phase = Phase::Routing { gen, entry };
