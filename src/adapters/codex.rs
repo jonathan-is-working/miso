@@ -94,6 +94,8 @@ impl Adapter for Codex {
                         }
                         ev.push(Event::ToolResult { id: it["id"].as_str().unwrap_or("").into(), ok, output });
                     }
+                    // a patch that failed (or was declined) wrote nothing: it names no file
+                    Some("file_change") if it["status"].as_str().is_some_and(|s| !matches!(s, "completed" | "applied")) => {}
                     Some("file_change") => {
                         let files: Vec<String> = it["changes"]
                             .as_array()
@@ -172,6 +174,22 @@ mod tests {
     use super::*;
     use crate::registry::AgentKind;
     use crate::registry::Profile;
+
+    #[test]
+    fn a_failed_or_declined_patch_names_no_file() {
+        let a = Codex;
+        let item = |status: &str| {
+            format!(
+                r#"{{"type":"item.completed","item":{{"id":"i","type":"file_change","status":"{status}","changes":[{{"path":"a.txt","kind":"update"}}]}}}}"#
+            )
+        };
+        assert_eq!(a.parse_line(&item("completed")), vec![Event::Tool("files: a.txt (update)".into())]);
+        assert!(a.parse_line(&item("failed")).is_empty());
+        assert!(a.parse_line(&item("declined")).is_empty());
+        // no status in the item: as before
+        let bare = r#"{"type":"item.completed","item":{"id":"i","type":"file_change","changes":[{"path":"a.txt","kind":"add"}]}}"#;
+        assert_eq!(a.parse_line(bare), vec![Event::Tool("files: a.txt (add)".into())]);
+    }
 
     #[test]
     fn parses_real_stream() {

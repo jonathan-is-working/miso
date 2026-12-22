@@ -115,10 +115,16 @@ pub fn repo_relative(root: &Path, cwd: &Path, p: &str) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// Raw paths a tool call says it writes, by what each agent's stream exposes: claude and codex
-/// (app-server) pass them in the call's input (`file_path`, `notebook_path`, `path`, `paths`);
-/// codex exec only prints `files: <path> (<kind>), ...`; agy names a tool and its first argument;
-/// ACP gives `locations` for edit, delete and move calls.
+/// Raw paths a tool call says it writes. A call is classified by the name of its tool (the first
+/// word of the title, or the structured `kind` an ACP agent reports), never by the rest of the
+/// title: that is a path, and `Read /home/u/code-editor/a.rs` writes nothing. Only an explicit
+/// list of write tools counts; every other call (Read, Grep, Glob, LS, NotebookRead, WebFetch,
+/// WebSearch, Bash, an ACP read, search, fetch, execute or think) names no file.
+///
+/// By what each agent's stream exposes: claude and codex (app-server) pass the paths in the
+/// call's input (`file_path`, `notebook_path`, `path`, `paths`); codex exec only prints `files:
+/// <path> (<kind>), ...`; agy names a tool and its first argument; ACP gives `locations` for
+/// edit, delete and move calls.
 pub fn tool_paths(title: &str, input: &serde_json::Value) -> Vec<String> {
     let name = title.split(' ').next().unwrap_or("");
     let strings = |v: &serde_json::Value| -> Vec<String> {
@@ -131,13 +137,18 @@ pub fn tool_paths(title: &str, input: &serde_json::Value) -> Vec<String> {
         }
     };
     let from_input = |keys: &[&str]| keys.iter().flat_map(|k| strings(&input[*k])).collect::<Vec<_>>();
+    let locations = || -> Vec<String> {
+        input["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str().map(String::from)).collect()
+    };
+    // an ACP call says what it is: only edit, delete and move write
+    let kind = input["kind"].as_str();
+    if kind.is_some_and(|k| !matches!(k, "edit" | "delete" | "move")) {
+        return vec![];
+    }
     match name {
-        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => {
+        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "apply_patch" | "fileChange" => {
             let mut v = from_input(&["file_path", "notebook_path", "path", "paths"]);
-            // an ACP agent's tool can carry the same name: its files are its `locations`
-            if input["kind"].as_str().is_some_and(|k| matches!(k, "edit" | "delete" | "move")) {
-                v.extend(input["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str().map(String::from)));
-            }
+            v.extend(locations());
             v
         }
         // agy
@@ -158,22 +169,16 @@ pub fn tool_paths(title: &str, input: &serde_json::Value) -> Vec<String> {
             }
             items.iter().map(|i| i.rsplit_once(" (").map_or(*i, |(p, _)| p).trim().to_string()).filter(|p| !p.is_empty()).collect()
         }
-        _ => {
-            // ACP: the locations of an edit, delete or move
-            let kind = input["kind"].as_str().unwrap_or("");
-            let by_kind = matches!(kind, "edit" | "delete" | "move");
-            let low = title.to_ascii_lowercase();
-            let by_title = ["write", "edit", "delete", "move", "create", "patch", "rename"].iter().any(|w| low.contains(w));
-            if by_kind {
-                input["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str().map(String::from)).collect()
-            } else if by_title && input.is_object() {
-                let mut v = from_input(&["file_path", "path"]);
-                v.extend(input["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str().map(String::from)));
-                v
-            } else {
-                vec![]
-            }
+        _ if kind.is_some() => locations(),
+        // an ACP call without a kind: its title starts with the verb
+        _ if input.is_object()
+            && matches!(name.to_ascii_lowercase().as_str(), "write" | "edit" | "delete" | "move" | "create" | "patch" | "rename") =>
+        {
+            let mut v = from_input(&["file_path", "path"]);
+            v.extend(locations());
+            v
         }
+        _ => vec![],
     }
 }
 
@@ -363,6 +368,29 @@ mod tests {
         let got = written_paths(&tools, &root, &dir);
         assert_eq!(got, names(&["a.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt", "i.txt", "n.ipynb", "sub/x.rs"]));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_call_is_classified_by_its_tool_name_never_by_the_path_in_its_title() {
+        let none = |t: &str, i: serde_json::Value| assert!(tool_paths(t, &i).is_empty(), "{t}");
+        // claude: a read of a file whose path says "edit", "patch" or "code-editor"
+        none("Read /home/u/code-editor/src/editor.rs", serde_json::json!({"file_path": "/home/u/code-editor/src/editor.rs"}));
+        none("Grep patch", serde_json::json!({"path": "/home/u/patch"}));
+        none("Glob **/*.rs", serde_json::json!({"path": "/home/u/rename"}));
+        none("NotebookRead /w/edit.ipynb", serde_json::json!({"notebook_path": "/w/edit.ipynb"}));
+        none("WebFetch https://x/edit", serde_json::json!({"url": "https://x/edit"}));
+        none("Bash rm -f edit.txt", serde_json::Value::Null);
+        // ACP: a read, a search, a fetch, an execute or a think names nothing
+        for k in ["read", "search", "fetch", "execute", "think", "other"] {
+            none("ReadFile src/patch.rs", serde_json::json!({"kind": k, "locations": [{"path": "src/patch.rs"}]}));
+        }
+        // while the real writes still count
+        assert_eq!(tool_paths("Write /w/a.rs", &serde_json::json!({"file_path": "/w/a.rs"})), vec!["/w/a.rs".to_string()]);
+        assert_eq!(
+            tool_paths("Apply it", &serde_json::json!({"kind": "delete", "locations": [{"path": "old.rs"}]})),
+            vec!["old.rs".to_string()]
+        );
+        assert_eq!(tool_paths("Edit a.rs, b.rs", &serde_json::json!({"paths": ["a.rs", "b.rs"]})).len(), 2);
     }
 
     #[test]

@@ -47,7 +47,7 @@ All notable changes to Miso are listed here. The format follows
 ### Fixed
 
 - `/undo` waits for the end snapshot, `/redo` keeps later edits, and `/undo` no longer reverts edits made after a resume.
-- A review never starts from a fresh snapshot or through a stale writer, an unchecked reviewer discards only its own verdict, and a reviewer's changes are reverted only for the files its write tools named, never your work.
+- A review never starts from a fresh snapshot or through a stale writer, an unchecked reviewer discards only its own verdict, and a reviewer's changes are reverted only for the files named by its own successful write tools (a call is classified by its tool name, never by a path; failed calls name nothing). A concurrent edit of yours to such a file can still be reverted: the snapshot id of the tree is printed for recovery.
 - A reviewer's verdict is read from its own fenced block, not from an object quoted in the diff; availability failures are classified only from messages a CLI prints.
 - The selector sends the agy prompt on stdin rather than argv.
 - Snapshot trees are safe under concurrent use, and keep the index mtime so same-second rewrites are seen.
