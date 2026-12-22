@@ -410,7 +410,11 @@ impl Translator {
         if !diff.is_empty() {
             out.push(note("turn/diff/updated", self.with_ids(json!({"diff": diff}))));
         }
-        let final_items: Vec<Value> = self.last_item.clone().into_iter().collect();
+        // the client draws the answer of `turn/completed` again at the end of the turn: only when
+        // it really is the last thing said (commentary after it, as in a review, would make it
+        // appear twice, or show a rejected draft as the final answer)
+        let final_items: Vec<Value> =
+            self.last_item.clone().filter(|i| self.done.last().is_some_and(|d| d["id"] == i["id"])).into_iter().collect();
         out.push(note("thread/status/changed", json!({"threadId": self.thread_id, "status": {"type": "idle"}})));
         out.push(note("turn/completed", json!({"threadId": self.thread_id, "turn": self.turn_json(status, error, &final_items, true)})));
         out
@@ -515,6 +519,23 @@ pub fn split_git_diff(diff: &str) -> Vec<(String, &'static str, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_turn_summary_carries_the_answer_only_when_nothing_followed_it() {
+        let completed = |v: &[Value]| v.iter().find(|n| n["method"] == "turn/completed").unwrap()["params"]["turn"]["items"].clone();
+        let mut t = Translator::new("th", "turnturn-1", Path::new("/w"), Box::new(NoDiff));
+        t.event(Event::Text("answer".into()));
+        assert_eq!(completed(&t.finish("completed", None)).as_array().unwrap().len(), 1);
+        // commentary after the answer (a review summary): the client must not draw the answer again
+        let mut t = Translator::new("th", "turnturn-2", Path::new("/w"), Box::new(NoDiff));
+        t.event(Event::Text("rejected draft".into()));
+        t.say("◆ fusion·high summary", "commentary");
+        assert_eq!(completed(&t.finish("completed", None)).as_array().unwrap().len(), 0);
+        // a later pass's answer is the one it carries
+        t.event(Event::Text("escalated answer".into()));
+        let v = t.finish("completed", None);
+        assert_eq!(completed(&v)[0]["text"], "escalated answer");
+    }
 
     struct Stub;
     impl Differ for Stub {

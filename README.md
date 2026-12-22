@@ -163,7 +163,7 @@ miso run --tier high --output-format json --usage-output-file usage.json "fix th
 miso ui                       # serve on a free loopback port, then run `codex --remote` against it
 miso ui -- --no-alt-screen    # extra arguments go to codex
 miso serve --listen ws://127.0.0.1:0   # only the server (port 0: a free port, printed at start)
-codex --remote ws://127.0.0.1:PORT     # any Codex TUI (0.179) can connect
+MISO_TOKEN=<token> codex --remote ws://127.0.0.1:PORT --remote-auth-token-env MISO_TOKEN   # any Codex TUI (0.179); `miso serve` prints the line
 ```
 
 - The TUI runs with its own `CODEX_HOME` (`~/.miso/codex-home`, `MISO_CODEX_HOME` to change it): your `~/.codex` is never read or written. `MISO_CODEX_BIN` points to another `codex` executable.
@@ -173,9 +173,10 @@ codex --remote ws://127.0.0.1:PORT     # any Codex TUI (0.179) can connect
 - **Usage.** The status line of the isolated home shows `5h NN% left` and `weekly NN% left` from the quota of the agent that holds the thread (before any turn: the reference profile's agent): claude's 5 h and weekly windows, codex's primary and secondary, agy's buckets. `account/rateLimits/read` answers from Miso's readings and `account/rateLimits/updated` is pushed after every turn, with the exact reset times the agent reported. The status line is written once to `config.toml` of the isolated home (`[tui] status_line`); edit it there.
 - **History.** Threads with at least one turn are kept in `<state>/serve/threads/`. The resume picker (`miso ui -- resume`, `/resume`) lists them (by folder, searchable), reopens one with its items, and the next message resumes the agent's native session, also after a restart.
 - **Cost safety.** `[routing] catalog = "off"` keeps routing to your own `[[profile]]` entries: by default (`"augment"`) every model the native CLIs offer is also a candidate, so a config with only a cheap profile can still be routed to a stronger model. This applies to the chat, `miso run`, `miso route` and `miso serve`.
+- **Safety.** Every connection must present a random per-run bearer token (`miso ui` passes it itself; `miso serve` prints it, `MISO_SERVE_TOKEN` sets it) and a handshake with an `Origin` header (a web page) is refused. `command/exec` only runs reading git commands (`diff`, `status`, `ls-files`, `rev-parse`, `log`, `show`) that miso builds itself, ignoring the client's environment and options, in a folder of the server. When `miso ui` ends (or `miso serve` gets SIGINT/SIGTERM) the running agents are interrupted, given a few seconds to finish (reviewer guard checks included), then killed. A reject puts back only the files the main pass's own write tools named (the other changes are reported and left alone), and one reviewed turn runs at a time per repository.
 - `MISO_SERVE_TRACE=1` logs every frame under the state directory (`serve/serve-trace.jsonl`); unknown methods go to `serve/serve-debug.log`.
 
-Limits: approvals are not forwarded (agents run headless with `[chat] permissions`, and the TUI's permission switcher changes nothing); a review shows its passes as commentary lines (no collapsible group); a pass cannot be steered while it runs; plugins, skills and apps are stubbed (empty or an error); history keeps the items of each turn but not the agents' own transcripts (the native session does); the status line shows the usage of the thread's agent under the name of the `codex` bucket, the only one the client reads; the server has no authentication and is meant for loopback only; ACP profiles are not supported.
+Limits: approvals are not forwarded (agents run headless with `[chat] permissions`, and the TUI's permission switcher changes nothing); a review shows its passes as commentary lines (no collapsible group); a pass cannot be steered while it runs; plugins, skills and apps are stubbed (empty or an error); history keeps the items of each turn but not the agents' own transcripts (the native session does); the status line shows the usage of the thread's agent under the name of the `codex` bucket, the only one the client reads; the server is meant for loopback only; ACP profiles are not supported.
 
 ---
 

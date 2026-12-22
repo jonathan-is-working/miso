@@ -53,7 +53,11 @@ pub fn windows(agent: AgentKind, model: Option<&str>, q: Option<&AgentQuota>, ev
     }
     for e in events {
         let (Some(mins), Some(used)) = (event_mins(&e.window), e.utilization) else { continue };
-        let win = Win { mins, used, resets_at: e.resets_at.filter(|t| *t > now) };
+        // an event whose window has been reset since is older than the reading: it says nothing now
+        if e.resets_at.is_some_and(|t| t <= now) {
+            continue;
+        }
+        let win = Win { mins, used, resets_at: e.resets_at };
         match out.iter_mut().find(|w| w.mins == mins) {
             Some(w) => *w = win,
             None => out.push(win),
@@ -72,6 +76,8 @@ fn window_json(w: &Win) -> Value {
 pub fn snapshot(wins: &[Win], extras: &[Extra]) -> Value {
     let (primary, secondary) = match wins {
         [] => (None, None),
+        // a lone weekly window is the client's `secondary`; a lone shorter one its `primary`
+        [one] if one.mins >= 10080 => (None, Some(one)),
         [one] => (Some(one), None),
         [first, .., last] => (Some(first), Some(last)),
     };
@@ -141,6 +147,15 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_event_does_not_override_a_fresh_reading() {
+        let q = quota("claude", vec![row("", Window::Session, 0.10, Some(9000))], vec![]);
+        let stale = vec![LimitWindow { window: "five_hour".into(), utilization: Some(0.95), resets_at: Some(500), status: None }];
+        let w = windows(AgentKind::Claude, None, Some(&q), &stale, 1000);
+        assert_eq!(w, vec![Win { mins: 300, used: 0.10, resets_at: Some(9000) }]);
+        assert!(windows(AgentKind::Claude, None, None, &stale, 1000).is_empty());
+    }
+
+    #[test]
     fn a_window_past_its_reset_starts_again() {
         let q = quota("codex", vec![row("codex", Window::FiveHour, 0.9, Some(500))], vec![]);
         let w = windows(AgentKind::Codex, None, Some(&q), &[], 1000);
@@ -152,8 +167,8 @@ mod tests {
         let q = quota("antigravity", vec![row("Gemini Models", Window::Week, 0.25, Some(3000))], vec![Extra::Credits("120".into())]);
         let w = windows(AgentKind::Antigravity, Some("gemini-3.8-flash"), Some(&q), &[], 1000);
         let s = snapshot(&w, &q.extra);
-        assert_eq!(s["primary"]["windowDurationMins"], 10080);
-        assert_eq!(s["secondary"], Value::Null);
+        assert_eq!(s["primary"], Value::Null);
+        assert_eq!(s["secondary"]["windowDurationMins"], 10080);
         assert_eq!(s["credits"], json!({"hasCredits": true, "unlimited": false, "balance": "120"}));
     }
 
