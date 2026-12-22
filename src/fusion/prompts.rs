@@ -111,13 +111,28 @@ pub fn revise_answer(task: &str, merged_issues: &[Issue]) -> String {
 
 /// A stronger agent takes over a draft. `rejected`: the draft was reverted.
 pub fn escalate(task: &str, diff: &str, issues: &[Issue], rejected: bool) -> String {
-    let intro = if rejected {
-        "A first attempt at this task was rejected by a reviewer and has been reverted: the files are as they were before it. Do the task from scratch, avoiding what was wrong with it."
+    escalate_left(task, diff, issues, rejected, &[])
+}
+
+/// `escalate`, for a draft that could not be put back whole: `left` are the files that changed
+/// during the draft and were not undone (they may hold its work, or someone else's).
+pub fn escalate_left(task: &str, diff: &str, issues: &[Issue], rejected: bool, left: &[String]) -> String {
+    let partial = rejected && !left.is_empty();
+    let intro = if partial {
+        format!("A first attempt at this task was rejected by a reviewer. It was only partly reverted: these files changed during it and were not undone, so they may still hold its work: {}. Inspect them, then do the task from scratch, avoiding what was wrong with the attempt.", left.join(", "))
+    } else if rejected {
+        "A first attempt at this task was rejected by a reviewer and has been reverted: the files are as they were before it. Do the task from scratch, avoiding what was wrong with it.".to_string()
     } else {
-        "A first attempt at this task is in the working tree. A reviewer found problems with it. Take over: fix what is wrong and finish the task."
+        "A first attempt at this task is in the working tree. A reviewer found problems with it. Take over: fix what is wrong and finish the task.".to_string()
     };
     let problems = if issues.is_empty() { "(none listed)".to_string() } else { issue_list(issues) };
-    let draft = if rejected { "The reverted attempt" } else { "The draft" };
+    let draft = if partial {
+        "The rejected attempt (partly reverted)"
+    } else if rejected {
+        "The reverted attempt"
+    } else {
+        "The draft"
+    };
     format!("{intro}\n\nThe task:\n{}\n\nWhat was wrong:\n{problems}\n\n{draft}:\n```diff\n{}\n```", task.trim(), diff.trim_end())
 }
 
@@ -190,6 +205,9 @@ mod tests {
         let p = escalate("t", "diff", &i, false);
         assert!(p.contains("working tree") && !p.contains("from scratch"));
         assert!(escalate("t", "d", &[], false).contains("(none listed)"));
+        let p = escalate_left("t", "diff", &i, true, &["gen.rs".into(), "b.txt".into()]);
+        assert!(p.contains("partly reverted") && p.contains("gen.rs, b.txt") && !p.contains("the files are as they were"), "{p}");
+        assert_eq!(escalate_left("t", "diff", &i, true, &[]), escalate("t", "diff", &i, true));
     }
 
     #[test]

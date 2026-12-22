@@ -205,12 +205,22 @@ impl PassResult {
     }
 }
 
+/// How far a rejected draft was put back.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Restored {
+    pub files: usize,
+    /// Files that changed during the draft and were not undone (edited since, or not provably
+    /// the draft's): the draft is only partly gone.
+    pub left: Vec<String>,
+}
+
 /// What the driver asks of the world.
 pub trait Runner: Sync {
     /// Run a pass to its end (never panics: a failure is a `Failed` status).
     fn run(&self, spec: &PassSpec) -> PassResult;
-    /// Put the draft back (`restore_turn(draft_start, draft_end, all=false)`): files restored.
-    fn restore(&self) -> Result<usize, String>;
+    /// Put the draft back (`restore_turn(draft_start, draft_end, all=false)`): what was restored
+    /// and what was left in place.
+    fn restore(&self) -> Result<Restored, String>;
     /// Ctrl-C was pressed: no new pass starts.
     fn interrupted(&self) -> bool {
         false
@@ -246,6 +256,8 @@ pub struct Driven {
     pub interrupted: bool,
     /// The rejected draft was put back.
     pub restored: bool,
+    /// Files of the draft that stayed in place after the put-back.
+    pub left: Vec<String>,
 }
 
 pub(crate) fn word(role: Role) -> &'static str {
@@ -276,6 +288,7 @@ pub fn drive(pattern: Pattern, team: &Team, main: &Profile, ctx: &Ctx, rn: &dyn 
     let (mut actionable, mut fix_launched, mut fixed) = (false, false, false);
     // critics that ran together, waiting for the orchestrator to ask for them in turn
     let mut batch: Vec<Option<PassResult>> = vec![];
+    let mut left: Vec<String> = vec![];
     let mut step = orch.on_main_done();
     let critic_spec = |i: usize| PassSpec {
         role: Role::Critic,
@@ -295,9 +308,18 @@ pub fn drive(pattern: Pattern, team: &Team, main: &Profile, ctx: &Ctx, rn: &dyn 
                 break;
             }
             Step::Restore => match rn.restore() {
-                Ok(n) => {
-                    d.restored = true;
-                    d.notes.push(format!("rejected draft put back ({n} file(s))"));
+                Ok(r) => {
+                    d.restored = r.files > 0;
+                    d.notes.push(if r.left.is_empty() {
+                        format!("rejected draft put back ({} file(s))", r.files)
+                    } else {
+                        format!(
+                            "rejected draft partly put back ({} file(s)); changed during the turn, not undone: {}",
+                            r.files,
+                            r.left.join(", ")
+                        )
+                    });
+                    left = r.left;
                     step = orch.restored();
                 }
                 Err(e) => {
@@ -357,7 +379,7 @@ pub fn drive(pattern: Pattern, team: &Team, main: &Profile, ctx: &Ctx, rn: &dyn 
                             PassSpec {
                                 role: Role::Escalate,
                                 resume: if same { ctx.main_session.clone() } else { None },
-                                prompt: prompts::escalate(ctx.task, &shown, &issues, rejected),
+                                prompt: prompts::escalate_left(ctx.task, &shown, &issues, rejected, &left),
                                 profile: p,
                                 read_only: false,
                             },
@@ -419,6 +441,7 @@ pub fn drive(pattern: Pattern, team: &Team, main: &Profile, ctx: &Ctx, rn: &dyn 
         }
     }
     d.unresolved = (actionable || fix_launched) && !fixed;
+    d.left = left;
     d
 }
 
@@ -595,10 +618,10 @@ impl Runner for CliRunner<'_> {
         self.exec(spec)
     }
 
-    fn restore(&self) -> Result<usize, String> {
+    fn restore(&self) -> Result<Restored, String> {
         // the printed recovery command must outlive the pruning of ordinary snapshots
         snapshot::keep_draft(self.cwd, &self.draft_start, &self.draft_end);
-        snapshot::restore_turn(self.cwd, &self.draft_start, &self.draft_end, false).map(|u| u.files.len())
+        snapshot::restore_turn(self.cwd, &self.draft_start, &self.draft_end, false).map(|u| Restored { files: u.files.len(), left: u.kept })
     }
 
     fn interrupted(&self) -> bool {
@@ -692,6 +715,7 @@ mod tests {
         asked: Mutex<Vec<(Role, String, Option<String>)>>,
         restores: Mutex<Vec<()>>,
         restore_err: bool,
+        restore_left: Vec<String>,
         recorded: Mutex<Vec<String>>,
     }
     impl Fake {
@@ -713,12 +737,12 @@ mod tests {
                 .and_then(|q| q.pop_front())
                 .unwrap_or_else(|| PassResult::new(Status::Failed, ""))
         }
-        fn restore(&self) -> Result<usize, String> {
+        fn restore(&self) -> Result<Restored, String> {
             self.restores.lock().unwrap().push(());
             if self.restore_err {
                 Err("boom".into())
             } else {
-                Ok(2)
+                Ok(Restored { files: 2, left: self.restore_left.clone() })
             }
         }
         fn recorded(&self, spec: &PassSpec, _: &PassResult, _: &PassJson) {
@@ -787,6 +811,17 @@ mod tests {
         let d = drive(Pattern::Cascade, &team, &prof("claude-low"), &ctx(false), &rn);
         assert_eq!(rn.asked.lock().unwrap()[1].2, None);
         assert_eq!(d.final_text.as_deref(), Some("took over"));
+    }
+
+    #[test]
+    fn a_partial_put_back_is_said_and_the_escalation_is_told_which_files_stay() {
+        let rn = Fake { restore_left: vec!["gen.rs".into()], ..Fake::default() }
+            .say("codex-mid", reply("reject", "high", 1))
+            .say("claude-top", done("redone"));
+        let d = drive(Pattern::Cascade, &cascade_team(), &prof("claude-low"), &ctx(false), &rn);
+        assert_eq!(d.left, vec!["gen.rs".to_string()]);
+        assert!(d.notes.iter().any(|n| n.contains("partly put back") && n.contains("gen.rs")), "{:?}", d.notes);
+        assert!(!d.notes.iter().any(|n| n == "rejected draft put back (2 file(s))"));
     }
 
     #[test]
@@ -889,8 +924,8 @@ mod tests {
             fn run(&self, s: &PassSpec) -> PassResult {
                 self.0.run(s)
             }
-            fn restore(&self) -> Result<usize, String> {
-                Ok(0)
+            fn restore(&self) -> Result<Restored, String> {
+                Ok(Restored::default())
             }
             fn interrupted(&self) -> bool {
                 true
@@ -1088,7 +1123,7 @@ mod tests {
             verbose: false,
             interrupted: Arc::new(AtomicBool::new(false)),
         };
-        assert_eq!(rn.restore().unwrap(), 2);
+        assert_eq!(rn.restore().unwrap(), Restored { files: 2, left: vec![] });
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
         assert!(!dir.join("draft.txt").exists());
         assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "mine\n");

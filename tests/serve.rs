@@ -577,14 +577,16 @@ fn a_reject_puts_back_only_what_the_draft_wrote() {
     let thread = handshake(&mut ws, &f.project);
     let notes = run_turn(&mut ws, &thread, "t1", "write the greeting");
     let all = commentary(&notes).join("\n---\n");
-    assert!(all.contains("left untouched: ") && all.contains("other.txt"), "{all}");
+    assert!(all.contains("not undone: other.txt"), "{all}");
     assert_eq!(
         std::fs::read_to_string(f.project.join("other.txt")).unwrap(),
         "not the draft\n",
         "a file the draft did not write was reverted"
     );
     assert_eq!(std::fs::read_to_string(f.project.join("hello.txt")).unwrap(), "better\n");
-    assert!(all.contains("rejected draft put back (1 file(s))"), "{all}");
+    assert!(all.contains("rejected draft partly put back (1 of 2 file(s))"), "{all}");
+    assert!(all.contains("→ draft partly put back → escalated to esc-top"), "{all}");
+    assert!(!all.contains("the rejected draft was put back"), "no full put-back claim: {all}");
 }
 
 #[test]

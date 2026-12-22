@@ -160,7 +160,13 @@ pub fn issue_lines(p: &PassJson) -> String {
 }
 
 /// One line for a reviewed turn, like the chat's: `◆ fusion·high · cascade · a → judge b ✓ accept`.
-pub fn fusion_summary(tier: Tier, pattern: Pattern, main: &str, passes: &[PassJson], put_back: bool) -> String {
+pub fn fusion_summary(tier: Tier, pattern: Pattern, main: &str, passes: &[PassJson], put_back: bool, partial: bool) -> String {
+    let back = match (put_back, partial) {
+        (true, true) => "draft partly put back",
+        (false, true) => "draft not put back",
+        _ => "draft put back",
+    };
+    let put_back = put_back || partial;
     let short = |p: &PassJson| -> String {
         if p.status == "failed" || p.status == "interrupted" {
             return "failed".into();
@@ -183,7 +189,7 @@ pub fn fusion_summary(tier: Tier, pattern: Pattern, main: &str, passes: &[PassJs
             }
             "escalate" => {
                 if put_back {
-                    out.push_str(" → draft put back");
+                    out.push_str(&format!(" → {back}"));
                 }
                 out.push_str(&format!(" → escalated to {}{}", p.profile, if p.status == "failed" { " (failed)" } else { "" }));
             }
@@ -194,7 +200,7 @@ pub fn fusion_summary(tier: Tier, pattern: Pattern, main: &str, passes: &[PassJs
     if passes.is_empty() {
         out.push_str(" → review skipped");
     } else if put_back && !passes.iter().any(|p| p.role == "escalate") {
-        out.push_str(" → draft put back");
+        out.push_str(&format!(" → {back}"));
     }
     out
 }
@@ -231,6 +237,8 @@ impl Runner for ServeRunner<'_> {
             r.error = Some("ACP agents are not supported by miso serve yet".into());
             return r;
         }
+        // a reviewer's pass, guard check included, is something the shutdown waits for
+        let _guarding = spec.read_only.then(|| super::GuardingPass::new(self.sh));
         let before = if spec.read_only { snapshot::take(self.cwd).ok() } else { None };
         if spec.read_only && before.is_none() {
             let mut r = PassResult::new(Status::Failed, "");
@@ -287,26 +295,35 @@ impl Runner for ServeRunner<'_> {
         r
     }
 
-    fn restore(&self) -> Result<usize, String> {
+    fn restore(&self) -> Result<headless::Restored, String> {
         snapshot::keep_draft(self.cwd, self.draft_start, self.draft_end);
         // only what the main pass says it wrote: other changes of the same minutes (another thread,
-        // the user's editor) are not the draft's
+        // the user's editor) are not the draft's. What it changed through a shell command is not
+        // provable either, so it stays and is said so.
         let u = snapshot::restore_turn_only(self.cwd, self.draft_start, self.draft_end, false, Some(&self.main_paths))?;
-        let others: Vec<String> = snapshot::files_between(self.cwd, self.draft_start, self.draft_end)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(_, p)| p)
-            .filter(|p| !self.main_paths.contains(p))
-            .collect();
-        let mut text = format!("↩ rejected draft put back ({} file(s))", u.files.len());
-        if !u.kept.is_empty() {
-            text.push_str(&format!(" · edited since, left as they are: {}", u.kept.join(", ")));
-        }
-        if !others.is_empty() {
-            text.push_str(&format!(" · changed meanwhile but not written by the draft, left untouched: {}", others.join(", ")));
-        }
+        let changed: Vec<String> =
+            snapshot::files_between(self.cwd, self.draft_start, self.draft_end).unwrap_or_default().into_iter().map(|(_, p)| p).collect();
+        let mut left: Vec<String> = changed.iter().filter(|p| !self.main_paths.contains(*p)).cloned().collect();
+        left.extend(u.kept.iter().cloned());
+        left.sort();
+        left.dedup();
+        let text = if left.is_empty() {
+            format!("↩ rejected draft put back ({} file(s))", u.files.len())
+        } else if u.files.is_empty() {
+            format!(
+                "↩ nothing could be put back: no change of the draft came from the main pass's write tools. Changed during the turn, not undone: {}",
+                left.join(", ")
+            )
+        } else {
+            format!(
+                "↩ rejected draft partly put back ({} of {} file(s)). Changed during the turn, not undone: {}",
+                u.files.len(),
+                changed.len(),
+                left.join(", ")
+            )
+        };
         self.say(&text);
-        Ok(u.files.len())
+        Ok(headless::Restored { files: u.files.len(), left })
     }
 
     fn interrupted(&self) -> bool {
@@ -573,7 +590,7 @@ fn review(
     };
     let driven = headless::drive(plan.pattern, &plan.team, &decision.profile, &ctx, &runner);
     // the put-back was said when it happened
-    for n in driven.notes.iter().filter(|n| !n.starts_with("rejected draft put back")) {
+    for n in driven.notes.iter().filter(|n| !n.starts_with("rejected draft put back") && !n.starts_with("rejected draft partly put back")) {
         say(&format!("◆ {n}"));
     }
     if driven.restored {
@@ -581,14 +598,15 @@ fn review(
             .map(|f| f.into_iter().filter(|(s, p)| *s != 'D' && runner.main_paths.contains(p)).map(|(_, p)| p).collect())
             .unwrap_or_default();
         let d = headless::DraftSnapshot { start: start.to_string(), end: end.clone(), files };
-        say(&format!("↩ the rejected draft was put back; {}", d.recovery_text()));
+        let what = if driven.left.is_empty() { "the rejected draft was put back" } else { "the rejected draft's own files were put back" };
+        say(&format!("↩ {what}; {}", d.recovery_text()));
     }
     if driven.unresolved && !driven.interrupted {
         say("◆ actionable issues remain after the review");
     }
     let mut passes = vec![];
     passes.extend(driven.passes.iter().cloned());
-    say(&fusion_summary(tier, plan.pattern, &decision.profile.id, &passes, driven.restored));
+    say(&fusion_summary(tier, plan.pattern, &decision.profile.id, &passes, driven.restored, !driven.left.is_empty()));
     Reviewed { interrupted: driven.interrupted || run.interrupt.load(std::sync::atomic::Ordering::SeqCst) }
 }
 
@@ -634,16 +652,21 @@ mod tests {
         let reject = pass("judge", "claude-sonnet", "finished", Some("reject"), vec![issue(Severity::High, "a", "m")]);
         let esc = pass("escalate", "claude-opus", "finished", None, vec![]);
         assert_eq!(
-            fusion_summary(Tier::High, Pattern::Cascade, "codex-mini", &[reject, esc], true),
+            fusion_summary(Tier::High, Pattern::Cascade, "codex-mini", &[reject, esc], true, false),
             "◆ fusion·high · cascade · codex-mini → judge claude-sonnet reject (1 issue) → draft put back → escalated to claude-opus"
         );
+        let rej = pass("judge", "j", "finished", Some("reject"), vec![issue(Severity::High, "a", "m")]);
+        assert!(
+            fusion_summary(Tier::High, Pattern::Cascade, "m", std::slice::from_ref(&rej), true, true).contains("→ draft partly put back")
+        );
+        assert!(fusion_summary(Tier::High, Pattern::Cascade, "m", &[rej], false, true).contains("→ draft not put back"));
         let acc = pass("judge", "j", "finished", Some("accept"), vec![]);
-        assert_eq!(fusion_summary(Tier::Max, Pattern::Cascade, "m", &[acc], false), "◆ fusion·max · cascade · m → judge j ✓ accept");
+        assert_eq!(fusion_summary(Tier::Max, Pattern::Cascade, "m", &[acc], false, false), "◆ fusion·max · cascade · m → judge j ✓ accept");
         let c1 = pass("critic", "a", "finished", Some("accept"), vec![]);
         let c2 = pass("critic", "b", "finished", Some("revise"), vec![issue(Severity::Low, "f", "m")]);
         let rev = pass("revise", "m", "finished", None, vec![]);
         assert_eq!(
-            fusion_summary(Tier::Max, Pattern::Critique, "m", &[c1, c2, rev], false),
+            fusion_summary(Tier::Max, Pattern::Critique, "m", &[c1, c2, rev], false, false),
             "◆ fusion·max · critique · m → critics a ✓ accept, b revise (1 issue) → revised by m"
         );
     }

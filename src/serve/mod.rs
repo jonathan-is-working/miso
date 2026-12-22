@@ -103,6 +103,8 @@ struct UsageState {
 }
 
 pub struct Shared {
+    /// Reviewer passes whose guard check (what a read-only reviewer wrote is put back) is pending or running.
+    guarding: std::sync::atomic::AtomicUsize,
     /// Repositories with a reviewed turn running.
     repos: Mutex<std::collections::HashSet<PathBuf>>,
     /// Turns running now (the shutdown waits for them).
@@ -137,6 +139,7 @@ impl Server {
         let _ = std::fs::create_dir_all(&state_dir);
         let shared = Arc::new(Shared {
             repos: Mutex::new(Default::default()),
+            guarding: Default::default(),
             active: Default::default(),
             token,
             usage: Mutex::new(UsageState::default()),
@@ -190,6 +193,35 @@ pub fn shutdown(sh: &Arc<Shared>) {
         r.kill();
     }
     wait(Duration::from_secs(2));
+    // a killed reviewer may have written: its guard check (a snapshot of the tree, `git add -A`)
+    // is not a part of the kill deadline, a big repository can take a while
+    if sh.guarding.load(Ordering::SeqCst) > 0 {
+        eprintln!("miso serve: checking reviewer changes…");
+        let end = std::time::Instant::now() + GUARD_WAIT;
+        while sh.guarding.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        wait(Duration::from_secs(2));
+    }
+}
+
+/// The longest the shutdown waits for the guard checks of killed reviewers.
+const GUARD_WAIT: Duration = Duration::from_secs(30);
+
+/// A reviewer pass (and its guard check) in progress, for the shutdown.
+pub(crate) struct GuardingPass<'a>(&'a Shared);
+
+impl<'a> GuardingPass<'a> {
+    pub(crate) fn new(sh: &'a Shared) -> GuardingPass<'a> {
+        sh.guarding.fetch_add(1, Ordering::SeqCst);
+        GuardingPass(sh)
+    }
+}
+
+impl Drop for GuardingPass<'_> {
+    fn drop(&mut self) {
+        self.0.guarding.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// Counts a running turn for the shutdown.
@@ -538,10 +570,13 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
                 debug_log(sh, &format!("thread/start refused: {} is not a directory", cwd.display()));
                 return Err((INVALID_PARAMS, format!("cwd {} is not an existing directory", cwd.display())));
             }
-            debug_log(sh, &format!("thread/start cwd {}", cwd.display()));
-            if !cwd.is_dir() {
-                debug_log(sh, &format!("thread/start refused: {} is not a directory", cwd.display()));
-                return Err((INVALID_PARAMS, format!("cwd {} is not an existing directory", cwd.display())));
+            // the whole filesystem is not a project: command/exec would then reach everything
+            if cwd.canonicalize().is_ok_and(|c| c == Path::new("/")) {
+                debug_log(sh, "thread/start refused: cwd is /");
+                return Err((INVALID_PARAMS, "cwd / is not accepted".into()));
+            }
+            if std::env::var_os("HOME").is_some_and(|h| cwd.canonicalize().ok() == Path::new(&h).canonicalize().ok()) {
+                debug_log(sh, "thread/start: cwd is the home directory itself");
             }
             debug_log(sh, &format!("thread/start cwd {}", cwd.display()));
             let title_helper = p["threadSource"] == "thread_title";
@@ -749,6 +784,38 @@ pub fn git_argv(argv: &[&str], cwd: &Path) -> Result<Vec<String>, String> {
     if let Some(bad) = rest.iter().find(|a| git_arg_refused(a)) {
         return Err(format!("git {sub} {bad}: argument not allowed"));
     }
+    // paths: before `--` an argument is an option or a revision (never a path of the filesystem:
+    // `git diff /etc/hostname /dev/null` would silently become a `--no-index` comparison); after
+    // `--` every path must be inside the folder
+    let dashdash = rest.iter().position(|a| *a == "--");
+    let outside = |p: &str| {
+        let path = Path::new(p);
+        let full = if path.is_absolute() { path.to_path_buf() } else { cwd.join(path) };
+        let escapes = path.components().any(|c| matches!(c, std::path::Component::ParentDir));
+        let real = full.canonicalize().ok();
+        let base = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+        escapes || !(full.starts_with(cwd) || full.starts_with(&base)) || real.is_some_and(|r| !r.starts_with(&base))
+    };
+    let no_index_form = rest.contains(&"--no-index");
+    for (n, a) in rest.iter().enumerate() {
+        match dashdash {
+            Some(d) if n > d => {
+                // the explicit `-- /dev/null <file>` form is checked below
+                if !(no_index_form && *a == "/dev/null") && outside(a) {
+                    return Err(format!("git {sub}: {a} is outside the folder"));
+                }
+            }
+            _ if a.starts_with('-') => {}
+            _ => {
+                if a.starts_with('/')
+                    || a.starts_with('~')
+                    || Path::new(a).components().any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    return Err(format!("git {sub}: path {a} must come after `--` and be inside the folder"));
+                }
+            }
+        }
+    }
     if rest.contains(&"--no-index") {
         let after: Vec<&str> = rest.iter().skip_while(|a| **a != "--").skip(1).copied().collect();
         let inside = |p: &str| {
@@ -902,6 +969,7 @@ mod tests {
         .unwrap();
         Arc::new(Shared {
             repos: Mutex::new(Default::default()),
+            guarding: Default::default(),
             active: Default::default(),
             token: "test-token".into(),
             usage: Mutex::new(UsageState::default()),
@@ -997,6 +1065,19 @@ mod tests {
         ] {
             assert!(git_argv(bad, cwd).is_err(), "{bad:?}");
         }
+        // paths outside the repository, with or without --no-index
+        for bad in [
+            &["git", "diff", "/etc/hostname", "/dev/null"][..],
+            &["git", "diff", "../x", "y"],
+            &["git", "diff", "--", "/etc/hostname"],
+            &["git", "show", "--", "../../etc/passwd"],
+            &["git", "log", "~/x"],
+            &["git", "ls-files", "--", "/etc"],
+        ] {
+            assert!(git_argv(bad, cwd).is_err(), "{bad:?}");
+        }
+        assert!(git_argv(&["git", "diff", "HEAD~1", "--", "src/a.rs"], cwd).is_ok());
+        assert!(git_argv(&["git", "show", "origin/main:README"], cwd).is_ok());
         // diff --no-index: only the client's own form
         assert!(git_argv(&["git", "diff", "--no-index", "--", "/dev/null", "src/a.rs"], cwd).is_ok());
         assert!(git_argv(&["git", "diff", "--no-index", "--", "/dev/null", "/etc/passwd"], cwd).is_err());
@@ -1032,6 +1113,22 @@ mod tests {
         assert!(r.is_err());
         // thread/start: only an existing directory
         assert!(dispatch(&sh, &tx, "thread/start", &json!({"cwd": "/definitely/not/here"})).is_err());
+    }
+
+    #[test]
+    fn shutdown_waits_for_the_guard_checks_of_killed_reviewers() {
+        let sh = shared();
+        sh.guarding.fetch_add(1, Ordering::SeqCst);
+        let t0 = std::time::Instant::now();
+        let sh2 = sh.clone();
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            sh2.guarding.fetch_sub(1, Ordering::SeqCst);
+        });
+        shutdown(&sh);
+        h.join().unwrap();
+        assert!(t0.elapsed() >= Duration::from_millis(1400), "left before the guard check ended: {:?}", t0.elapsed());
+        assert!(t0.elapsed() < Duration::from_secs(10));
     }
 
     #[test]
