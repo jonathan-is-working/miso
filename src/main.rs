@@ -4,6 +4,8 @@ mod catalog;
 mod chat;
 mod context;
 mod dashboard;
+#[cfg(test)]
+mod eco_parity;
 mod fusion;
 mod interactive;
 mod limits;
