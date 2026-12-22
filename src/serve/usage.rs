@@ -69,21 +69,16 @@ fn window_json(w: &Win) -> Value {
 
 /// The `RateLimitSnapshot`: the shortest window is `primary`, a week-long (or the longest other)
 /// one is `secondary`. Credits come from the agent's extras (agy).
-pub fn snapshot(agent: AgentKind, wins: &[Win], extras: &[Extra]) -> Value {
+pub fn snapshot(wins: &[Win], extras: &[Extra]) -> Value {
     let (primary, secondary) = match wins {
         [] => (None, None),
         [one] => (Some(one), None),
         [first, .., last] => (Some(first), Some(last)),
     };
     let credits = extras.iter().find_map(|e| if let Extra::Credits(c) = e { Some(c.clone()) } else { None });
-    let name = match agent {
-        AgentKind::Claude => "claude",
-        AgentKind::Codex => "codex",
-        AgentKind::Antigravity => "agy",
-        AgentKind::Acp => "acp",
-    };
+    // the client's status line only reads the bucket named `codex`, whichever agent it describes
     json!({
-        "limitId": name, "limitName": name, "normalModelSlug": null,
+        "limitId": "codex", "limitName": null, "normalModelSlug": null,
         "primary": primary.map(window_json), "secondary": secondary.map(window_json),
         "credits": credits.map(|c| json!({"hasCredits": true, "unlimited": false, "balance": c})),
         "individualLimit": null, "spendControlReached": null, "planType": null, "rateLimitReachedType": null,
@@ -92,11 +87,10 @@ pub fn snapshot(agent: AgentKind, wins: &[Win], extras: &[Extra]) -> Value {
 
 /// The `account/rateLimits/read` result around one snapshot.
 pub fn read_result(snap: Value) -> Value {
-    let id = snap["limitId"].as_str().unwrap_or("miso").to_string();
     json!({
         "ordinaryUsageAllowed": true,
         "rateLimits": snap.clone(),
-        "rateLimitsByLimitId": {id: snap},
+        "rateLimitsByLimitId": {"codex": snap},
         "rateLimitResetCredits": {"availableCount": 0, "credits": []},
         "accountId": null, "rateLimitUpsell": null,
     })
@@ -127,10 +121,10 @@ mod tests {
             vec![],
         );
         let w = windows(AgentKind::Claude, Some("haiku"), Some(&q), &[], 1000);
-        let s = snapshot(AgentKind::Claude, &w, &q.extra);
+        let s = snapshot(&w, &q.extra);
         assert_eq!(s["primary"], json!({"usedPercent": 19, "windowDurationMins": 300, "resetsAt": null}));
         assert_eq!(s["secondary"], json!({"usedPercent": 7, "windowDurationMins": 10080, "resetsAt": 2000}));
-        assert_eq!(s["limitId"], "claude");
+        assert_eq!(s["limitId"], "codex");
     }
 
     #[test]
@@ -157,7 +151,7 @@ mod tests {
     fn agy_keeps_its_credits_and_a_single_window_is_primary() {
         let q = quota("antigravity", vec![row("Gemini Models", Window::Week, 0.25, Some(3000))], vec![Extra::Credits("120".into())]);
         let w = windows(AgentKind::Antigravity, Some("gemini-3.8-flash"), Some(&q), &[], 1000);
-        let s = snapshot(AgentKind::Antigravity, &w, &q.extra);
+        let s = snapshot(&w, &q.extra);
         assert_eq!(s["primary"]["windowDurationMins"], 10080);
         assert_eq!(s["secondary"], Value::Null);
         assert_eq!(s["credits"], json!({"hasCredits": true, "unlimited": false, "balance": "120"}));
@@ -165,10 +159,10 @@ mod tests {
 
     #[test]
     fn no_reading_gives_empty_windows_and_a_valid_result() {
-        let s = snapshot(AgentKind::Claude, &[], &[]);
+        let s = snapshot(&[], &[]);
         assert_eq!((s["primary"].clone(), s["secondary"].clone()), (Value::Null, Value::Null));
         let r = read_result(s);
         assert_eq!(r["ordinaryUsageAllowed"], true);
-        assert!(r["rateLimitsByLimitId"]["claude"].is_object());
+        assert!(r["rateLimitsByLimitId"]["codex"].is_object());
     }
 }

@@ -1,0 +1,143 @@
+//! The threads of `miso serve`, kept on disk (`<state>/serve/threads/<id>.json`) so that the
+//! client's resume picker (`codex resume`, `/resume`) lists the past conversations and reopens
+//! them with their items, and so that a follow-up resumes the agent's native session.
+
+use crate::registry::AgentKind;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+/// What is kept of one thread.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Stored {
+    pub id: String,
+    pub cwd: String,
+    pub name: Option<String>,
+    pub model: Option<String>,
+    pub created: u64,
+    pub updated: u64,
+    /// The first message of the user.
+    pub preview: String,
+    /// Native session id per agent (claude, codex, antigravity, acp order of `AgentKind`).
+    pub sessions: Vec<Option<String>>,
+    pub holder: Option<AgentKind>,
+    /// Turns as the client shows them, items included.
+    pub turns: Vec<Value>,
+}
+
+fn dir(state: &Path) -> PathBuf {
+    state.join("threads")
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+pub fn save(state: &Path, t: &Stored) -> Result<(), String> {
+    if !valid_id(&t.id) {
+        return Err("invalid thread id".into());
+    }
+    let d = dir(state);
+    std::fs::create_dir_all(&d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
+    let (path, tmp) = (d.join(format!("{}.json", t.id)), d.join(format!("{}.json.tmp", t.id)));
+    let body = serde_json::to_string(t).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+pub fn load(state: &Path, id: &str) -> Option<Stored> {
+    if !valid_id(id) {
+        return None;
+    }
+    serde_json::from_str(&std::fs::read_to_string(dir(state).join(format!("{id}.json"))).ok()?).ok()
+}
+
+/// Every stored thread, the most recently updated first. Unreadable files are skipped.
+pub fn all(state: &Path) -> Vec<Stored> {
+    let mut v: Vec<Stored> = std::fs::read_dir(dir(state))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok())
+        .collect();
+    v.sort_by(|a, b| b.updated.cmp(&a.updated).then(b.id.cmp(&a.id)));
+    v
+}
+
+/// The text of the first user message of a turn (its preview).
+pub fn user_text(turn: &Value) -> Option<String> {
+    let item = turn["items"].as_array()?.iter().find(|i| i["type"] == "userMessage")?;
+    let text: Vec<&str> = item["content"].as_array()?.iter().filter_map(|c| c["text"].as_str()).collect();
+    Some(text.join("\n")).filter(|t| !t.trim().is_empty())
+}
+
+/// A page of threads: filtered by folder and search term, `limit` per page, the cursor being
+/// the offset of the next one.
+pub fn page(all: &[Stored], cwds: &[String], search: Option<&str>, cursor: Option<&str>, limit: usize) -> (Vec<Stored>, Option<String>) {
+    let q = search.map(str::to_lowercase).filter(|s| !s.is_empty());
+    let hits: Vec<&Stored> = all
+        .iter()
+        .filter(|t| !t.turns.is_empty())
+        .filter(|t| cwds.is_empty() || cwds.contains(&t.cwd))
+        .filter(|t| {
+            q.as_ref().is_none_or(|q| t.preview.to_lowercase().contains(q) || t.name.as_deref().unwrap_or("").to_lowercase().contains(q))
+        })
+        .collect();
+    let from = cursor.and_then(|c| c.parse::<usize>().ok()).unwrap_or(0).min(hits.len());
+    let to = (from + limit.max(1)).min(hits.len());
+    let next = (to < hits.len()).then(|| to.to_string());
+    (hits[from..to].iter().map(|t| (*t).clone()).collect(), next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn thread(id: &str, cwd: &str, updated: u64, preview: &str) -> Stored {
+        Stored {
+            id: id.into(),
+            cwd: cwd.into(),
+            name: None,
+            model: None,
+            created: updated,
+            updated,
+            preview: preview.into(),
+            sessions: vec![Some("s".into()), None, None, None],
+            holder: Some(AgentKind::Claude),
+            turns: vec![json!({"id": "t", "items": [{"type": "userMessage", "content": [{"type": "text", "text": preview}]}]})],
+        }
+    }
+
+    #[test]
+    fn threads_survive_on_disk_newest_first() {
+        let d = std::env::temp_dir().join(format!("miso-history-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (a, b) = (thread("aaa", "/x", 10, "first"), thread("bbb", "/y", 20, "second"));
+        save(&d, &a).unwrap();
+        save(&d, &b).unwrap();
+        assert_eq!(load(&d, "aaa"), Some(a.clone()));
+        assert_eq!(all(&d).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["bbb", "aaa"]);
+        assert!(load(&d, "../etc").is_none());
+        assert!(save(&d, &thread("a/b", "/x", 1, "x")).is_err());
+        assert_eq!(user_text(&a.turns[0]).as_deref(), Some("first"));
+    }
+
+    #[test]
+    fn pages_filter_by_folder_and_search_and_continue_by_cursor() {
+        let all: Vec<Stored> =
+            (0..5).map(|i| thread(&format!("t{i}"), if i % 2 == 0 { "/x" } else { "/y" }, 100 - i, &format!("fix bug {i}"))).collect();
+        let (p, next) = page(&all, &[], None, None, 2);
+        assert_eq!((p.len(), next.as_deref()), (2, Some("2")));
+        let (p, next) = page(&all, &[], None, next.as_deref(), 10);
+        assert_eq!((p.len(), next), (3, None));
+        let (p, _) = page(&all, &["/x".to_string()], None, None, 10);
+        assert_eq!(p.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t0", "t2", "t4"]);
+        let (p, _) = page(&all, &[], Some("BUG 3"), None, 10);
+        assert_eq!(p.len(), 1);
+        // a thread without a turn is not worth resuming
+        let mut empty = thread("e", "/x", 1, "");
+        empty.turns.clear();
+        assert!(page(&[empty], &[], None, None, 10).0.is_empty());
+    }
+}

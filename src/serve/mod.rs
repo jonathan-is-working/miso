@@ -2,17 +2,18 @@
 //! frame) backed by Miso's router, so that the stock Codex TUI (`codex --remote ws://...`) is
 //! the front-end while the turns are executed by the claude / codex / agy CLIs.
 //!
-//! Spike limits: approvals are not forwarded (agents run headless with `[chat] permissions`),
-//! one pass per turn (no cascade / critique review), screens other than the conversation
-//! (plugins, skills, apps, rate limits...) answer an error or an empty list.
+//! Limits: approvals are not forwarded (agents run headless with `[chat] permissions`), screens
+//! other than the conversation (plugins, skills, apps...) answer an error or an empty list.
+//! At the fusion tiers a turn is followed by the review chain of `miso run` (see `turn`).
 
 pub mod exec;
+pub mod history;
 pub mod translate;
 pub mod turn;
 pub mod ui;
 pub mod usage;
 
-use crate::adapters::Event;
+use crate::adapters::{short as adapters_short, Event};
 use crate::registry::{AgentKind, Config};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -45,7 +46,52 @@ struct Thread {
     running: Option<Arc<exec::Running>>,
     name: Option<String>,
     created: u64,
+    updated: u64,
     warned: [bool; 4],
+    /// Never kept on disk (the hidden title helper, `ephemeral` threads).
+    ephemeral: bool,
+    /// The turns so far, with their items (kept on disk after each turn).
+    turns: Vec<Value>,
+    preview: String,
+}
+
+impl Thread {
+    fn stored(&self, id: &str) -> history::Stored {
+        history::Stored {
+            id: id.into(),
+            cwd: self.cwd.display().to_string(),
+            name: self.name.clone(),
+            model: self.model.clone(),
+            created: self.created,
+            updated: self.updated,
+            preview: self.preview.clone(),
+            sessions: self.sessions.to_vec(),
+            holder: self.holder,
+            turns: self.turns.clone(),
+        }
+    }
+
+    fn from_stored(s: history::Stored) -> Thread {
+        let mut sessions: [Option<String>; 4] = Default::default();
+        for (slot, v) in sessions.iter_mut().zip(s.sessions) {
+            *slot = v;
+        }
+        Thread {
+            cwd: PathBuf::from(s.cwd),
+            model: s.model,
+            title_helper: false,
+            sessions,
+            holder: s.holder,
+            running: None,
+            name: s.name,
+            created: s.created,
+            updated: s.updated,
+            warned: [false; 4],
+            ephemeral: false,
+            turns: s.turns,
+            preview: s.preview,
+        }
+    }
 }
 
 /// What the usage display follows: the agent that served the last turn.
@@ -269,7 +315,7 @@ fn config_json(sh: &Shared, cwd: Option<&str>) -> Value {
         "notification_condition": "unfocused", "animations": true, "screen_reader_detection_done": true,
         "show_tooltips": false, "collapse_turn_details": false, "show_server_version_notice": false, "vim_mode_default": false,
         "alternate_screen": "auto", "status_line_use_colors": true,
-        "status_line": ["model-with-reasoning", "current-dir", "run-state", "context-used"],
+        "status_line": ui::STATUS_LINE,
         "presets": {}, "model_availability_nux": {}
     });
     let mut tui = tui;
@@ -313,28 +359,28 @@ fn config_json(sh: &Shared, cwd: Option<&str>) -> Value {
     json!({"config": config, "origins": {}})
 }
 
-fn thread_json(sh: &Shared, id: &str, t: &Thread) -> Value {
+fn thread_json(sh: &Shared, id: &str, t: &Thread, with_turns: bool) -> Value {
     let cwd = t.cwd.display().to_string();
     json!({
         "id": id,
         "environments": [{"environmentId": "local", "cwd": cwd, "runtimeWorkspaceRoots": [cwd]}],
         "extra": null, "sessionId": id, "forkedFromId": null, "attachedToThreadId": null, "parentThreadId": null,
-        "preview": "", "ephemeral": t.title_helper, "section": null, "sectionEnteredAt": null, "projectId": null,
-        "historyMode": "paginated", "modelProvider": "miso",
+        "preview": t.preview, "ephemeral": t.ephemeral, "section": null, "sectionEnteredAt": null, "projectId": null,
+        "historyMode": "legacy", "modelProvider": "miso",
         "model": t.model.clone().unwrap_or_else(|| default_model(sh)), "reasoningEffort": "medium",
-        "createdAt": t.created, "updatedAt": now_secs(), "recencyAt": now_secs(),
+        "createdAt": t.created, "updatedAt": t.updated, "recencyAt": t.updated,
         "status": {"type": "idle"}, "path": null, "cwd": cwd, "cliVersion": env!("CARGO_PKG_VERSION"),
         "originator": "miso", "source": "vscode", "canAcceptDirectInput": true,
         "threadSource": if t.title_helper { "thread_title" } else { "user" },
         "agentNickname": null, "agentRole": null, "gitInfo": null, "name": t.name,
-        "daybreakEnabled": null, "daybreakProgramPropagationEnrolled": false, "turns": []
+        "daybreakEnabled": null, "daybreakProgramPropagationEnrolled": false, "turns": if with_turns { t.turns.clone() } else { vec![] }
     })
 }
 
-fn thread_response(sh: &Shared, id: &str, t: &Thread) -> Value {
+fn thread_response(sh: &Shared, id: &str, t: &Thread, with_turns: bool) -> Value {
     let cwd = t.cwd.display().to_string();
     json!({
-        "thread": thread_json(sh, id, t),
+        "thread": thread_json(sh, id, t, with_turns),
         "model": t.model.clone().unwrap_or_else(|| default_model(sh)), "modelProvider": "miso", "serviceTier": "default",
         "disabledPluginIds": [], "cwd": cwd, "runtimeWorkspaceRoots": [cwd], "instructionSources": [],
         "approvalPolicy": "on-request", "approvalsReviewer": "user",
@@ -382,7 +428,7 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
             json!({"data": p["cwds"].as_array().into_iter().flatten().map(|c| json!({"cwd": c, "hooks": [], "warnings": [], "errors": []})).collect::<Vec<_>>()}),
         ),
         "account/bedrock/checkGovCloudRequirements" => Ok(json!({"isGovCloud": false, "shouldWarn": false})),
-        "thread/list" => Ok(json!({"data": [], "readStates": {}, "nextCursor": null, "backwardsCursor": null})),
+        "thread/list" => Ok(thread_list(sh, p)),
         "skills/list" => Ok(
             json!({"data": p["cwds"].as_array().into_iter().flatten().map(|c| json!({"cwd": c, "skills": [], "errors": []})).collect::<Vec<_>>()}),
         ),
@@ -391,6 +437,7 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
         "thread/start" => {
             let id = new_id(sh);
             let cwd = p["cwd"].as_str().map(PathBuf::from).unwrap_or_else(|| sh.cwd.clone());
+            let title_helper = p["threadSource"] == "thread_title";
             let t = Thread {
                 cwd,
                 model: p["model"].as_str().map(String::from),
@@ -400,20 +447,39 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
                 running: None,
                 name: None,
                 created: now_secs(),
+                updated: now_secs(),
                 warned: [false; 4],
+                ephemeral: p["ephemeral"] == true || p["threadSource"] == "thread_title",
+                turns: vec![],
+                preview: String::new(),
             };
-            let resp = thread_response(sh, &id, &t);
+            let resp = thread_response(sh, &id, &t, false);
             let started = json!({"method": "thread/started", "params": {"thread": resp["thread"].clone()}});
             lock(&sh.threads).insert(id, t);
             let _ = tx.send(started);
+            // the usage display shows numbers from the first screen on
+            if !title_helper {
+                push_rate_limits(sh, tx, false);
+            }
             Ok(resp)
         }
         "thread/resume" | "thread/read" => {
             let id = thread_id()?;
-            let threads = lock(&sh.threads);
+            let mut threads = lock(&sh.threads);
+            if !threads.contains_key(&id) {
+                // a thread of an earlier run: back from disk, with its native sessions
+                let stored = history::load(&sh.state_dir, &id).ok_or((INVALID_PARAMS, format!("unknown thread {id}")))?;
+                threads.insert(id.clone(), Thread::from_stored(stored));
+            }
             let t = threads.get(&id).ok_or((INVALID_PARAMS, format!("unknown thread {id}")))?;
-            let r = thread_response(sh, &id, t);
-            Ok(if method == "thread/read" { json!({"thread": r["thread"].clone(), "readState": null}) } else { r })
+            if method == "thread/resume" {
+                push_rate_limits(sh, tx, false);
+            }
+            Ok(if method == "thread/read" {
+                json!({"thread": thread_json(sh, &id, t, p["includeTurns"] == true), "readState": null})
+            } else {
+                thread_response(sh, &id, t, true)
+            })
         }
         "thread/unsubscribe" => {
             let id = thread_id()?;
@@ -429,6 +495,7 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
             let name = p["name"].as_str().unwrap_or("").to_string();
             if let Some(t) = lock(&sh.threads).get_mut(&id) {
                 t.name = Some(name.clone());
+                persist(sh, &id, t);
             }
             let _ = tx.send(translate::note("thread/name/updated", json!({"threadId": id, "threadName": name})));
             Ok(json!({}))
@@ -466,16 +533,50 @@ fn rate_limits(sh: &Shared) -> Value {
     let reading = if agent == AgentKind::Acp { vec![] } else { crate::limits::gather_cached(&sh.cfg, &[agent]) };
     let q = reading.first();
     let wins = usage::windows(agent, model.as_deref(), q, &events, now_secs());
-    usage::snapshot(agent, &wins, q.map(|q| q.extra.as_slice()).unwrap_or(&[]))
+    usage::snapshot(&wins, q.map(|q| q.extra.as_slice()).unwrap_or(&[]))
 }
 
 /// After a turn: the client's usage display follows the agent that just ran.
-fn push_rate_limits(sh: &Arc<Shared>, tx: &Sender<Value>) {
+fn push_rate_limits(sh: &Arc<Shared>, tx: &Sender<Value>, fresh: bool) {
     let (sh, tx) = (sh.clone(), tx.clone());
     std::thread::spawn(move || {
-        crate::limits::invalidate();
+        if fresh {
+            crate::limits::invalidate();
+        }
         let _ = tx.send(translate::note("account/rateLimits/updated", json!({"rateLimits": rate_limits(&sh)})));
     });
+}
+
+/// Keeps a thread that has turns on disk.
+fn persist(sh: &Shared, id: &str, t: &Thread) {
+    if t.ephemeral || t.turns.is_empty() {
+        return;
+    }
+    if let Err(e) = history::save(&sh.state_dir, &t.stored(id)) {
+        debug_log(sh, &format!("cannot keep thread {id}: {e}"));
+    }
+}
+
+/// `thread/list`: the kept threads, newest first, filtered by folder and search term.
+fn thread_list(sh: &Shared, p: &Value) -> Value {
+    let cwds: Vec<String> = match &p["cwd"] {
+        Value::String(c) => vec![c.clone()],
+        Value::Array(a) => a.iter().filter_map(|c| c.as_str().map(String::from)).collect(),
+        _ => vec![],
+    };
+    // threads open now carry their latest turn even before it is on disk
+    let mut all = history::all(&sh.state_dir);
+    for (id, t) in lock(&sh.threads).iter().filter(|(_, t)| !t.ephemeral && !t.turns.is_empty()) {
+        match all.iter_mut().find(|s| s.id == *id) {
+            Some(s) => *s = t.stored(id),
+            None => all.push(t.stored(id)),
+        }
+    }
+    all.sort_by(|a, b| b.updated.cmp(&a.updated).then(b.id.cmp(&a.id)));
+    let limit = p["limit"].as_u64().unwrap_or(50) as usize;
+    let (page, next) = history::page(&all, &cwds, p["searchTerm"].as_str(), p["cursor"].as_str(), limit);
+    let data: Vec<Value> = page.into_iter().map(|s| thread_json(sh, &s.id.clone(), &Thread::from_stored(s), false)).collect();
+    json!({"data": data, "readStates": {}, "nextCursor": next, "backwardsCursor": null})
 }
 
 /// `command/exec`: the client's `/diff` screen asks the server to run git. Only `git` is run
@@ -565,7 +666,16 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
         } else {
             let tr = Mutex::new(tr);
             turn::run_turn(&sh, &id, &tr, &request, &cwd, &run, &send);
-            push_rate_limits(&sh, &tx);
+            let turn_json = lock(&tr).history_turn();
+            if let Some(t) = lock(&sh.threads).get_mut(&id) {
+                if t.preview.is_empty() {
+                    t.preview = history::user_text(&turn_json).map(|p| adapters_short(&p, 160)).unwrap_or_default();
+                }
+                t.turns.push(turn_json);
+                t.updated = now_secs();
+                persist(&sh, &id, t);
+            }
+            push_rate_limits(&sh, &tx, true);
         }
         if let Some(t) = lock(&sh.threads).get_mut(&id) {
             t.running = None;

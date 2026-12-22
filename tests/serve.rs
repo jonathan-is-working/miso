@@ -13,6 +13,7 @@ struct Fixture {
     server: Child,
     port: u16,
     dir: PathBuf,
+    envs: Vec<(String, String)>,
 }
 
 impl Drop for Fixture {
@@ -56,9 +57,15 @@ fn fixture_with(tag: &str, make_cfg: &dyn Fn(&Path) -> String, envs: &[(&str, St
     git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"]);
     let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/claude-serve");
     std::fs::write(dir.join("config.toml"), make_cfg(&fake)).unwrap();
+    let envs: Vec<(String, String)> = envs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+    let (server, port) = spawn_server(&dir, &project, &envs);
+    Fixture { project, server, port, dir, envs }
+}
+
+fn spawn_server(dir: &Path, project: &Path, envs: &[(String, String)]) -> (Child, u16) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_miso"));
     cmd.args(["serve", "--listen", "ws://127.0.0.1:0"])
-        .current_dir(&project)
+        .current_dir(project)
         .env("MISO_CONFIG", dir.join("config.toml"))
         .env("MISO_STATE_DIR", dir.join("state"))
         .env("NO_COLOR", "1")
@@ -70,7 +77,14 @@ fn fixture_with(tag: &str, make_cfg: &dyn Fn(&Path) -> String, envs: &[(&str, St
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let port: u16 = line.trim().rsplit(':').next().unwrap().parse().unwrap_or_else(|_| panic!("bad banner: {line}"));
-    Fixture { project, server, port, dir }
+    (server, port)
+}
+
+/// Stops the server and starts it again on the same state: what a new `miso ui` session sees.
+fn restart(f: &mut Fixture) {
+    let _ = f.server.kill();
+    let _ = f.server.wait();
+    (f.server, f.port) = spawn_server(&f.dir, &f.project, &f.envs);
 }
 
 fn client(f: &Fixture) -> Ws {
@@ -250,7 +264,7 @@ fn rate_limits_are_read_before_a_turn_and_pushed_after_it() {
     // before any turn: the reference profile's agent, from its quota reading (no reset time in /usage text)
     let (r, _) = call(&mut ws, "rl", "account/rateLimits/read", Value::Null);
     let rl = &r["result"]["rateLimits"];
-    assert_eq!(rl["limitId"], "claude");
+    assert_eq!(rl["limitId"], "codex");
     assert_eq!((rl["primary"]["usedPercent"].as_i64(), rl["primary"]["windowDurationMins"].as_i64()), (Some(25), Some(300)));
     assert_eq!((rl["secondary"]["usedPercent"].as_i64(), rl["secondary"]["windowDurationMins"].as_i64()), (Some(8), Some(10080)));
     assert_eq!(r["result"]["ordinaryUsageAllowed"], true);
@@ -259,7 +273,10 @@ fn rate_limits_are_read_before_a_turn_and_pushed_after_it() {
         call(&mut ws, "t", "turn/start", json!({"threadId": thread, "input": [{"type": "text", "text": "hi", "text_elements": []}]}));
     notes.extend(until_completed(&mut ws));
     let upd = loop {
-        if let Some(n) = notes.iter().find(|n| n["method"] == "account/rateLimits/updated") {
+        // (the thread's start pushed one too, from the reading: 25%)
+        if let Some(n) =
+            notes.iter().find(|n| n["method"] == "account/rateLimits/updated" && n["params"]["rateLimits"]["primary"]["usedPercent"] == 31)
+        {
             break n.clone();
         }
         notes.push(read(&mut ws));
@@ -390,4 +407,62 @@ fn interrupting_during_the_review_stops_the_whole_chain() {
     assert!(t0.elapsed() < Duration::from_secs(15));
     // no escalation started
     assert!(!commentary(&n).iter().any(|l| l.contains("◆ escalate")));
+}
+
+#[test]
+fn past_threads_are_listed_read_and_resumed_across_restarts() {
+    let log = std::env::temp_dir().join(format!("miso-serve-hist-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let mut f = fixture("history", None, Some(&log));
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    // nothing to resume before a turn
+    let (r, _) = call(&mut ws, "l0", "thread/list", json!({"limit": 10}));
+    assert_eq!(r["result"]["data"], json!([]));
+    run_turn(&mut ws, &thread, "t1", "first question");
+    call(&mut ws, "nm", "thread/name/set", json!({"threadId": thread, "name": "Greeting"}));
+    // the hidden title helper is never listed
+    let (r, _) = call(&mut ws, "tt", "thread/start", json!({"cwd": f.project, "ephemeral": true, "threadSource": "thread_title"}));
+    let helper = r["result"]["thread"]["id"].as_str().unwrap().to_string();
+    call(
+        &mut ws,
+        "tu",
+        "turn/start",
+        json!({"threadId": helper, "input": [{"type": "text", "text": "User prompt:\nhi", "text_elements": []}]}),
+    );
+    until_completed(&mut ws);
+    drop(ws);
+
+    restart(&mut f);
+    let mut ws = client(&f);
+    handshake(&mut ws, &f.project);
+    let (r, _) = call(&mut ws, "l1", "thread/list", json!({"limit": 10, "cwd": f.project}));
+    let data = r["result"]["data"].as_array().unwrap();
+    assert_eq!(data.len(), 1, "{data:?}");
+    assert_eq!(
+        (data[0]["id"].as_str(), data[0]["preview"].as_str(), data[0]["name"].as_str()),
+        (Some(thread.as_str()), Some("first question"), Some("Greeting"))
+    );
+    let (r, _) = call(&mut ws, "l2", "thread/list", json!({"cwd": "/somewhere/else"}));
+    assert_eq!(r["result"]["data"], json!([]));
+    // read with items, then resume: the turn comes back with its user message, route line and answer
+    let (r, _) = call(&mut ws, "rd", "thread/read", json!({"threadId": thread, "includeTurns": true}));
+    let turn = &r["result"]["thread"]["turns"][0];
+    let types: Vec<&str> = turn["items"].as_array().unwrap().iter().filter_map(|i| i["type"].as_str()).collect();
+    assert_eq!(types.first(), Some(&"userMessage"));
+    assert!(types.contains(&"commandExecution") && types.contains(&"fileChange"), "{types:?}");
+    assert!(turn["items"].to_string().contains("done: first question"));
+    assert_eq!(turn["status"], "completed");
+    let (r, _) = call(&mut ws, "rs", "thread/resume", json!({"threadId": thread}));
+    assert_eq!(r["result"]["thread"]["turns"].as_array().unwrap().len(), 1);
+    // the follow-up resumes the native session of the first run
+    run_turn(&mut ws, &thread, "t2", "second question");
+    let argv = std::fs::read_to_string(&log).unwrap();
+    let runs: Vec<&str> = argv.lines().filter(|l| l.contains("stream-json")).collect();
+    assert_eq!(runs.len(), 2, "{argv}");
+    assert!(runs[1].contains("--resume fake-serve-session"), "{argv}");
+    let (r, _) = call(&mut ws, "rd2", "thread/read", json!({"threadId": thread, "includeTurns": true}));
+    assert_eq!(r["result"]["thread"]["turns"].as_array().unwrap().len(), 2);
+    let (r, _) = call(&mut ws, "bad", "thread/resume", json!({"threadId": "nope"}));
+    assert!(r["error"].is_object());
 }

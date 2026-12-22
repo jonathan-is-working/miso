@@ -62,6 +62,8 @@ pub struct Translator {
     last_text: Option<String>,
     /// The last assistant message, as the `turn/completed` summary carries it.
     last_item: Option<Value>,
+    /// How the turn ended (status, error), once `finish` ran.
+    ended: Option<(String, Option<String>)>,
 }
 
 fn now_secs() -> u64 {
@@ -112,6 +114,7 @@ impl Translator {
             done: vec![],
             last_text: None,
             last_item: None,
+            ended: None,
         }
     }
 
@@ -397,6 +400,7 @@ impl Translator {
     /// The end of the turn: pending message and tools are closed, then the idle status and
     /// `turn/completed`. `status` is completed | failed | interrupted.
     pub fn finish(&mut self, status: &str, error: Option<&str>) -> Vec<Value> {
+        self.ended = Some((status.to_string(), error.map(String::from)));
         let mut out = self.close_message(None);
         let pending: Vec<String> = self.tools.keys().cloned().collect();
         for id in pending {
@@ -410,6 +414,27 @@ impl Translator {
         out.push(note("thread/status/changed", json!({"threadId": self.thread_id, "status": {"type": "idle"}})));
         out.push(note("turn/completed", json!({"threadId": self.thread_id, "turn": self.turn_json(status, error, &final_items, true)})));
         out
+    }
+
+    /// The turn with all its items, as `thread/read` and `thread/resume` hand it back later.
+    pub fn history_turn(&self) -> Value {
+        let (status, error) = self.ended.clone().unwrap_or_else(|| ("completed".into(), None));
+        let ms = self.started_at * 1000;
+        let items: Vec<Value> = self
+            .done
+            .iter()
+            .map(|i| {
+                let mut i = i.clone();
+                if let Some(o) = i.as_object_mut() {
+                    o.entry("startedAtMs").or_insert_with(|| json!(ms));
+                    o.entry("completedAtMs").or_insert_with(|| json!(ms));
+                }
+                i
+            })
+            .collect();
+        let mut t = self.turn_json(&status, error.as_deref(), &items, true);
+        t["itemsView"] = json!("full");
+        t
     }
 
     /// Replaces where the file diffs come from (once the working folder is known to be a repository).
