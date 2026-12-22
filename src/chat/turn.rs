@@ -46,6 +46,10 @@ impl Chat {
                     }
                     rep.snap_end = end;
                     self.persist(env);
+                    // an /undo was waiting for this snapshot
+                    if let Some(all) = self.undo_wait.take() {
+                        self.undo(env, all);
+                    }
                 }
             }
             Msg::Routed(gen, r, snap) => {
@@ -670,6 +674,25 @@ impl Chat {
         }
     }
 
+    /// Before quitting: give the end snapshots still being taken up to 2 s, store them and save,
+    /// so that a resumed conversation can `/undo` precisely.
+    fn settle_end_snaps(&mut self, env: &Env) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut stored = false;
+        for e in self.entries.iter_mut() {
+            let Entry::Turn { reply, .. } = e else { continue };
+            let Some(slot) = reply.end_slot.clone().filter(|_| reply.snap_end.is_none()) else { continue };
+            if let Some(Some(end)) = slot.wait(deadline.saturating_duration_since(Instant::now())) {
+                reply.snap_end = Some(end);
+                reply.end_slot = None;
+                stored = true;
+            }
+        }
+        if stored {
+            self.persist(env);
+        }
+    }
+
     pub(super) fn shutdown(&mut self, env: &Env) {
         match &mut self.phase {
             Phase::Running(job) => {
@@ -685,6 +708,7 @@ impl Chat {
             }
             _ => {}
         }
+        self.settle_end_snaps(env);
         self.record_quit_note();
     }
 }

@@ -82,6 +82,8 @@ pub(super) struct Reply {
     pub(super) snap_end: Option<String>,
     /// The end-of-turn snapshot is being taken in the background (not persisted).
     pub(super) end_slot: Option<snapshot::EndSlot>,
+    /// This reply records end snapshots (false: restored from an older version's file).
+    pub(super) snap_v2: bool,
     pub(super) undone: bool,
     /// Images sent with the message.
     pub(super) images: Vec<PathBuf>,
@@ -120,6 +122,7 @@ impl Reply {
             snap: None,
             snap_end: None,
             end_slot: None,
+            snap_v2: true,
             undone: false,
             images: vec![],
             aside: false,
@@ -367,6 +370,8 @@ pub(super) struct Chat {
     pub(super) redo: Vec<(String, String, usize)>,
     /// The files were put back with `/undo`: the next agent is told.
     pub(super) undo_note: bool,
+    /// `/undo` asked while the end snapshot was being taken: (all), run when it arrives.
+    pub(super) undo_wait: Option<bool>,
     /// Title given with `/rename`.
     pub(super) title: Option<String>,
     /// More directories the agents may work in (`/add-dir`).

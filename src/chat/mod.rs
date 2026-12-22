@@ -233,6 +233,7 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
         oneshot: None,
         redo: vec![],
         undo_note: false,
+        undo_wait: None,
         title: None,
         add_dirs: vec![],
         images: vec![],

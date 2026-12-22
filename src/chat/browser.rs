@@ -614,6 +614,7 @@ mod tests {
                 session: None,
                 snap: None,
                 snap_end: None,
+                snap_v2: false,
                 undone: false,
                 aside: false,
                 display: None,

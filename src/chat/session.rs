@@ -31,6 +31,7 @@ impl Chat {
                     session: reply.session.clone(),
                     snap: reply.snap.clone(),
                     snap_end: reply.snap_end.clone(),
+                    snap_v2: reply.snap_v2,
                     undone: reply.undone,
                     aside: reply.aside,
                     display: reply.display.clone(),
@@ -157,6 +158,7 @@ impl Chat {
                     session,
                     snap,
                     snap_end,
+                    snap_v2,
                     undone,
                     aside,
                     display,
@@ -178,6 +180,7 @@ impl Chat {
                     r.session = session.clone();
                     r.snap = snap.clone();
                     r.snap_end = snap_end.clone();
+                    r.snap_v2 = *snap_v2;
                     r.undone = *undone;
                     r.aside = *aside;
                     r.display = display.clone();

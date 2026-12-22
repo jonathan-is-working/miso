@@ -46,6 +46,10 @@ pub enum SavedEntry {
         /// snapshot taken when the turn ended
         #[serde(default)]
         snap_end: Option<String>,
+        /// Saved by a version that records end snapshots: a missing `snap_end` then means it
+        /// was never stored, not that the conversation is old (absent = false = legacy).
+        #[serde(default)]
+        snap_v2: bool,
         #[serde(default)]
         undone: bool,
         #[serde(default)]
@@ -238,6 +242,7 @@ mod tests {
                     session: None,
                     snap: Some("abc".into()),
                     snap_end: None,
+                    snap_v2: false,
                     undone: false,
                     aside: false,
                     display: None,
@@ -253,5 +258,17 @@ mod tests {
         assert!(list_in(&tmp, Some("/autre")).is_empty());
         assert!(load_in(&tmp, "../x").is_err());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn replies_saved_before_end_snapshots_are_legacy_and_new_ones_are_not() {
+        let old = r#"{"kind":"turn","user":"u","skill":null,"decision":null,"parts":[],"state":"done","error":null,"model":null,
+            "elapsed_ms":1,"input_tokens":null,"output_tokens":null,"handed":0,"session":null,"snap":"abc"}"#;
+        let SavedEntry::Turn { snap_v2, snap_end, .. } = serde_json::from_str(old).unwrap() else { panic!() };
+        assert!(!snap_v2 && snap_end.is_none());
+        let new = old.replace("\"snap\":\"abc\"", "\"snap\":\"abc\",\"snap_v2\":true");
+        let SavedEntry::Turn { snap_v2, .. } = serde_json::from_str(&new).unwrap() else { panic!() };
+        assert!(snap_v2);
+        assert!(crate::chat::state::Reply::new().snap_v2);
     }
 }

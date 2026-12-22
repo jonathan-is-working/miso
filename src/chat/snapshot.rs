@@ -217,20 +217,27 @@ pub enum UndoPlan {
     Full,
     /// The end snapshot is still being taken or failed: do nothing, tell the user why.
     Refuse(&'static str),
+    /// The end snapshot is still being taken: retry when it arrives.
+    Wait,
 }
 
-pub fn plan_undo(snap_end: Option<&str>, pending: Option<&EndSlot>, all: bool, wait: std::time::Duration) -> UndoPlan {
+/// `legacy`: the reply was saved by a version that did not record end snapshots, so a missing
+/// one says nothing. Never blocks: `Wait` means "ask again when the snapshot is stored".
+pub fn plan_undo(snap_end: Option<&str>, pending: Option<&EndSlot>, legacy: bool, all: bool) -> UndoPlan {
     if let Some(e) = snap_end {
         return UndoPlan::Turn(e.to_string());
     }
-    let Some(slot) = pending else { return UndoPlan::Full };
-    match slot.wait(wait) {
-        Some(Some(e)) => UndoPlan::Turn(e),
-        Some(None) if all => UndoPlan::Full,
-        Some(None) => {
-            UndoPlan::Refuse("the end-of-turn snapshot failed; /undo all puts the whole tree back (it also reverts your own edits)")
+    let full_or = |why: &'static str| if all { UndoPlan::Full } else { UndoPlan::Refuse(why) };
+    match pending.map(|s| s.wait(std::time::Duration::ZERO)) {
+        Some(Some(Some(e))) => UndoPlan::Turn(e),
+        Some(None) => UndoPlan::Wait,
+        Some(Some(None)) => {
+            full_or("the end-of-turn snapshot failed; /undo all puts the whole tree back (it also reverts your own edits)")
         }
-        None => UndoPlan::Refuse("the end-of-turn snapshot is still being taken; try again in a moment"),
+        None if legacy => UndoPlan::Full,
+        None => full_or(
+            "this turn has no end-of-turn snapshot (miso quit before it was stored); /undo all puts the whole tree back (it also reverts your own edits)",
+        ),
     }
 }
 
@@ -366,7 +373,14 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(300));
             s2.set(Some(e2));
         });
-        let plan = plan_undo(None, Some(&slot), false, std::time::Duration::from_secs(5));
+        let plan = plan_undo(None, Some(&slot), false, false);
+        assert_eq!(plan, UndoPlan::Wait);
+        let plan = loop {
+            match plan_undo(None, Some(&slot), false, false) {
+                UndoPlan::Wait => std::thread::sleep(std::time::Duration::from_millis(20)),
+                p => break p,
+            }
+        };
         assert_eq!(plan, UndoPlan::Turn(end.clone()));
         let UndoPlan::Turn(e) = plan else { unreachable!() };
         let u = restore_turn(&dir, &before, &e, false).unwrap();
@@ -377,17 +391,19 @@ mod tests {
     }
 
     #[test]
-    fn undo_never_takes_the_destructive_fallback_while_pending_or_failed() {
+    fn undo_never_takes_the_destructive_fallback_unless_legacy_or_all() {
         let never = EndSlot::default();
-        let short = std::time::Duration::from_millis(50);
-        assert!(matches!(plan_undo(None, Some(&never), true, short), UndoPlan::Refuse(_)));
+        assert_eq!(plan_undo(None, Some(&never), false, true), UndoPlan::Wait);
         let failed = EndSlot::default();
         failed.set(None);
-        assert!(matches!(plan_undo(None, Some(&failed), false, short), UndoPlan::Refuse(_)));
-        assert_eq!(plan_undo(None, Some(&failed), true, short), UndoPlan::Full);
-        // an older conversation, no slot: legacy behaviour
-        assert_eq!(plan_undo(None, None, false, short), UndoPlan::Full);
-        assert_eq!(plan_undo(Some("e"), Some(&never), false, short), UndoPlan::Turn("e".into()));
+        assert!(matches!(plan_undo(None, Some(&failed), false, false), UndoPlan::Refuse(_)));
+        assert_eq!(plan_undo(None, Some(&failed), false, true), UndoPlan::Full);
+        // a resumed conversation saved by this version, end snapshot never stored
+        assert!(matches!(plan_undo(None, None, false, false), UndoPlan::Refuse(_)));
+        assert_eq!(plan_undo(None, None, false, true), UndoPlan::Full);
+        // saved by an older version: legacy behaviour
+        assert_eq!(plan_undo(None, None, true, false), UndoPlan::Full);
+        assert_eq!(plan_undo(Some("e"), Some(&never), false, false), UndoPlan::Turn("e".into()));
     }
 
     #[test]
