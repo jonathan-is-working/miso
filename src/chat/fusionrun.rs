@@ -6,6 +6,7 @@
 //! file turns each `Launch` into a `PassPlan` (reviewers are guarded read-only aside passes, the
 //! escalation and the revision are normal writing passes) and carries out `Restore`.
 
+use super::notify;
 use super::review::{verdict_text_as, Chain, Follow, PassPlan};
 use super::turn::mark_verdict;
 use super::*;
@@ -544,6 +545,10 @@ impl Chat {
                 };
                 self.chain = None;
                 self.fusion_done(out, ended);
+                if env.cfg.chat.notify {
+                    let text = self.fusion_notice();
+                    notify::send(&text);
+                }
                 false
             }
         }
@@ -582,6 +587,19 @@ impl Chat {
         if !lines.is_empty() {
             self.info(lines);
         }
+    }
+
+    /// What to tell the user when a review ends: its one-line outcome, without the mark.
+    fn fusion_notice(&self) -> String {
+        self.entries
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Entry::Turn { reply, .. } => reply.fusion_summary.clone(),
+                _ => None,
+            })
+            .map(|s| s.trim_start_matches("◆ ").to_string())
+            .unwrap_or_else(|| "review finished".to_string())
     }
 
     /// The passes of the reviewed turn `id` (all but the main one), in the order they ran.

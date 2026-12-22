@@ -30,6 +30,7 @@ mod lines;
 mod markdown;
 mod marks;
 mod modelpick;
+mod notify;
 mod output;
 mod panels;
 mod pets;

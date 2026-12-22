@@ -458,6 +458,10 @@ pub struct ChatConfig {
     /// (a yes/no at start) or "always". Only inside a git repository.
     #[serde(default = "d_worktree")]
     pub worktree: String,
+    /// Desktop notification (OSC 777, `notify-send` as a fallback) when a turn longer than 20 s
+    /// or a multi-pass review ends, and when an approval is asked.
+    #[serde(default)]
+    pub notify: bool,
 }
 
 impl Default for ChatConfig {
@@ -475,6 +479,7 @@ impl Default for ChatConfig {
             network: false,
             picker: true,
             worktree: d_worktree(),
+            notify: false,
         }
     }
 }

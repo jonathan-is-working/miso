@@ -90,6 +90,10 @@ picker = true
 # `miso --worktree` forces it for one conversation. /worktree shows, merges or removes it.
 # Nothing is deleted automatically. Only inside a git repository.
 worktree = "off"
+# Desktop notification when a turn longer than 20 s or a multi-pass review (fusion tiers) ends,
+# and when an agent asks for an approval. OSC 777 (ghostty, WezTerm, foot...), plus `notify-send`
+# on Linux when the terminal is not known to show it. Never blocks.
+notify = false
 
 # Executables: a name resolved through PATH, or an absolute path.
 [cli]

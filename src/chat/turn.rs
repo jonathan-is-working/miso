@@ -51,7 +51,9 @@ impl Chat {
                         // the terminal's bell: the turn waits for the user
                         let _ = write!(std::io::stdout(), "\x07");
                         let _ = std::io::stdout().flush();
-                        if self.focused == Some(false) {
+                        if env.cfg.chat.notify {
+                            notify::send(&format!("{} is waiting for your approval", self.agent_running()));
+                        } else if self.focused == Some(false) {
                             extras::notify("miso", &format!("{} is waiting for your approval", self.agent_running()));
                         }
                     }
@@ -768,6 +770,8 @@ impl Chat {
         let Some(ended) = self.end_job(*job, false, env) else { return };
         let Ended { entry, kind, state, took, failure, guarded, .. } = ended;
         let work_cwd = self.cwd(env);
+        // a pass of a review (or a turn one follows) is told once, at the end of the review
+        let in_review = self.chain.is_some();
         if let Some(f) = failure {
             self.failover_check(entry, f, env);
         }
@@ -796,7 +800,13 @@ impl Chat {
             State::Interrupted => "stopped",
             _ => "failed",
         };
-        if state != State::Interrupted && (self.focused == Some(false) || (self.focused.is_none() && took > Duration::from_secs(30))) {
+        let reviewed = in_review || matches!(self.phase, Phase::Guard { .. });
+        if env.cfg.chat.notify {
+            if !reviewed && state != State::Interrupted && notify::worth_telling(took, 1) {
+                notify::send(&format!("{} {ended} ({})", companion::short(kind), secs(took)));
+            }
+        } else if state != State::Interrupted && (self.focused == Some(false) || (self.focused.is_none() && took > Duration::from_secs(30)))
+        {
             extras::notify("miso", &format!("{} {ended} ({})", companion::short(kind), secs(took)));
         }
     }
