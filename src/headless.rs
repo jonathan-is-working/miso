@@ -248,7 +248,7 @@ pub struct Driven {
     pub restored: bool,
 }
 
-fn word(role: Role) -> &'static str {
+pub(crate) fn word(role: Role) -> &'static str {
     match role {
         Role::Main => "main",
         Role::Judge => "judge",
@@ -489,7 +489,7 @@ pub fn plan_json(main: &Profile, team: &Team) -> PlanJson {
 
 // ───── the read-only guard (shared with the chat: `guard`)
 
-fn guard_notes(who: &str, g: &GuardReport) -> Vec<String> {
+pub(crate) fn guard_notes(who: &str, g: &GuardReport) -> Vec<String> {
     let mut out = vec![];
     let reverted: Vec<&str> = g.reverted.iter().map(|(_, p)| p.as_str()).collect();
     let id: String = g.after.chars().take(12).collect();
@@ -610,40 +610,55 @@ impl Runner for CliRunner<'_> {
     }
 
     fn recorded(&self, spec: &PassSpec, res: &PassResult, pass: &PassJson) {
-        let Ok(mut store) = Store::open(&sessions::default_dir()) else { return };
-        let rec = DecisionRecord {
-            source: Source::Manual,
-            reason: format!("fusion {}", word(spec.role)),
-            selector_usage: None,
-            selector_called: false,
-        };
-        let id = store.create_task(self.project, spec.profile.clone(), rec);
-        if let Some(t) = store.task_mut(&id) {
-            t.tier = Some(self.tier.to_string());
-            t.pattern = Some(self.pattern.to_string());
-            t.kind = Some(self.kind.clone());
-            t.chain_id = Some(self.chain_id.clone());
-            t.native_session_id = res.session.clone();
-            t.status = res.status;
-            t.runs.push(RunRecord {
-                kind: if spec.resume.is_some() { "continue" } else { "run" }.into(),
-                started_at: sessions::now().saturating_sub(res.duration_ms / 1000),
-                duration_ms: res.duration_ms,
-                status: res.status,
-                exit_code: res.exit_code,
-                usage: res.usage.clone(),
-                summary: Some(adapters::short(res.text.trim(), 300)).filter(|s| !s.is_empty()),
-                blockers: res.blockers.clone(),
-                error: res.error.clone(),
-                model: res.model.clone(),
-                role: Some(pass.role.clone()),
-                verdict: pass.verdict.clone(),
-                issues: pass.verdict.as_ref().map(|_| pass.issues.len() as u32),
-                wrote_during_review: res.wrote_in_review,
-            });
-        }
-        let _ = store.save();
+        let ctx = RecordCtx { project: self.project, tier: self.tier, pattern: self.pattern, chain_id: &self.chain_id, kind: &self.kind };
+        record_pass(&ctx, spec, res, pass);
     }
+}
+
+/// What a recorded pass shares with the others of its turn.
+pub struct RecordCtx<'a> {
+    pub project: &'a str,
+    pub tier: Tier,
+    pub pattern: Pattern,
+    pub chain_id: &'a str,
+    pub kind: &'a str,
+}
+
+/// Writes one pass of a reviewed turn to `tasks.json` (role, verdict, chain id, tier).
+pub fn record_pass(c: &RecordCtx, spec: &PassSpec, res: &PassResult, pass: &PassJson) {
+    let Ok(mut store) = Store::open(&sessions::default_dir()) else { return };
+    let rec = DecisionRecord {
+        source: Source::Manual,
+        reason: format!("fusion {}", word(spec.role)),
+        selector_usage: None,
+        selector_called: false,
+    };
+    let id = store.create_task(c.project, spec.profile.clone(), rec);
+    if let Some(t) = store.task_mut(&id) {
+        t.tier = Some(c.tier.to_string());
+        t.pattern = Some(c.pattern.to_string());
+        t.kind = Some(c.kind.to_string());
+        t.chain_id = Some(c.chain_id.to_string());
+        t.native_session_id = res.session.clone();
+        t.status = res.status;
+        t.runs.push(RunRecord {
+            kind: if spec.resume.is_some() { "continue" } else { "run" }.into(),
+            started_at: sessions::now().saturating_sub(res.duration_ms / 1000),
+            duration_ms: res.duration_ms,
+            status: res.status,
+            exit_code: res.exit_code,
+            usage: res.usage.clone(),
+            summary: Some(adapters::short(res.text.trim(), 300)).filter(|s| !s.is_empty()),
+            blockers: res.blockers.clone(),
+            error: res.error.clone(),
+            model: res.model.clone(),
+            role: Some(pass.role.clone()),
+            verdict: pass.verdict.clone(),
+            issues: pass.verdict.as_ref().map(|_| pass.issues.len() as u32),
+            wrote_during_review: res.wrote_in_review,
+        });
+    }
+    let _ = store.save();
 }
 
 #[cfg(test)]
