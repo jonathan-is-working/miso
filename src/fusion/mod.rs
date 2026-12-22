@@ -5,6 +5,7 @@ pub mod failure;
 pub mod health;
 pub mod policy;
 pub mod signals;
+pub mod verdict;
 
 use crate::registry::RoutingConfig;
 use serde::{Deserialize, Serialize};
