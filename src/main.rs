@@ -671,6 +671,7 @@ pub(crate) fn decide_with(
         return r;
     }
     // every native model is a candidate, with the efforts it accepts (cached catalogue)
+    // (`routing.catalog = "off"`: only the configured profiles; `augment`/`add_model` honour it)
     let mut full = cfg.clone();
     let cat = catalog::load(cfg, false);
     catalog::augment(&mut full, &cat);

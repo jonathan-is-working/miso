@@ -199,8 +199,12 @@ impl Catalog {
 /// Make every native model routable and record the efforts each profile may use:
 /// models without a configured profile get one (`<agent>-<model>`, CLI default effort), and
 /// `cfg.efforts` maps each profile id to its model's accepted efforts.
+///
+/// With `routing.catalog = "off"` nothing is added: only the configured profiles are candidates
+/// (their accepted efforts are still recorded).
 pub fn augment(cfg: &mut Config, cat: &Catalog) {
-    for m in cat.models.iter().filter(|m| !m.legacy) {
+    let add = cfg.routing.catalog != "off";
+    for m in cat.models.iter().filter(|m| add && !m.legacy) {
         // only for agents the user routes to (an agent whose profiles are all disabled stays off)
         if cfg.profiles.iter().any(|p| p.enabled && p.agent == m.agent) {
             add_model(cfg, m);
@@ -218,6 +222,9 @@ pub fn augment(cfg: &mut Config, cat: &Catalog) {
 /// A profile for one native model, unless one already runs it (`<agent>-<model>`, CLI default
 /// effort). Also used for an older model the user locks on.
 pub fn add_model(cfg: &mut Config, m: &ModelInfo) {
+    if cfg.routing.catalog == "off" {
+        return;
+    }
     let covered =
         cfg.profiles.iter().any(|p| p.agent == m.agent && (p.model.as_deref() == Some(m.id.as_str()) || (p.model.is_none() && m.default)));
     if covered {
@@ -299,5 +306,15 @@ mod tests {
         assert!(!ids.contains(&"claude-opus"), "opus already has a profile");
         assert_eq!(cfg.efforts["c"].len(), 5);
         assert_eq!(cfg.efforts["cx"], ["low", "ultra"], "codex default model's efforts");
+
+        // catalog = "off": only the configured profiles stay candidates
+        let mut off = Config::parse(
+            "reference = \"c\"\n[routing]\ncatalog = \"off\"\n[[profile]]\nid = \"c\"\nagent = \"claude\"\nmodel = \"haiku\"\neffort = \"low\"\n",
+        )
+        .unwrap();
+        augment(&mut off, &cat);
+        add_model(&mut off, &cat.models[0]);
+        assert_eq!(off.profiles.len(), 1);
+        assert_eq!(off.efforts["c"].len(), 5);
     }
 }

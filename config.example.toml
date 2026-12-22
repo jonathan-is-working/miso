@@ -55,6 +55,9 @@ headless_review = false
 # Adaptive gating from the local history (last 30 days, at least 10 samples): skip a review a
 # judge nearly always accepts, rank down a profile that often fails. Fusion only; see `miso stats`.
 learn = true
+# "augment": every model the native CLIs offer is a routing candidate next to your [[profile]]
+# entries; "off": only your own profiles are (cost control, e.g. a single cheap profile).
+catalog = "augment"
 # A decision table of your own (class and review rules, see src/fusion/table.toml in the
 # sources) replaces the embedded one. Without this line, ~/.config/miso/fusion-table.toml is read
 # when it exists. A broken table is a startup error naming the file and the rule.

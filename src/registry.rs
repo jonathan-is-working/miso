@@ -358,6 +358,9 @@ pub struct RoutingConfig {
     pub headless_review: bool,
     /// Adaptive gating from the local statistics.
     pub learn: bool,
+    /// "augment" (every native catalogue model is a routing candidate) | "off" (only the
+    /// configured `[[profile]]` entries are candidates).
+    pub catalog: String,
     /// `[routing.high]`: limits of the high tier.
     pub high: TierLimits,
     /// `[routing.max]`: limits of the max tier.
@@ -380,6 +383,7 @@ impl Default for RoutingConfig {
             parallel_critics: true,
             headless_review: false,
             learn: true,
+            catalog: "augment".into(),
             high: TierLimits::default(),
             max: TierLimits::default(),
             table: String::new(),
@@ -423,6 +427,9 @@ impl RoutingConfig {
     fn validate(&self) -> Result<(), String> {
         if !matches!(self.mode.as_str(), "fusion" | "eco") {
             return Err(format!("[routing] mode \"{}\": expected fusion | eco", self.mode));
+        }
+        if !matches!(self.catalog.as_str(), "augment" | "off") {
+            return Err(format!("[routing] catalog \"{}\": expected augment | off", self.catalog));
         }
         if !matches!(self.tier.as_str(), "standard" | "high" | "max") {
             return Err(format!("[routing] tier \"{}\": expected standard | high | max", self.tier));
@@ -970,6 +977,15 @@ enabled = false
         assert_eq!(c.chat.work_dir, DEFAULT_WORK_DIR);
         assert!(!c.chat.notify);
         assert!(c.profiles.iter().all(|p| !p.class_defaulted));
+        assert_eq!(r.catalog, d.catalog);
+    }
+
+    #[test]
+    fn routing_catalog_is_validated() {
+        let ok = Config::parse(&format!("{SAMPLE}\n[routing]\ncatalog = \"off\"\n")).unwrap();
+        assert_eq!(ok.routing.catalog, "off");
+        let e = Config::parse(&format!("{SAMPLE}\n[routing]\ncatalog = \"all\"\n")).unwrap_err();
+        assert!(e.contains("catalog") && e.contains("augment | off"), "{e}");
     }
 
     #[test]
