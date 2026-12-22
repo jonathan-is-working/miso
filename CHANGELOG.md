@@ -37,8 +37,8 @@ All notable changes to Miso are listed here. The format follows
 - **Breaking:** the configuration is rejected when `routing.max_passes` is less than `routing.critics + 2`, since a turn needs room for the main, every critic and a revision.
 - **Breaking:** `miso run` exits with code 3 only when a review ran and actionable issues (critical or high, or a reject) remain. Without a review the codes are 0, 1 and 130.
 - **Breaking:** agents now run in their own process group, which is killed as a whole on timeout or interrupt, including a grandchild that holds the pipes. A process that detaches itself with `setsid` still escapes it.
-- Snapshots are anchored under `refs/miso/snapshots/` (was `refs/sr/snapshots/`). Existing snapshots stay restorable and are counted when pruning.
-- The default working folder is `.miso` (was `.sr`). A project that already has `.sr` and no `.miso` keeps using `.sr`; prompt commands are read from `.miso/commands` then `.sr/commands`.
+- Snapshots are anchored under `refs/miso/snapshots/` (was `refs/sr/snapshots/`). Existing snapshots stay restorable. Pruning counts both namespaces and only removes a snapshot older than 30 days that is also beyond the newest 200. A rejected draft put back is anchored under `refs/miso/drafts/` so the printed `git restore` command survives pruning and `git gc`; drafts older than 30 days are dropped (or `git update-ref -d <ref>`).
+- The default working folder is `.miso` (was `.sr`). A project whose `.sr` holds the work-folder markers (`state/` or `.gitignore`) and whose `.miso` holds none keeps using `.sr` (a `.miso` that only has `commands/` does not move it); prompt commands are read from `.miso/commands` then `.sr/commands`.
 - Quota readings are cached for 45 s.
 - A clean exit with no end event is marked suspect by the supervisor.
 - A permission level a CLI does not support now runs as the nearest stricter level, or warns when only looser ones exist. agy at `edits` now uses `--mode=accept-edits` (edits only, no commands).

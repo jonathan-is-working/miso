@@ -605,6 +605,8 @@ impl Runner for CliRunner<'_> {
     }
 
     fn restore(&self) -> Result<usize, String> {
+        // the printed recovery command must outlive the pruning of ordinary snapshots
+        snapshot::keep_draft(self.cwd, &self.draft_start, &self.draft_end);
         snapshot::restore_turn(self.cwd, &self.draft_start, &self.draft_end, false).map(|u| u.files.len())
     }
 

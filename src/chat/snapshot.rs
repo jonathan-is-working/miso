@@ -88,12 +88,45 @@ pub fn take(cwd: &Path) -> Result<String, String> {
     Ok(c)
 }
 
-/// Keeps the `keep` most recent snapshot refs of both namespaces together, deletes the others.
-fn prune(root: &Path, keep: usize) {
-    let Ok(list) = git(root, None, &["for-each-ref", "--sort=-creatordate", "--format=%(refname)", REF_NS, LEGACY_REF_NS]) else { return };
-    for r in list.lines().skip(keep) {
-        let _ = git(root, None, &["update-ref", "-d", r]);
+/// Snapshots younger than this are never pruned, whatever their number.
+const MAX_AGE_SECS: u64 = 30 * 24 * 3600;
+
+/// Where the snapshots around a rejected draft are anchored, so that the recovery command that
+/// is printed keeps working. Pruned by age only, never by count.
+const DRAFT_NS: &str = "refs/miso/drafts/";
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Deletes the refs of `namespaces` that are older than `max_age` AND beyond the `keep` newest
+/// ones (counted over the namespaces together). Nothing younger than `max_age` is deleted.
+fn prune_refs(root: &Path, namespaces: &[&str], keep: usize, max_age: u64, now: u64) {
+    let mut args = vec!["for-each-ref", "--sort=-creatordate", "--format=%(refname) %(creatordate:unix)"];
+    args.extend(namespaces);
+    let Ok(list) = git(root, None, &args) else { return };
+    for l in list.lines().skip(keep) {
+        let Some((r, date)) = l.rsplit_once(' ') else { continue };
+        let Ok(date) = date.parse::<u64>() else { continue };
+        if now.saturating_sub(date) >= max_age {
+            let _ = git(root, None, &["update-ref", "-d", r]);
+        }
     }
+}
+
+fn prune(root: &Path, keep: usize) {
+    prune_refs(root, &[REF_NS, LEGACY_REF_NS], keep, MAX_AGE_SECS, now_secs());
+}
+
+/// Anchors the snapshots around a rejected draft (`start`, `end`) under `refs/miso/drafts/`, so
+/// the `git restore --source <end>` command printed for it survives the pruning and `git gc`.
+/// Drafts older than 30 days are dropped; to drop one by hand: `git update-ref -d <ref>`.
+pub fn keep_draft(cwd: &Path, start: &str, end: &str) {
+    let Some(root) = root(cwd) else { return };
+    for (id, tag) in [(end, "end"), (start, "start")] {
+        let _ = git(&root, None, &["update-ref", &format!("{DRAFT_NS}{end}-{tag}"), id]);
+    }
+    prune_refs(&root, &[DRAFT_NS], 0, MAX_AGE_SECS, now_secs());
 }
 
 /// Unified diff and `--stat` between two commit-ish (snapshots, HEAD). Color off, no renames
@@ -396,13 +429,53 @@ mod tests {
         git(&dir, None, &["update-ref", &format!("{LEGACY_REF_NS}{b}"), &b]).unwrap();
         git(&dir, None, &["update-ref", &format!("{REF_NS}{c}"), &c]).unwrap();
         git(&dir, None, &["update-ref", "-d", &format!("{LEGACY_REF_NS}{old}")]).unwrap();
-        prune(&dir, 2);
+        // all three are older than 30 days: only the count protects them
+        prune_refs(&dir, &[REF_NS, LEGACY_REF_NS], 2, MAX_AGE_SECS, 1_000_000_000);
         let left = refs(&dir);
         assert_eq!(left.len(), 2, "{left:?}");
         assert!(left.contains(&format!("{LEGACY_REF_NS}{b}")), "legacy ref within the limit is kept: {left:?}");
         assert!(left.contains(&format!("{REF_NS}{c}")));
         // a legacy snapshot still held by its ref restores after the prune
         restore(&dir, &b).unwrap();
+    }
+
+    #[test]
+    fn pruning_never_deletes_a_snapshot_younger_than_the_age_limit() {
+        let dir = repo("age");
+        let day = 24 * 3600;
+        let now = 100 * day;
+        let ids: Vec<String> = (0..4).map(|i| dated_snapshot(&dir, &format!("s{i}"), now - (i + 1) * 10 * day)).collect();
+        // ages 10, 20, 30 and 40 days; keep 1
+        for id in &ids {
+            git(&dir, None, &["update-ref", &format!("{REF_NS}{id}"), id]).unwrap();
+        }
+        prune_refs(&dir, &[REF_NS, LEGACY_REF_NS], 1, 30 * day, now);
+        let left = refs(&dir);
+        // 10 d (newest, kept) and 20 d (younger than 30 d) stay; 30 d and 40 d go
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert!(left.contains(&format!("{REF_NS}{}", ids[0])) && left.contains(&format!("{REF_NS}{}", ids[1])));
+    }
+
+    #[test]
+    fn a_draft_stays_recoverable_after_pruning_and_gc() {
+        let dir = repo("draft-keep");
+        let start = take(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "draft\n").unwrap();
+        let end = take(&dir).unwrap();
+        keep_draft(&dir, &start, &end);
+        // the ordinary snapshot refs go away (what a prune does), then git gc
+        for id in [&start, &end] {
+            git(&dir, None, &["update-ref", "-d", &format!("{REF_NS}{id}")]).unwrap();
+        }
+        git(&dir, None, &["reflog", "expire", "--expire=now", "--all"]).unwrap();
+        git(&dir, None, &["gc", "-q", "--prune=now"]).unwrap();
+        git(&dir, None, &["restore", "--source", &end, "--worktree", "--", "a.txt"]).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "draft\n");
+        // a draft older than the limit is dropped by age, a young one never
+        prune_refs(&dir, &[DRAFT_NS], 0, MAX_AGE_SECS, now_secs());
+        assert_eq!(git(&dir, None, &["for-each-ref", DRAFT_NS]).unwrap().lines().count(), 2);
+        prune_refs(&dir, &[DRAFT_NS], 0, MAX_AGE_SECS, now_secs() + 31 * 24 * 3600);
+        assert!(git(&dir, None, &["for-each-ref", DRAFT_NS]).unwrap().is_empty());
     }
 
     #[test]

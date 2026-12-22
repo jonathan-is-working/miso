@@ -528,6 +528,7 @@ impl Chat {
                 std::thread::spawn(move || {
                     // the tree before and after, so that /redo can bring the draft back
                     let before = snapshot::take(&cwd).ok();
+                    snapshot::keep_draft(&cwd, &start, &end);
                     let r = snapshot::restore_turn(&cwd, &start, &end, false).map(|undone| {
                         let after = snapshot::take(&cwd).ok();
                         RestoreDone { undone, redo: before.zip(after) }
