@@ -46,6 +46,10 @@ _A local-first Rust router and terminal UI that picks, runs, and supervises your
 - **Automatic model routing** - Picks the right agent and model for each prompt based on your live remaining quotas.
 - **Agent picker** - A new conversation starts with a panel: Auto, or one installed agent and its model, with quota left. Your last choice is preselected, `/agent` reopens it, `chat.picker = false` turns it off.
 - **Git worktree per conversation** - `chat.worktree = "ask"` or `"always"` (or `miso --worktree`) runs a new conversation on its own branch `miso/<id>` in a worktree under the state folder, so your tree stays untouched. `/worktree` shows its diff, `/worktree merge [--commit]` merges it into the main tree (only if clean, conflicts are aborted), `/worktree remove [--force]` deletes it, `/worktree path` prints it. Nothing is deleted automatically, and `--resume` reopens the conversation in its worktree.
+- **Fusion routing (default)** - Routes by capability first: each request gets the cheapest agent class (`fast`, `balanced`, `frontier`, set per profile) that fits it, and the agent already holding the conversation is kept when it is capable. `miso route` and `/why` say why. `routing.mode = "eco"` (or `--eco`, `/eco`) brings back the quota-saving routing: one pass, the cheapest capable configuration.
+- **Review tiers** - `standard` (default) is a single pass. `high` and `max` review a turn that wrote files, with **read-only verified reviewers**: a *cascade* (a judge from another agent reads the diff, then a stronger agent takes over or the main revises) or a *critique* (critics from other model families, in parallel, whose findings are merged). Reviewers run in read-only mode and Miso snapshots the tree around them: if one writes anyway, its changes are undone and flagged. A rejected draft is put back; `/undo` reverts the whole reviewed turn. At `max`, a high-risk text answer is critiqued too. **Cost:** each review is extra passes, so more quota and more time on the turns that get one (`routing.review_min_lines` and `routing.max_passes` bound it, and `routing.learn` skips reviews a judge nearly always accepts). Switch with `/tier`, `/eco`, `/fusion` or `Ctrl-F`.
+- **Agent health and failover** - An agent that hits a rate limit, a login failure, a crash or a timeout is kept out of routing for a while; `miso route` and `miso doctor` list the ones cooling down. A failed turn is re-run on another agent when nothing was written.
+- **Local learning, no telemetry** - `miso stats` shows, from your own history only, how each profile and review pattern performed.
 - **Seamless handoffs** - Keeps your active session going and carries context over whenever you switch agents.
 - **Rich terminal chat** - Live Markdown, colored diffs, approval prompts, `/undo` snapshots, and vim keybindings.
 - **Live quota dashboard** - Track usage across Claude, Codex, and Antigravity locally without sharing credentials.
@@ -71,6 +75,8 @@ Configuration lookup order: `--config <file>` → `$MISO_CONFIG` (the older `$SR
 
 Permission levels (`chat.permissions`: `read`, `edits`, `auto`, `all`) are enforced by each CLI, and each CLI supports only some of them (claude: all four; codex and agy: `read`, `edits`, `all`). A level an agent lacks runs as the nearest stricter one it has. If it only has looser ones, it runs as the nearest looser one and Miso warns (chat notice, `miso route`). Set `chat.strict_permissions = true` to stop routing to such an agent instead; `miso route` gives the reason. `miso doctor` prints the agent by level table (native, stricter, looser).
 
+Project folders: agents keep their working files in `.miso/` (hidden, git-ignored; `chat.work_dir` changes it). A project that already has `.sr/` and no `.miso/` keeps using `.sr/`. Prompt commands are read from `.miso/commands/` then `.sr/commands/`. `MISO_CONFIG` and `MISO_STATE_DIR` choose the configuration file and the state folder (the former `SR_CONFIG` and `SR_STATE_DIR` still work).
+
 Obvious routes are resolved locally, without a selector call. Each `[[rule]]` has `contains` (case-insensitive substrings, any of them) and a `profile`; rules are checked in order and the first admissible match wins. Otherwise, if exactly one agent has at least `avoid_below_pct` (default 20) percent quota left, it is chosen. Anything else goes to the selector. `miso route` shows the reason of each decision.
 
 ---
@@ -86,9 +92,10 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 | `miso sessions [--all \| --list]` | Browse or list saved conversations across projects |
 | `miso embed` | Route once, then run the selected native CLI inside an embedded terminal |
 | `miso dash [--once] [--no-live]` | Open the interactive TUI dashboard (or print a text snapshot with `--once`) |
-| `miso run "<prompt>"` | Headless run with automatic routing (`--profile` or `--agent/--model/--effort` to override). With `--tier high\|max` the change is reviewed like in the chat (see [Headless and CI](#headless-and-ci)) |
+| `miso --tier <standard\|high\|max\|eco>` · `miso --eco` | Start the conversation at that routing tier for this invocation, whatever `[routing]` says |
+| `miso run "<prompt>"` | Headless run with automatic routing (`--profile` or `--agent/--model/--effort` to override). With `--tier high\|max` the change is reviewed like in the chat, and `--output-format json` / `--usage-output-file` give a machine-readable result (see [Headless and CI](#headless-and-ci)) |
 | `miso continue "<prompt>"` | Continue the current project's task natively with zero selector calls |
-| `miso route "<prompt>"` | Preview routing decision and quota checks without launching an agent (also lists agents cooling down) |
+| `miso route [--tier T \| --eco] "<prompt>"` | Preview routing decision and quota checks without launching an agent (also lists agents cooling down). With a review tier it also shows the review the prompt would get: pattern and roles |
 | `miso models [--refresh]` | List native models and supported reasoning efforts across all CLIs |
 | `miso profiles` · `miso doctor` | Inspect configured profiles and verify installed CLIs and selector; clears an agent held out for a login failure once its login check passes |
 | `miso status` · `miso history` | Inspect the current project's task state and recent runs |
@@ -97,7 +104,32 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 
 An agent that hits a rate limit, a login failure or crashes is kept out of the routing for a while (`health.json` in the state directory, next to `tasks.json`). In the chat, if it fails before touching any file, the same message is re-run once on another agent; if files changed, miso leaves them and offers `/retry` (puts the failed attempt's files back, keeps your own edits, then re-routes). `miso run` does the same failover only when the agent called no tool.
 
-Inside `miso`, type `/help` for slash commands (`/agent`, `/worktree`, `/model`, `/lock`, `/usage`, `/review`, `/undo`, `/retry`, `/context`, `/compact`, `/theme`, `/companion`, `/vim`), `@` for fuzzy file completion, `$` for skills, `!` for inline shell commands, `Shift-Tab` to cycle permission modes, `Ctrl-S` for sessions, `Ctrl-D` for the dashboard, and `Ctrl-O` to jump into the active agent's native TUI.
+### Fusion tiers in the chat
+
+| Tier | Passes | Use it for |
+| :--- | :--- | :--- |
+| `eco` | One, on the cheapest capable configuration | Saving quota; the behaviour of earlier versions |
+| `standard` (default) | One, on the cheapest sufficient class | Everyday work |
+| `high` | Main on at least a `balanced` class, then a review when the change is worth it (`review_min_lines` written lines, a high-risk request, 3 or more files, or the selector's call) | Changes you want read by another agent |
+| `max` | Main on a `frontier` class, every written change reviewed, plus a critique of high-risk text answers | Risky code (auth, migrations, concurrency, `unsafe`) |
+
+A review is a **cascade** when the main is below the top class (a judge from another agent reads the diff; if it rejects, the draft is put back and a stronger agent takes over) and a **critique** when the main is already top class (critics from other model families read the diff, in parallel by default, and the main revises). Remarks of low severity are shown, not acted on.
+
+The tier shows in the status line (`eco` or `fusion·high`) and above each turn (`◆ fusion·high · cascade · codex-mini → judge claude-sonnet ✓ accept`). A reviewed turn folds its passes into one line each; `Ctrl-T` unfolds them. `/why` shows the tier, the signals read from the request, the plan, every role's choice and verdict, the cost and duration of each pass, and the cooldowns applied.
+
+| Key or command | Effect |
+| :--- | :--- |
+| `/tier [standard\|high\|max\|eco]` · `/fusion` | Pick the tier (no argument opens a panel); `/fusion` is an alias |
+| `/eco` | Toggle between eco and the last fusion tier |
+| `Ctrl-F` | Cycle the tier |
+| `/review [fix\|revert]` | Read-only review of the current changes by agents of other families, merged into one verdict. `fix` applies the issues, `revert` undoes changes a reviewer made by mistake |
+| `/retry` | After an agent failed with files changed: put its files back (yours are kept) and re-route the message |
+| `/why` | Routing details of the last message |
+| `Ctrl-T` | Unfold or fold the review passes of a turn |
+
+Set `chat.notify = true` for a desktop notification when a long or reviewed turn ends, or when an agent asks for an approval.
+
+Inside `miso`, type `/help` for slash commands (`/agent`, `/worktree`, `/model`, `/lock`, `/usage`, `/tier`, `/eco`, `/review`, `/undo`, `/retry`, `/why`, `/context`, `/compact`, `/theme`, `/companion`, `/vim`), `@` for fuzzy file completion, `$` for skills, `!` for inline shell commands, `Shift-Tab` to cycle permission modes, `Ctrl-S` for sessions, `Ctrl-D` for the dashboard, and `Ctrl-O` to jump into the active agent's native TUI.
 
 ### Headless and CI
 
