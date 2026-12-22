@@ -1,5 +1,22 @@
 use super::*;
 
+/// What one agent pass needs: the routed configuration, the finished prompt and how it runs.
+pub(super) struct PassSpec {
+    /// The reply the pass writes into.
+    pub entry: usize,
+    pub decision: Decision,
+    pub prompt: String,
+    pub images: Vec<PathBuf>,
+    /// Runs read-only whatever `/permissions` says (`/review`, `/ask`).
+    pub read_only: bool,
+    /// The permission level this pass runs with.
+    pub permissions: String,
+    /// Native session to resume (None: a fresh one, as for a side question).
+    pub resume: Option<String>,
+    /// Exchanges of the conversation handed over as an excerpt (shown in the reply).
+    pub handed: usize,
+}
+
 impl Chat {
     pub(super) fn on_msg(&mut self, m: Msg, env: &Env) {
         match m {
@@ -229,6 +246,17 @@ impl Chat {
             prompt = with_note(&prompt, &dirs_note(&self.add_dirs), skill.is_some());
             self.dirs_untold[kind as usize] = false;
         }
+        self.undo_note = false;
+        let spec = PassSpec { entry, decision: d, prompt, images, read_only, permissions, resume: sess.map(|s| s.0), handed };
+        self.launch_pass(spec, env);
+    }
+
+    /// Launch one agent pass for `spec.entry` (headless): the part of `start` that does not
+    /// depend on the conversation, reusable for any pass (main, review, aside).
+    pub(super) fn launch_pass(&mut self, spec: PassSpec, env: &Env) {
+        let PassSpec { entry, decision: d, prompt, images, read_only, permissions, resume, handed } = spec;
+        let mut prompt = prompt;
+        let kind = d.profile.agent;
         // images: codex and claude get the pictures, the others their paths
         let caps = adapters::for_profile(&env.cfg, &d.profile).capabilities();
         let acp = kind == AgentKind::Acp;
@@ -237,8 +265,6 @@ impl Chat {
             let list: Vec<String> = images.iter().map(|p| p.display().to_string()).collect();
             prompt = format!("{prompt}\n\nAttached images (read these files): {}", list.join(", "));
         }
-        let resume = sess.map(|s| s.0);
-
         let mut profile = d.profile.clone();
         // codex through app-server: sandbox and approvals are set on its thread (codex_app)
         let app = caps.app_server && env.cfg.chat.codex_app_server;
@@ -363,7 +389,6 @@ impl Chat {
         } else {
             cmd.spawn()
         };
-        self.undo_note = false;
         let rep = self.reply_mut(entry).expect("turn");
         rep.handed = handed;
         rep.asked = asked;
