@@ -372,8 +372,7 @@ fn truncate(s: &str, max: usize) -> String {
 /// Ask one installed agent CLI (its own login, no API key) in print mode: no tools, no
 /// saved session, neutral cwd (temp dir), prompt on stdin when the CLI supports it.
 pub fn call_cli(exe: &std::path::Path, a: &SelectorAgent, timeout_secs: u64, system: &str, user: &str) -> Result<LlmReply, String> {
-    use std::io::{Read, Write};
-    use std::process::{Command, Stdio};
+    use std::process::Command;
     let mut cmd = Command::new(exe);
     let mut stdin_text = None;
     match a.agent {
@@ -411,38 +410,17 @@ pub fn call_cli(exe: &std::path::Path, a: &SelectorAgent, timeout_secs: u64, sys
         }
         AgentKind::Acp => return Err("an ACP agent cannot be the selector".into()),
     }
-    let mut child = cmd
-        .current_dir(std::env::temp_dir())
-        .stdin(if stdin_text.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    cmd.current_dir(std::env::temp_dir());
+    let o = crate::proc::run_with_timeout(&mut cmd, stdin_text.as_deref(), Duration::from_secs(timeout_secs))
         .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
-    if let (Some(t), Some(mut w)) = (stdin_text, child.stdin.take()) {
-        let _ = w.write_all(t.as_bytes());
+    if o.timed_out {
+        return Err(format!("timed out after {timeout_secs} s"));
     }
-    let mut out = child.stdout.take().expect("piped");
-    let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = out.read_to_string(&mut s);
-        s
-    });
-    let start = std::time::Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break st,
-            Ok(None) if start.elapsed() < Duration::from_secs(timeout_secs) => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("timed out after {timeout_secs} s"));
-            }
-        }
-    };
-    let out = reader.join().unwrap_or_default();
-    if !status.success() {
-        return Err(format!("exit code {}", status.code().unwrap_or(-1)));
+    if !o.success() {
+        let why = clean(o.stderr.lines().last().unwrap_or(""), 120);
+        return Err(if why.is_empty() { format!("exit code {}", o.code()) } else { format!("exit code {}: {why}", o.code()) });
     }
+    let out = o.stdout;
     parse_cli_reply(a.agent, &out)
 }
 

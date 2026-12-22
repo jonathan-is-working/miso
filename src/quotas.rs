@@ -13,7 +13,7 @@ use crate::sessions::{now, LimitSnapshot};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Window {
@@ -77,34 +77,16 @@ impl AgentQuota {
 /// Run a read-only CLI command with a timeout, from a neutral cwd (temp dir) so it does
 /// not touch the user's project history.
 fn run(exe: &Path, args: &[&str], secs: u64) -> Result<String, String> {
-    let mut child = Command::new(exe)
-        .args(args)
-        .current_dir(std::env::temp_dir())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let mut stdout = child.stdout.take().expect("piped");
-    let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
-    });
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(st)) => {
-                let out = reader.join().unwrap_or_default();
-                return if st.success() { Ok(out) } else { Err(format!("exit {}", st.code().unwrap_or(-1))) };
-            }
-            Ok(None) if start.elapsed() < Duration::from_secs(secs) => std::thread::sleep(Duration::from_millis(100)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("timeout {secs}s"));
-            }
-        }
+    let mut cmd = Command::new(exe);
+    cmd.args(args).current_dir(std::env::temp_dir());
+    let o = crate::proc::run_with_timeout(&mut cmd, None, Duration::from_secs(secs)).map_err(|e| e.to_string())?;
+    if o.timed_out {
+        return Err(format!("timeout {secs}s"));
+    }
+    if o.success() {
+        Ok(o.stdout)
+    } else {
+        Err(format!("exit {}", o.code()))
     }
 }
 
@@ -396,7 +378,7 @@ fn codex_app_server(exe: &Path, timeout: Duration) -> Result<AgentQuota, String>
 /// One read-only JSON-RPC call to `codex app-server` (initialize, then `method`); returns its result.
 pub fn codex_rpc(exe: &Path, method: &str, timeout: Duration) -> Result<serde_json::Value, String> {
     use std::io::{BufRead, Write};
-    use std::process::{Command, Stdio};
+    use std::process::Command;
     let mut child = Command::new(exe)
         .arg("app-server")
         .current_dir(std::env::temp_dir())

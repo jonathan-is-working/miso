@@ -6,6 +6,7 @@ mod context;
 mod dashboard;
 mod interactive;
 mod limits;
+mod proc;
 mod quotas;
 mod registry;
 mod selector;
@@ -899,22 +900,10 @@ fn print_status(st: &Style, t: &sessions::Task, cfg: Option<&Config>) {
 
 /// Run a short diagnostic command with a timeout; returns (success, stdout).
 fn probe(exe: &Path, args: &[&str], secs: u64) -> Option<(bool, String)> {
-    use std::process::{Command, Stdio};
-    let mut child = Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
-    let start = std::time::Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed().as_secs() < secs => std::thread::sleep(std::time::Duration::from_millis(100)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-    let o = child.wait_with_output().ok()?;
-    Some((o.status.success(), String::from_utf8_lossy(&o.stdout).to_string()))
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(args);
+    let o = proc::run_with_timeout(&mut cmd, None, std::time::Duration::from_secs(secs)).ok()?;
+    (!o.timed_out).then(|| (o.success(), o.stdout))
 }
 
 /// The `[[acp]]` agents: executable, and what the agent says about itself (`initialize` and
