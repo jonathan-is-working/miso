@@ -436,7 +436,7 @@ pub(super) fn status_text(c: &Chat, env: &Env, items: &[String]) -> (String, Str
                 (Some((a, m)), None) => format!("locked {}", family_label(*a, m.as_deref())),
                 (None, None) => "auto".into(),
             }),
-            "mode" => Some(mode_label(&c.permissions).to_string()),
+            "mode" => Some(format!("{} · {}", mode_label(&c.permissions), c.tier.label())),
             "dirs" => (!c.add_dirs.is_empty()).then(|| format!("+{} dir", c.add_dirs.len())),
             "context" => c
                 .entries
@@ -471,7 +471,7 @@ pub(super) fn status_text(c: &Chat, env: &Env, items: &[String]) -> (String, Str
                 (n > 0).then(|| format!("{} tokens", tokens(n)))
             }
             "hints" => {
-                right = "/help · Shift-Tab mode · Ctrl-R search ".into();
+                right = "/help · Shift-Tab mode · Ctrl-F tier · Ctrl-R search ".into();
                 None
             }
             _ => None,

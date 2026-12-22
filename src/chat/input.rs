@@ -228,6 +228,7 @@ impl Chat {
                 }
             }
             KeyCode::PageUp => self.open_history(self.term_h.saturating_sub(3) as usize),
+            KeyCode::Char('f') if ctrl => self.cycle_tier(),
             KeyCode::Char('o') if ctrl => return self.guard_idle(Act::Native, "open the native TUI"),
             KeyCode::Char('d') if ctrl => return self.guard_idle(Act::Dashboard, "open the dashboard"),
             KeyCode::Char('s') if ctrl => return self.guard_idle(Act::Sessions, "open the sessions"),
@@ -362,6 +363,12 @@ impl Chat {
             false,
         ));
         self.images.push(p);
+    }
+
+    /// Ctrl-F: standard → high → max → eco → standard.
+    pub(super) fn cycle_tier(&mut self) {
+        self.set_tier(self.tier.next());
+        self.flash = Some((format!("routing: {}", self.tier.label()), self.tier.is_eco()));
     }
 
     /// Shift-Tab: all → plan (read-only) → edits → auto → all.
