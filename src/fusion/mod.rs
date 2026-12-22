@@ -1,5 +1,6 @@
 //! Fusion routing: modes, tiers and the shape of a turn. Pure types, no I/O.
 
+pub mod health;
 pub mod policy;
 pub mod signals;
 
