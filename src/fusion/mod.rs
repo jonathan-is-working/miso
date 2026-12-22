@@ -5,6 +5,7 @@ pub mod failure;
 pub mod health;
 pub mod policy;
 pub mod prompts;
+pub mod roles;
 pub mod signals;
 pub mod verdict;
 

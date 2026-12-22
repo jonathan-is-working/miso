@@ -715,29 +715,7 @@ impl Chat {
             "retry" => return self.guard_idle_then(env, |c, env| c.retry(env), "retry"),
             "undo" => return self.guard_idle_then(env, |c, env| c.undo(env, arg.trim() == "all"), "undo"),
             "redo" => return self.guard_idle_then(env, Self::redo_last, "redo"),
-            "review" => {
-                if snapshot::root(&self.cwd(env)).is_none() {
-                    self.info(vec![Line::styled("  /review needs a git repository", Style::default().fg(th::due()))]);
-                    return Act::None;
-                }
-                // a second opinion: another agent than the last one that wrote
-                let writer = self.entries.iter().rev().find_map(|e| match e {
-                    Entry::Turn { reply, .. } if !reply.read_only && reply.state == State::Done => reply.decision.as_ref().map(|d| d.profile.agent),
-                    _ => None,
-                });
-                let others: Vec<AgentKind> = [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity].into_iter().filter(|a| Some(*a) != writer).collect();
-                self.oneshot = Some(OneShot { agents: others, read_only: true, aside: false, hint: "code review: prefer a strong reasoning model" });
-                let focus = if arg.is_empty() { String::new() } else { format!(" Focus on: {arg}.") };
-                self.send(
-                    env,
-                    format!(
-                        "Review the uncommitted changes of this repository (run `git status` and `git diff`, and read the untracked files).{focus} \
-Report bugs, risks, missing tests and needless complexity, most severe first, each with file:line and a concrete fix. \
-Do not modify any file."
-                    ),
-                    None,
-                );
-            }
+            "review" => return self.guard_idle_then(env, |c, env| c.review_cmd(arg, env), "review"),
             "ask" => {
                 if arg.is_empty() {
                     self.info(vec![Line::styled("  /ask <question> — a quick side question, kept out of the conversation", dim())]);

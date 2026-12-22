@@ -284,6 +284,12 @@ impl Chat {
         while reply.committed < reply.parts.len() {
             let i = reply.committed;
             let end = segment_end(&reply.parts, i, full);
+            // a review pass answers in JSON: its verdict is shown formatted, not as it streams
+            if reply.review && matches!(&reply.parts[i..end], [Part::Text(_)]) {
+                reply.committed = end;
+                reply.text_lines = 0;
+                continue;
+            }
             let seg = &reply.parts[i..end];
             let last = end == reply.parts.len();
             if last && running {

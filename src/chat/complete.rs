@@ -56,7 +56,11 @@ pub const COMMANDS: &[Command] = &[
         args: "",
         help: "after an agent failed (rate limit, login, crash): put its files back, then run the message on another agent",
     },
-    Command { name: "review", args: "[focus]", help: "review the uncommitted changes, by another agent than the one that wrote them" },
+    Command {
+        name: "review",
+        args: "[fix] [focus]",
+        help: "independent review of the last change by other agents (read-only, verdicts merged); fix: then apply the issues",
+    },
     Command { name: "ask", args: "<question>", help: "side question: quick answer from a cheap agent, kept out of the conversation" },
     Command { name: "context", args: "", help: "how full each agent's context window is" },
     Command { name: "compact", args: "[focus]", help: "summarize the last agent's session to free its context (claude, codex)" },

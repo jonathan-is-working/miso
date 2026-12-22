@@ -239,6 +239,7 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
         route_ctx: None,
         pending_failure: None,
         retry_offer: None,
+        chain: None,
         failover_notice: None,
         title: None,
         add_dirs: vec![],

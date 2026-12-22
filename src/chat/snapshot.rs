@@ -89,6 +89,24 @@ fn prune(root: &Path) {
     }
 }
 
+/// Unified diff and `--stat` between two commit-ish (snapshots, HEAD). Color off, no renames
+/// heuristics, binary files summarised.
+pub fn diff(cwd: &Path, from: &str, to: &str) -> Result<(String, String), String> {
+    let root = root(cwd).ok_or("not a git repository")?;
+    let d = git(&root, None, &["diff", "--no-color", "--no-ext-diff", "--no-renames", from, to])?;
+    let st = git(&root, None, &["diff", "--no-color", "--stat", "--no-renames", from, to])?;
+    Ok((d, st))
+}
+
+/// The working tree (tracked and untracked files, `.gitignore` respected) against HEAD.
+pub fn diff_worktree(cwd: &Path) -> Result<(String, String), String> {
+    let root = root(cwd).ok_or("not a git repository")?;
+    let now = take(cwd)?;
+    // a repository without commit: compared with the empty tree
+    let head = git(&root, None, &["rev-parse", "--verify", "-q", "HEAD"]).unwrap_or_else(|_| EMPTY_TREE.to_string());
+    diff(cwd, &head, &now)
+}
+
 /// Files that differ between snapshot `snap` and the working tree: (status, path), status
 /// being A (created since), D (deleted since) or M (modified).
 pub fn changed(cwd: &Path, snap: &str) -> Result<Vec<(char, String)>, String> {

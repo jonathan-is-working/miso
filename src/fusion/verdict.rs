@@ -1,8 +1,6 @@
 //! Structured review verdicts: parsing what a reviewer agent answered, and merging the
 //! verdicts of several reviewers. Pure, no I/O.
 
-#![allow(dead_code)] // consumed by /review (E5) and the orchestrator (lots F, G)
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;

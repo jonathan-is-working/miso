@@ -192,7 +192,6 @@ pub const REVIEW: &str = "review";
 
 /// Whether the profile can run a verified read-only review pass: the CLI agents always can; an
 /// ACP agent only when its `[[acp]]` entry maps `read` to a session mode.
-#[allow(dead_code)] // used by /review (E5)
 pub fn review_capable(cfg: &Config, p: &Profile) -> bool {
     match p.agent {
         AgentKind::Acp => p.acp.as_deref().and_then(|n| cfg.acp_agent(n)).is_some_and(|a| a.modes.contains_key("read")),

@@ -713,6 +713,8 @@ impl Chat {
         if let Some(f) = failure {
             self.failover_check(entry, f, env);
         }
+        // the next pass of a multi-pass command (/review), when one is queued
+        self.pass_ended(entry, env);
         // tell the user, when they are elsewhere
         if state != State::Interrupted && (self.focused == Some(false) || (self.focused.is_none() && took > Duration::from_secs(30))) {
             extras::notify("miso", &format!("{} {ended} ({})", companion::short(kind), secs(took)));

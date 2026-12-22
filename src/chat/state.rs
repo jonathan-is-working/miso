@@ -396,6 +396,8 @@ pub(super) struct Chat {
     pub(super) route_ctx: Option<RouteCtx>,
     /// The failure of the turn whose working tree is being compared (failover decision).
     pub(super) pending_failure: Option<(usize, crate::fusion::failure::Failure)>,
+    /// Passes still to run after the one running: `/review` today, the fusion orchestrator later.
+    pub(super) chain: Option<super::review::Chain>,
     /// A failed turn `/retry` applies to.
     pub(super) retry_offer: Option<(usize, String)>,
     /// Shown when the re-routing of a failed turn answers: "claude failed (rate limit)".

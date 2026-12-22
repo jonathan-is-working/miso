@@ -1,6 +1,6 @@
 //! Prompts of the review roles (judge, critic, revise, escalate), as plain strings.
 
-#![allow(dead_code)] // consumed by /review (E5) and the orchestrator (lots F, G)
+#![allow(dead_code)] // judge, escalate and answer_critic wait for lots F and G
 
 use super::verdict::Issue;
 
