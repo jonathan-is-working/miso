@@ -56,6 +56,25 @@ pub(super) struct FusionRun {
     main_entry: usize,
     /// The rejected draft was put back (`/redo` restores it).
     pub(super) draft_put_back: bool,
+    /// Critics of a fan-out whose outcome the orchestrator has yet to be told (0: none running
+    /// together). It answers each outcome with the launch of the next critic, which a fan-out
+    /// already did: those answers are dropped (see `swallow_fan_step`).
+    pub(super) fan_left: usize,
+}
+
+/// A fan-out ran every critic at once: the orchestrator, told the outcomes one after the other,
+/// answers each but the last with "launch the next critic", already done. True for those answers.
+pub(super) fn swallow_fan_step(fan_left: &mut usize, step: &Step) -> bool {
+    if *fan_left == 0 {
+        return false;
+    }
+    *fan_left -= 1;
+    if *fan_left > 0 && matches!(step, Step::Launch(Launch::Critic(_))) {
+        return true;
+    }
+    // anything else (the review ended early) or the last critic: the answer stands
+    *fan_left = 0;
+    false
 }
 
 /// What the restore worker did, with the snapshots `/redo` needs to undo it.
@@ -221,6 +240,7 @@ impl Chat {
             check_failed: false,
             main_entry: entry,
             draft_put_back: false,
+            fan_left: 0,
         };
         self.info(vec![Line::styled(format!("  ◆ {note}"), dim_)]);
         self.chain = Some(Chain { id: Some(id), pending: VecDeque::new(), follow: Follow::Fusion(Box::new(run)), current: None });
@@ -236,6 +256,21 @@ impl Chat {
     /// Carry out what the orchestrator asked. True: a pass was queued, launch it.
     pub(super) fn fusion_apply(&mut self, step: Step, env: &Env) -> bool {
         match step {
+            // several critics read at once (routing.parallel_critics): all are queued as one group
+            Step::Launch(Launch::Critic(0)) if env.cfg.routing.parallel_critics && self.fusion_critics() > 1 => {
+                let n = self.fusion_critics();
+                let plans: Vec<PassPlan> = (0..n).filter_map(|i| self.fusion_plan_pass(Launch::Critic(i), env)).collect();
+                if plans.len() != n {
+                    self.chain = None;
+                    self.info(vec![Line::styled("  ◆ review stopped: no profile for a critic", dim())]);
+                    return false;
+                }
+                if let Some(Chain { follow: Follow::Fusion(run), pending, .. }) = self.chain.as_mut() {
+                    run.fan_left = n;
+                    pending.extend(plans.into_iter().map(|p| PassPlan { parallel: true, ..p }));
+                }
+                true
+            }
             Step::Launch(l) => match self.fusion_plan_pass(l, env) {
                 Some(plan) => {
                     if let Some(c) = self.chain.as_mut() {
@@ -272,6 +307,13 @@ impl Chat {
                 self.fusion_done(out);
                 false
             }
+        }
+    }
+
+    fn fusion_critics(&self) -> usize {
+        match self.chain.as_ref() {
+            Some(Chain { follow: Follow::Fusion(run), .. }) => run.roster.critics.len(),
+            _ => 0,
         }
     }
 
@@ -360,6 +402,7 @@ impl Chat {
             resume_session: false,
             snap: false,
             handed: 0,
+            parallel: false,
         };
         match l {
             Launch::Judge => {
@@ -387,6 +430,7 @@ impl Chat {
                     resume_session: true,
                     snap: true,
                     handed: 0,
+                    parallel: false,
                 })
             }
             Launch::Escalate { issues, rejected } => {
@@ -417,6 +461,7 @@ impl Chat {
                     resume_session: same,
                     snap: true,
                     handed,
+                    parallel: false,
                 })
             }
         }
@@ -463,7 +508,15 @@ impl Chat {
         };
         let out = PassOutcome { who, verdict, wrote, failed };
         let step = match self.chain.as_mut() {
-            Some(Chain { follow: Follow::Fusion(run), .. }) => run.orch.on_pass_end(role, out),
+            Some(Chain { follow: Follow::Fusion(run), .. }) => {
+                let step = run.orch.on_pass_end(role, out);
+                if swallow_fan_step(&mut run.fan_left, &step) {
+                    // the critics all ran together: the next one is already done
+                    self.persist(env);
+                    return false;
+                }
+                step
+            }
             _ => return false,
         };
         self.persist(env);
@@ -486,6 +539,24 @@ mod tests {
         let r = plan_turn(&cfg, &dir, Tier::High, "fix it", &decision, "abc", None, None);
         assert_eq!(r.err().as_deref(), Some("no end-of-turn snapshot"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fan_out_swallows_the_launches_it_already_did_and_keeps_the_last_answer() {
+        let next = Step::Launch(Launch::Critic(1));
+        let done = Step::Done(Outcome::default());
+        let mut left = 3;
+        assert!(swallow_fan_step(&mut left, &next));
+        assert!(swallow_fan_step(&mut left, &Step::Launch(Launch::Critic(2))));
+        // the third and last outcome: whatever the orchestrator answers stands
+        assert!(!swallow_fan_step(&mut left, &done));
+        assert_eq!(left, 0);
+        // no fan-out running: nothing is swallowed
+        assert!(!swallow_fan_step(&mut left, &next));
+        // an early end in the middle of a fan-out is not swallowed either, and ends the fan-out
+        let mut left = 3;
+        assert!(!swallow_fan_step(&mut left, &done));
+        assert_eq!(left, 0);
     }
 
     #[test]

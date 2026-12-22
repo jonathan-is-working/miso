@@ -259,6 +259,8 @@ pub(super) struct PassPlan {
     pub snap: bool,
     /// Exchanges of the conversation handed to the agent in the prompt.
     pub handed: usize,
+    /// Runs together with the neighbouring plans that are also `parallel` (several critics at once).
+    pub parallel: bool,
 }
 
 /// The passes of one command and what follows them.
@@ -290,7 +292,7 @@ pub(super) struct ReviewRun {
     /// The Revise pass is the one running.
     revising: bool,
     /// An end check of a critic failed: the tree is of unknown state, `fix` is blocked.
-    check_failed: bool,
+    pub(super) check_failed: bool,
 }
 
 /// Everything `/review` shows about a verdict, as plain strings (the first is the header).
@@ -516,6 +518,7 @@ impl Chat {
                 resume_session: false,
                 snap: false,
                 handed: 0,
+                parallel: env.cfg.routing.parallel_critics,
             })
             .collect();
         let run = ReviewRun {
@@ -545,6 +548,23 @@ impl Chat {
                 }
                 return;
             };
+            // neighbouring parallel plans (the critics) run at once
+            let mut group = vec![];
+            if plan.parallel {
+                while self.chain.as_ref().is_some_and(|c| c.pending.front().is_some_and(|p| p.parallel)) {
+                    if let Some(p) = self.chain.as_mut().and_then(|c| c.pending.pop_front()) {
+                        group.push(p);
+                    }
+                }
+            }
+            if !group.is_empty() {
+                group.insert(0, plan);
+                let first = self.prepare_fanout(group, env);
+                if let Some(c) = self.chain.as_mut() {
+                    c.current = Some(first);
+                }
+                return;
+            }
             let entry = self.prepare_plan(plan, env);
             if let Some(c) = self.chain.as_mut() {
                 c.current = Some(entry);
@@ -555,7 +575,49 @@ impl Chat {
 
     /// Create the entry of a pass and take its snapshots off the UI thread.
     fn prepare_plan(&mut self, plan: PassPlan, env: &Env) -> usize {
-        let PassPlan { label, decision, prompt, read_only, permissions, aside, guard, resume_session, snap, handed, role } = plan;
+        let (guard, snap) = (plan.guard, plan.snap);
+        let (entry, spec) = self.pass_entry(plan, true);
+        self.gen += 1;
+        let gen = self.gen;
+        self.prepared = Some((gen, spec));
+        self.phase = Phase::Guard { gen };
+        let (cwd, tx) = (self.cwd(env), self.tx.clone());
+        std::thread::spawn(move || {
+            let before = guard.then(|| snapshot::take(&cwd));
+            let snap = snap.then(|| snapshot::take(&cwd).ok()).flatten();
+            let _ = tx.send(Msg::PassReady(gen, entry, before, snap));
+        });
+        entry
+    }
+
+    /// Several critics at once: their entries are created now, one guard snapshot is taken for
+    /// all of them (off the UI thread), and they start together (`Msg::FanReady`).
+    fn prepare_fanout(&mut self, plans: Vec<PassPlan>, env: &Env) -> usize {
+        let names: Vec<String> = plans.iter().map(|p| p.decision.profile.id.clone()).collect();
+        self.info(vec![Line::styled(format!("  ◇ {} critics read in parallel: {}", plans.len(), names.join(", ")), dim())]);
+        let mut entries = vec![];
+        let mut specs = vec![];
+        for plan in plans {
+            let (entry, spec) = self.pass_entry(plan, false);
+            entries.push(entry);
+            specs.push(spec);
+        }
+        self.gen += 1;
+        let gen = self.gen;
+        self.prepared_fan = Some((gen, specs));
+        self.phase = Phase::Guard { gen };
+        let (cwd, tx, list) = (self.cwd(env), self.tx.clone(), entries.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::FanReady(gen, list, snapshot::take(&cwd)));
+        });
+        entries[0]
+    }
+
+    /// The entry of a pass and the spec to launch it with. `label_now`: the label goes to the
+    /// scrollback at once (not for the critics of a fan-out, written out together at the end).
+    fn pass_entry(&mut self, plan: PassPlan, label_now: bool) -> (usize, PassSpec) {
+        let PassPlan { label, decision, prompt, read_only, permissions, aside, guard, resume_session, snap: _, handed, role, parallel: _ } =
+            plan;
         let mut reply = Reply::new();
         reply.decision = Some(decision.clone());
         reply.aside = aside;
@@ -569,9 +631,8 @@ impl Chat {
         };
         self.entries.push(Entry::Turn { user: label.clone(), skill: None, reply });
         let entry = self.entries.len() - 1;
-        self.gen += 1;
-        let gen = self.gen;
-        if aside || label.starts_with('◆') || label.starts_with('◇') {
+        if !label_now {
+        } else if aside || label.starts_with('◆') || label.starts_with('◇') {
             self.emit(vec![Line::raw(""), Line::styled(format!("  {label}"), dim())]);
         } else {
             let w = self.w();
@@ -584,15 +645,7 @@ impl Chat {
             None
         };
         let spec = PassSpec { entry, decision, prompt, images: vec![], read_only, permissions, resume, handed, aside, guard: None };
-        self.prepared = Some((gen, spec));
-        self.phase = Phase::Guard { gen };
-        let (cwd, tx) = (self.cwd(env), self.tx.clone());
-        std::thread::spawn(move || {
-            let before = guard.then(|| snapshot::take(&cwd));
-            let snap = snap.then(|| snapshot::take(&cwd).ok()).flatten();
-            let _ = tx.send(Msg::PassReady(gen, entry, before, snap));
-        });
-        entry
+        (entry, spec)
     }
 
     /// The end check of review pass `entry` came back: tell the user what it found.
@@ -685,7 +738,7 @@ impl Chat {
     }
 
     /// The follow's bookkeeping for the pass `entry` that ended. False: the chain stops.
-    fn record_result(&mut self, entry: usize, env: &Env) -> bool {
+    pub(super) fn record_result(&mut self, entry: usize, env: &Env) -> bool {
         let Some(Entry::Turn { reply, .. }) = self.entries.get(entry) else {
             self.chain = None;
             return false;
@@ -826,6 +879,7 @@ impl Chat {
             resume_session: true,
             snap: true,
             handed: 0,
+            parallel: false,
         };
         if let Some(c) = self.chain.as_mut() {
             c.pending.push_back(plan);

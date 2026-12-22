@@ -149,6 +149,27 @@ pub(super) fn draw(f: &mut Frame, c: &Chat, env: &Env) {
                     Span::styled(format!("checking the files · {} stop", c.stop_key()), dim()),
                 ]));
             }
+            Phase::Fan(fan) => {
+                // one line per critic while they run: their output is written out whole at the end
+                for m in &fan.book.members {
+                    let Some(Entry::Turn { reply, .. }) = c.entries.get(m.entry) else { continue };
+                    let id = reply.decision.as_ref().map(|d| d.profile.id.clone()).unwrap_or_default();
+                    let n_tools = reply.parts.iter().filter(|p| matches!(p, Part::Tool(_))).count();
+                    let what = match (m.ended, reply.state) {
+                        (true, State::Done) => "done".to_string(),
+                        (true, _) => "stopped".to_string(),
+                        _ if reply.streaming => "writing".to_string(),
+                        _ if n_tools > 0 => format!("reading ({n_tools} action{})", if n_tools > 1 { "s" } else { "" }),
+                        _ => "thinking".to_string(),
+                    };
+                    let mark = if m.ended { "✓".to_string() } else { spin.to_string() };
+                    live_lines.push(Line::from(vec![
+                        Span::styled(format!("{mark} ◇ critic {id}"), Style::default().fg(th::warn())),
+                        Span::styled(format!(" · {what}"), dim()),
+                    ]));
+                }
+                live_lines.push(Line::styled(format!("  {} · {} stop", secs(fan.started.elapsed()), c.stop_key()), dim()));
+            }
             Phase::Info { what, started, .. } => {
                 live_lines.push(Line::from(vec![
                     Span::styled(format!("{spin} "), Style::default().fg(th::warn())),

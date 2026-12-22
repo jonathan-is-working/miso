@@ -21,6 +21,7 @@ mod diff;
 mod draw;
 mod extras;
 mod failover;
+mod fanout;
 mod fusionrun;
 mod history;
 mod input;
@@ -244,6 +245,7 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
         retry_offer: None,
         chain: None,
         prepared: None,
+        prepared_fan: None,
         fusion_wait: None,
         last_guards: vec![],
         failover_notice: None,

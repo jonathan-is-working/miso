@@ -256,6 +256,10 @@ pub(super) enum Msg {
     /// A review pass was checked for writes (and what it wrote put back), or why it could not be:
     /// entry, the snapshot from before the pass, the report.
     Guarded(u64, usize, String, Result<super::review::GuardReport, String>),
+    /// The guard snapshot of a fan-out is taken (or why it failed): the entries of its critics.
+    FanReady(u64, Vec<usize>, Result<String, String>),
+    /// The single end check of a fan-out: the entries, the snapshot from before, the report.
+    FanGuarded(u64, Vec<usize>, String, Result<super::fanout::FanReport, String>),
     /// A finished turn was read (diff, pattern, reviewers) off the UI thread.
     FusionPlanned(u64, usize, Box<Result<super::fusionrun::FusionPlan, String>>),
     /// The rejected draft was put back: the files put back, the files kept (edited since).
@@ -323,6 +327,8 @@ pub(super) enum Phase {
     Guard {
         gen: u64,
     },
+    /// Several read-only critics running at once (see `fanout`).
+    Fan(Box<super::fanout::Fan>),
     /// Waiting for an informational command (e.g. /usage).
     Info {
         gen: u64,
@@ -443,6 +449,8 @@ pub(super) struct Chat {
     pub(super) chain: Option<super::review::Chain>,
     /// The pass waiting for its snapshots (`Phase::Guard`), with the generation it waits for.
     pub(super) prepared: Option<(u64, PassSpec)>,
+    /// The critics of a fan-out waiting for their guard snapshot.
+    pub(super) prepared_fan: Option<(u64, Vec<PassSpec>)>,
     /// A finished turn being read for review (`Phase::Guard`): generation and entry.
     pub(super) fusion_wait: Option<(u64, usize)>,
     /// The end checks of the last `/review` (for `/review revert`).

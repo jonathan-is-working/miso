@@ -1,6 +1,19 @@
 use super::*;
 
 /// What one agent pass needs: the routed configuration, the finished prompt and how it runs.
+/// How a pass's process ended (`Chat::end_job`).
+pub(super) struct Ended {
+    pub entry: usize,
+    pub kind: AgentKind,
+    pub state: State,
+    pub took: Duration,
+    pub failure: Option<crate::fusion::failure::Failure>,
+    /// A guarded pass: the snapshot from before it and its calls.
+    pub guarded: Option<(String, Vec<(String, serde_json::Value)>)>,
+    /// Its calls (a fan-out's end check reads them).
+    pub tools: Vec<(String, serde_json::Value)>,
+}
+
 pub(super) struct PassSpec {
     /// The reply the pass writes into.
     pub entry: usize,
@@ -146,6 +159,21 @@ impl Chat {
                     self.pass_ended(entry, env);
                 }
             }
+            Msg::FanReady(gen, entries, guard) => {
+                if !matches!(self.phase, Phase::Guard { gen: g } if g == gen) {
+                    return;
+                }
+                self.phase = Phase::Idle;
+                let Some((_, specs)) = self.prepared_fan.take().filter(|(g, _)| *g == gen) else { return };
+                self.start_fan(entries, specs, guard, env);
+            }
+            Msg::FanGuarded(gen, entries, before, r) => {
+                if !matches!(self.phase, Phase::Guard { gen: g } if g == gen) {
+                    return;
+                }
+                self.phase = Phase::Idle;
+                self.fan_checked(entries, Some((before, r)), env);
+            }
             Msg::FusionPlanned(gen, entry, r) => {
                 if !matches!(self.phase, Phase::Guard { gen: g } if g == gen) {
                     return;
@@ -221,57 +249,72 @@ impl Chat {
                     self.info(lines);
                 }
             }
-            Msg::Out(gen, line) => match &mut self.phase {
-                Phase::Shell(j) if j.gen == gen => {
-                    j.output.push_str(&line);
-                    j.output.push('\n');
+            Msg::Out(gen, line) => {
+                if let Phase::Shell(j) = &mut self.phase {
+                    if j.gen == gen {
+                        j.output.push_str(&line);
+                        j.output.push('\n');
+                    }
+                    return;
                 }
-                Phase::Running(job) if job.gen == gen => {
-                    job.last_event = Instant::now();
-                    job.stall_warned = false;
-                    let events = if job.app { codex_app::parse_line(&line) } else { adapters::for_agent(job.kind).parse_line(&line) };
-                    let entry = job.entry;
-                    let mut session = None;
-                    for ev in &events {
-                        match ev {
-                            AgentEvent::RateLimits(w) => {
-                                job.limits = w.clone();
-                                crate::limits::invalidate();
+                // a fan-out's critics are told apart by their pass id: they do not stream into the scrollback
+                let fan = matches!(self.phase, Phase::Fan(_));
+                let routed = match &self.phase {
+                    Phase::Fan(f) => f.book.entry_of(gen),
+                    _ => None,
+                };
+                let Some(job) = self.job_mut(gen) else { return };
+                job.last_event = Instant::now();
+                job.stall_warned = false;
+                let events = if job.app { codex_app::parse_line(&line) } else { adapters::for_agent(job.kind).parse_line(&line) };
+                let entry = routed.unwrap_or(job.entry);
+                let mut session = None;
+                for ev in &events {
+                    match ev {
+                        AgentEvent::RateLimits(w) => {
+                            job.limits = w.clone();
+                            crate::limits::invalidate();
+                        }
+                        AgentEvent::Result { ok, detail, .. } => job.result = Some((*ok, detail.clone())),
+                        AgentEvent::Session(id) => session = Some(id.clone()),
+                        _ => {}
+                    }
+                }
+                let root = format!("{}/", self.cwd(env).display());
+                if let Some(rep) = self.reply_mut(entry) {
+                    if rep.session.is_none() {
+                        rep.session = session;
+                    }
+                    for ev in events {
+                        let ev = match ev {
+                            AgentEvent::Tool(t) => AgentEvent::Tool(t.replace(&root, "")),
+                            AgentEvent::ToolCall { id, title, input } => {
+                                AgentEvent::ToolCall { id, title: title.replace(&root, ""), input }
                             }
-                            AgentEvent::Result { ok, detail, .. } => job.result = Some((*ok, detail.clone())),
-                            AgentEvent::Session(id) => session = Some(id.clone()),
-                            _ => {}
-                        }
+                            AgentEvent::ToolResult { id, ok, output } => {
+                                AgentEvent::ToolResult { id, ok, output: output.replace(&root, "") }
+                            }
+                            other => other,
+                        };
+                        apply(rep, ev);
                     }
-                    let root = format!("{}/", self.cwd(env).display());
-                    if let Some(rep) = self.reply_mut(entry) {
-                        if rep.session.is_none() {
-                            rep.session = session;
-                        }
-                        for ev in events {
-                            let ev = match ev {
-                                AgentEvent::Tool(t) => AgentEvent::Tool(t.replace(&root, "")),
-                                AgentEvent::ToolCall { id, title, input } => {
-                                    AgentEvent::ToolCall { id, title: title.replace(&root, ""), input }
-                                }
-                                AgentEvent::ToolResult { id, ok, output } => {
-                                    AgentEvent::ToolResult { id, ok, output: output.replace(&root, "") }
-                                }
-                                other => other,
-                            };
-                            apply(rep, ev);
-                        }
-                    }
+                }
+                if !fan {
                     self.sync(entry);
                 }
-                _ => {}
-            },
-            Msg::Err(gen, line) => match &mut self.phase {
-                Phase::Shell(j) if j.gen == gen => {
-                    j.output.push_str(&line);
-                    j.output.push('\n');
+            }
+            Msg::Err(gen, line) => {
+                if let Phase::Shell(j) = &mut self.phase {
+                    if j.gen == gen {
+                        j.output.push_str(&line);
+                        j.output.push('\n');
+                    }
+                    return;
                 }
-                Phase::Running(job) if job.gen == gen && !line.trim().is_empty() => {
+                if line.trim().is_empty() {
+                    return;
+                }
+                if let Some(job) = self.job_mut(gen) {
                     job.last_event = Instant::now();
                     job.stall_warned = false;
                     job.stderr.push_back(line);
@@ -279,13 +322,28 @@ impl Chat {
                         job.stderr.pop_front();
                     }
                 }
-                _ => {}
-            },
-            Msg::Eof(gen) => match &mut self.phase {
-                Phase::Shell(j) if j.gen == gen => j.open_streams = j.open_streams.saturating_sub(1),
-                Phase::Running(job) if job.gen == gen => job.open_streams = job.open_streams.saturating_sub(1),
-                _ => {}
-            },
+            }
+            Msg::Eof(gen) => {
+                if let Phase::Shell(j) = &mut self.phase {
+                    if j.gen == gen {
+                        j.open_streams = j.open_streams.saturating_sub(1);
+                    }
+                    return;
+                }
+                if let Some(job) = self.job_mut(gen) {
+                    job.open_streams = job.open_streams.saturating_sub(1);
+                }
+            }
+        }
+    }
+
+    /// The process a stream message with this pass id belongs to: the running pass, or one of
+    /// the critics of a fan-out.
+    fn job_mut(&mut self, gen: u64) -> Option<&mut Job> {
+        match &mut self.phase {
+            Phase::Running(j) if j.gen == gen => Some(j),
+            Phase::Fan(f) => f.jobs.iter_mut().find(|j| j.gen == gen),
+            _ => None,
         }
     }
 
@@ -360,6 +418,15 @@ impl Chat {
     /// Launch one agent pass for `spec.entry` (headless): the part of `start` that does not
     /// depend on the conversation, reusable for any pass (main, review, aside).
     pub(super) fn launch_pass(&mut self, spec: PassSpec, env: &Env) {
+        let gen = self.gen;
+        if let Some(job) = self.spawn_pass(spec, env, gen) {
+            self.phase = Phase::Running(Box::new(job));
+        }
+    }
+
+    /// Start the process of a pass; its stream messages carry `gen` (the pass id). None when it
+    /// could not start (the entry is then over, failed).
+    pub(super) fn spawn_pass(&mut self, spec: PassSpec, env: &Env, gen: u64) -> Option<Job> {
         let PassSpec { entry, decision: d, prompt, images, read_only, permissions, resume, handed, aside, guard } = spec;
         debug_assert!(!aside || resume.is_none(), "an aside pass never resumes a session");
         let mut prompt = prompt;
@@ -461,7 +528,7 @@ impl Chat {
         let mut ctl = None;
         let mut acp_ctl = None;
         let spawned = if acp {
-            let (tx, tx2, tx3, gen) = (self.tx.clone(), self.tx.clone(), self.tx.clone(), self.gen);
+            let (tx, tx2, tx3) = (self.tx.clone(), self.tx.clone(), self.tx.clone());
             // an ACP review pass runs in the agent's `read` mode
             let permissions = if permissions == adapters::REVIEW { "read".to_string() } else { permissions.clone() };
             let level_mode = adapters::acp_level_mode(&env.cfg, &d.profile, &permissions);
@@ -507,7 +574,7 @@ impl Chat {
                     permissions: &permissions,
                     images: if pictures { images } else { vec![] },
                 },
-                self.gen,
+                gen,
                 self.tx.clone(),
             )
             .map(|(child, c)| {
@@ -536,7 +603,7 @@ impl Chat {
                 if let Some(id) = task_id {
                     record_end(&id, kind, Status::Failed, sessions::now(), 0, None, rep, &[], Some(msg));
                 }
-                return;
+                return None;
             }
         };
         rep.state = State::Running;
@@ -545,7 +612,6 @@ impl Chat {
                 let _ = stdin.write_all(stdin_text.as_bytes());
             });
         }
-        let gen = self.gen;
         // app-server: its driver reads stdout and ends with Eof
         let mut open = u8::from(app || acp);
         if let Some(out) = child.stdout.take() {
@@ -556,7 +622,7 @@ impl Chat {
             pipe(err, gen, self.tx.clone(), true);
             open += 1;
         }
-        self.phase = Phase::Running(Box::new(Job {
+        Some(Job {
             gen,
             entry,
             kind,
@@ -576,7 +642,7 @@ impl Chat {
             last_event: Instant::now(),
             stall_warned: false,
             guard,
-        }));
+        })
     }
 
     /// Stall warning: the agent has been silent for a long time. Only tells the user (once per
@@ -642,6 +708,7 @@ impl Chat {
                 }
                 changed
             }
+            Phase::Fan(_) => self.poll_fan(env),
             Phase::Shell(j) => {
                 if j.exit.is_none() {
                     if let Ok(Some(st)) = j.child.try_wait() {
@@ -686,7 +753,46 @@ impl Chat {
             r.deny("the turn ended before the user answered", false);
         }
         let Phase::Running(job) = std::mem::replace(&mut self.phase, Phase::Idle) else { return };
-        let job = *job;
+        let Some(ended) = self.end_job(*job, false, env) else { return };
+        let Ended { entry, kind, state, took, failure, guarded, .. } = ended;
+        let work_cwd = self.cwd(env);
+        if let Some(f) = failure {
+            self.failover_check(entry, f, env);
+        }
+        match guarded {
+            // the check runs off the UI thread; the next pass waits for it
+            Some((before, tools)) => {
+                self.gen += 1;
+                let gen = self.gen;
+                self.phase = Phase::Guard { gen };
+                let (cwd, tx) = (work_cwd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    let r = super::review::guard_check(&cwd, &before, &tools);
+                    let _ = tx.send(Msg::Guarded(gen, entry, before, r));
+                });
+            }
+            // the next pass of a multi-pass command (/review), when one is queued
+            None => match self.fusion_candidate(entry) {
+                // a fusion tier reads what the turn wrote, off the UI thread, and may review it
+                Some(job) => self.start_fusion_plan(entry, job, env),
+                None => self.pass_ended(entry, env),
+            },
+        }
+        // tell the user, when they are elsewhere
+        let ended = match state {
+            State::Done => "finished",
+            State::Interrupted => "stopped",
+            _ => "failed",
+        };
+        if state != State::Interrupted && (self.focused == Some(false) || (self.focused.is_none() && took > Duration::from_secs(30))) {
+            extras::notify("miso", &format!("{} {ended} ({})", companion::short(kind), secs(took)));
+        }
+    }
+
+    /// The process of a pass is over: its entry ends, the run is recorded, the agent's health and
+    /// session are updated. `fan`: one of several critics (nothing is written to the scrollback
+    /// yet and its calls are kept for the single end check).
+    pub(super) fn end_job(&mut self, job: Job, fan: bool, env: &Env) -> Option<Ended> {
         let st = job.exit.map(|(s, _)| s);
         let code = st.and_then(|s| s.code());
         let stderr_hint = {
@@ -732,17 +838,15 @@ impl Chat {
         let kind = job.kind;
         let tx = self.tx.clone();
         let work_cwd = self.cwd(env);
-        let Some(rep) = self.reply_mut(entry) else { return };
+        let rep = self.reply_mut(entry)?;
         // a review pass is checked for writes once the CLI has exited (see `Msg::Guarded`): the
         // calls it made, kept to know which files it named
-        let guarded = job.guard.clone().map(|before| {
-            let tools: Vec<(String, serde_json::Value)> = rep
-                .parts
-                .iter()
-                .filter_map(|p| if let Part::Tool(t) = p { Some((t.title.clone(), t.input.clone())) } else { None })
-                .collect();
-            (before, tools)
-        });
+        let tools: Vec<(String, serde_json::Value)> = if job.guard.is_some() || fan {
+            rep.parts.iter().filter_map(|p| if let Part::Tool(t) = p { Some((t.title.clone(), t.input.clone())) } else { None }).collect()
+        } else {
+            vec![]
+        };
+        let guarded = job.guard.clone().map(|before| (before, tools.clone()));
         rep.error = error.clone();
         rep.stderr = job.stderr.iter().rev().take(4).rev().cloned().collect();
         rep.streaming = false;
@@ -765,11 +869,6 @@ impl Chat {
             record_end(id, kind, status, job.started_at, dur, code, rep, &job.limits, error);
         }
         let (aside, ctx, took) = (rep.aside, rep.context, rep.elapsed.unwrap_or_default());
-        let ended = match state {
-            State::Done => "finished",
-            State::Interrupted => "stopped",
-            _ => "failed",
-        };
         if let (Some(id), Some(profile), false) = (session, profile, aside) {
             let ctx = if ctx.0.is_some() { ctx } else { self.sessions[kind as usize].as_ref().map_or((None, None), |s| s.ctx) };
             if let Some(w) = ctx.1 {
@@ -777,34 +876,12 @@ impl Chat {
             }
             self.sessions[kind as usize] = Some(AgentSession { id, profile, seen: entry + 1, ctx });
         }
-        self.sync(entry);
+        // a critic of a fan-out is shown whole once they are all over
+        if !fan {
+            self.sync(entry);
+        }
         self.persist(env);
-        if let Some(f) = failure {
-            self.failover_check(entry, f, env);
-        }
-        match guarded {
-            // the check runs off the UI thread; the next pass waits for it
-            Some((before, tools)) => {
-                self.gen += 1;
-                let gen = self.gen;
-                self.phase = Phase::Guard { gen };
-                let (cwd, tx) = (work_cwd.clone(), self.tx.clone());
-                std::thread::spawn(move || {
-                    let r = super::review::guard_check(&cwd, &before, &tools);
-                    let _ = tx.send(Msg::Guarded(gen, entry, before, r));
-                });
-            }
-            // the next pass of a multi-pass command (/review), when one is queued
-            None => match self.fusion_candidate(entry) {
-                // a fusion tier reads what the turn wrote, off the UI thread, and may review it
-                Some(job) => self.start_fusion_plan(entry, job, env),
-                None => self.pass_ended(entry, env),
-            },
-        }
-        // tell the user, when they are elsewhere
-        if state != State::Interrupted && (self.focused == Some(false) || (self.focused.is_none() && took > Duration::from_secs(30))) {
-            extras::notify("miso", &format!("{} {ended} ({})", companion::short(kind), secs(took)));
-        }
+        Some(Ended { entry, kind, state, took, failure, guarded, tools })
     }
 
     pub(super) fn cancel(&mut self) {
@@ -861,6 +938,7 @@ impl Chat {
                     }
                 }
             }
+            Phase::Fan(_) => self.fan_interrupt(),
             Phase::Shell(j) => {
                 j.interrupted = true;
                 signal_group(&j.child, libc::SIGINT);
@@ -896,6 +974,7 @@ impl Chat {
                 job.exit = st.map(|s| (s, Instant::now()));
                 self.finish(env);
             }
+            Phase::Fan(_) => self.fan_kill(env),
             Phase::Shell(j) => {
                 signal_group(&j.child, libc::SIGKILL);
                 let _ = j.child.wait();
