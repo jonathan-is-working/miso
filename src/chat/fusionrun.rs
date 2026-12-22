@@ -7,6 +7,7 @@
 //! escalation and the revision are normal writing passes) and carries out `Restore`.
 
 use super::review::{verdict_text_as, Chain, Follow, PassPlan};
+use super::turn::mark_verdict;
 use super::*;
 use crate::fusion::orchestrator::{Launch, Limits, Orchestrator, Outcome, PassOutcome, Roster, Step};
 use crate::fusion::policy::{self, ChangeStats};
@@ -47,6 +48,8 @@ pub(super) struct FusionRun {
     stat: String,
     /// The role of the pass in flight.
     role: Role,
+    /// Pattern chosen for the turn (recorded on each pass).
+    pub(super) pattern: Pattern,
     /// The end check of a reviewer failed: its verdict cannot be trusted.
     pub check_failed: bool,
 }
@@ -175,6 +178,13 @@ impl Chat {
         let (task, Some(main), Some(start)) = (user.clone(), reply.decision.clone(), reply.snap.clone()) else { return };
         let id = store::new_id();
         reply.chain_id = Some(id.clone());
+        if let Some(tid) = reply.task_id.clone() {
+            let (pattern, cid) = (plan.pattern.to_string(), id.clone());
+            sessions::Store::annotate(&sessions::default_dir(), &tid, |t| {
+                t.pattern = Some(pattern);
+                t.chain_id = Some(cid);
+            });
+        }
         let (shown, truncated) = prompts::cap_diff(&plan.diff, env.cfg.routing.review_diff_chars);
         let roster =
             Roster { judge: plan.roster.judge.is_some(), escalate: plan.roster.escalate.is_some(), critics: plan.roster.critics.len() };
@@ -190,6 +200,7 @@ impl Chat {
             truncated,
             stat: plan.stat,
             role: Role::Main,
+            pattern: plan.pattern,
             check_failed: false,
         };
         self.info(vec![Line::styled(format!("  ◆ {note}"), dim_)]);
@@ -395,6 +406,7 @@ impl Chat {
                     .collect();
                 if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(entry) {
                     reply.review_note = Some(super::review::note_text(&who, &parsed));
+                    mark_verdict(reply.task_id.as_deref(), &parsed);
                 }
                 self.info(lines);
                 (parsed, false)

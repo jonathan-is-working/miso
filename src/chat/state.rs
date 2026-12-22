@@ -109,6 +109,12 @@ pub(super) struct Reply {
     pub(super) fusion_note: Option<String>,
     /// The pass wrote files although it was read-only: they were put back. Not saved.
     pub(super) wrote: bool,
+    /// The task this pass was recorded under (for the marks set after it ended). Not saved.
+    pub(super) task_id: Option<String>,
+    /// Part of this pass in a reviewed turn (None: a plain main turn). Not saved.
+    pub(super) role: Option<crate::fusion::Role>,
+    /// Pattern of the reviewed turn this pass belongs to. Not saved.
+    pub(super) pattern: Option<String>,
 }
 
 impl Reply {
@@ -150,6 +156,9 @@ impl Reply {
             chain_id: None,
             fusion_note: None,
             wrote: false,
+            task_id: None,
+            role: None,
+            pattern: None,
         }
     }
     pub(super) fn text(&self) -> String {

@@ -555,13 +555,18 @@ impl Chat {
 
     /// Create the entry of a pass and take its snapshots off the UI thread.
     fn prepare_plan(&mut self, plan: PassPlan, env: &Env) -> usize {
-        let PassPlan { label, decision, prompt, read_only, permissions, aside, guard, resume_session, snap, handed, .. } = plan;
+        let PassPlan { label, decision, prompt, read_only, permissions, aside, guard, resume_session, snap, handed, role } = plan;
         let mut reply = Reply::new();
         reply.decision = Some(decision.clone());
         reply.aside = aside;
         reply.read_only = read_only;
         reply.review = guard;
         reply.chain_id = self.chain.as_ref().and_then(|c| c.id.clone());
+        reply.role = Some(role);
+        reply.pattern = match self.chain.as_ref().map(|c| &c.follow) {
+            Some(Follow::Fusion(run)) => Some(run.pattern.to_string()),
+            _ => None,
+        };
         self.entries.push(Entry::Turn { user: label.clone(), skill: None, reply });
         let entry = self.entries.len() - 1;
         self.gen += 1;
@@ -605,6 +610,15 @@ impl Chat {
                 warnings = report.warnings(&who);
                 if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(entry) {
                     reply.wrote = report.wrote();
+                    if reply.wrote {
+                        if let Some(id) = reply.task_id.as_deref() {
+                            sessions::Store::annotate(&sessions::default_dir(), id, |t| {
+                                if let Some(r) = t.runs.last_mut() {
+                                    r.wrote_during_review = true;
+                                }
+                            });
+                        }
+                    }
                 }
                 if report.noteworthy() {
                     self.last_guards.push(GuardRecord { before, report });
@@ -703,6 +717,7 @@ impl Chat {
         let lines = self.verdict_lines(&who, &parsed);
         if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(entry) {
             reply.review_note = Some(note);
+            super::turn::mark_verdict(reply.task_id.as_deref(), &parsed);
         }
         if let Some(Chain { follow: Follow::Review(run), .. }) = self.chain.as_mut() {
             run.results.push((who, parsed));

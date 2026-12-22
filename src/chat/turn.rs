@@ -429,7 +429,26 @@ impl Chat {
             // own process group: Échap / Ctrl-C stop the agent and its tools, never miso
             .process_group(0);
 
-        let task_id = record_start(env, &d, resume.clone());
+        let meta = {
+            let main = self.entries.get(entry).and_then(|e| match e {
+                Entry::Turn { user, reply, .. } if reply.role.is_none() && !reply.aside => Some(user.as_str()),
+                _ => None,
+            });
+            let (pattern, chain_id) = match self.entries.get(entry) {
+                Some(Entry::Turn { reply, .. }) => (reply.pattern.clone(), reply.chain_id.clone()),
+                _ => (None, None),
+            };
+            TaskMeta {
+                tier: self.tier.to_string(),
+                pattern: pattern.or_else(|| Some("single".into())),
+                kind: main.map(|u| crate::fusion::signals::signals(u, 0).kind.to_string()),
+                chain_id,
+            }
+        };
+        let task_id = record_start(env, &d, resume.clone(), &meta);
+        if let Some(rep) = self.reply_mut(entry) {
+            rep.task_id = task_id.clone();
+        }
         let mut ctl = None;
         let mut acp_ctl = None;
         let spawned = if acp {
@@ -1007,7 +1026,15 @@ pub(super) fn signal_group(child: &Child, sig: libc::c_int) {
     }
 }
 
-pub(super) fn record_start(env: &Env, d: &Decision, resume: Option<String>) -> Option<String> {
+/// What the learning records keep about a pass, beyond the routing decision.
+pub(super) struct TaskMeta {
+    pub tier: String,
+    pub pattern: Option<String>,
+    pub kind: Option<String>,
+    pub chain_id: Option<String>,
+}
+
+pub(super) fn record_start(env: &Env, d: &Decision, resume: Option<String>, meta: &TaskMeta) -> Option<String> {
     let mut store = Store::open(&sessions::default_dir()).ok()?;
     let rec = DecisionRecord {
         source: d.source.clone(),
@@ -1019,9 +1046,28 @@ pub(super) fn record_start(env: &Env, d: &Decision, resume: Option<String>) -> O
     if let Some(t) = store.task_mut(&id) {
         t.status = Status::Running;
         t.native_session_id = resume;
+        t.tier = Some(meta.tier.clone());
+        t.pattern = meta.pattern.clone();
+        t.kind = meta.kind.clone();
+        t.chain_id = meta.chain_id.clone();
     }
     store.save().ok()?;
     Some(id)
+}
+
+/// Set what a reviewer concluded on the last run of its task.
+pub(super) fn mark_verdict(task_id: Option<&str>, parsed: &crate::fusion::verdict::Parsed) {
+    let Some(id) = task_id else { return };
+    let (verdict, issues) = match parsed {
+        crate::fusion::verdict::Parsed::Ok(v) => (v.verdict.to_string(), Some(v.issues.len() as u32)),
+        crate::fusion::verdict::Parsed::Unknown(_) => ("unknown".to_string(), None),
+    };
+    Store::annotate(&sessions::default_dir(), id, |t| {
+        if let Some(r) = t.runs.last_mut() {
+            r.verdict = Some(verdict);
+            r.issues = issues;
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1055,6 +1101,10 @@ pub(super) fn record_end(
             blockers: rep.parts.iter().filter_map(|p| if let Part::Blocked(b) = p { Some(b.clone()) } else { None }).collect(),
             error,
             model: rep.model.clone(),
+            role: Some(rep.role.unwrap_or(crate::fusion::Role::Main).to_string()),
+            verdict: None,
+            issues: None,
+            wrote_during_review: false,
         });
     }
     store.record_limits(&kind.to_string(), limits);

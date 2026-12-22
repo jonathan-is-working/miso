@@ -2248,8 +2248,18 @@ mod tests {
                     blockers: vec![],
                     error: None,
                     model: model.map(String::from),
+                    role: None,
+                    verdict: None,
+                    issues: None,
+                    wrote_during_review: false,
                 })
                 .collect(),
+            tier: None,
+            pattern: None,
+            kind: None,
+            chain_id: None,
+            undone: false,
+            overridden: false,
         }
     }
 

@@ -319,6 +319,11 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
                 selector_called: decision.selector_called,
             };
             let task_id = store.create_task(&project, decision.profile.clone(), rec);
+            if let Some(t) = store.task_mut(&task_id) {
+                t.tier = Some(fusion::Tier::from_config(&cfg.routing).to_string());
+                t.pattern = Some("single".into());
+                t.kind = Some(fusion::signals::signals(&prompt, 0).kind.to_string());
+            }
             store.save()?;
             let (code, out) = launch(&cfg, store, &task_id, &prompt, None, verbose, &cwd)?;
             // one automatic failover, only when the agent cannot have touched anything
@@ -343,6 +348,11 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
                                 selector_called: decision.selector_called,
                             };
                             let task_id = store.create_task(&project, decision.profile.clone(), rec);
+                            if let Some(t) = store.task_mut(&task_id) {
+                                t.tier = Some(tier.to_string());
+                                t.pattern = Some("single".into());
+                                t.kind = Some(fusion::signals::signals(&prompt, 0).kind.to_string());
+                            }
                             store.save()?;
                             launch(&cfg, store, &task_id, &prompt, None, verbose, &cwd).map(|r| r.0)
                         }
@@ -1158,6 +1168,10 @@ fn launch(
         blockers: out.blockers.clone(),
         error: out.error.clone(),
         model: out.model.clone(),
+        role: Some("main".into()),
+        verdict: None,
+        issues: None,
+        wrote_during_review: false,
     });
     let agent_name = t.profile.agent.to_string();
     let session = t.native_session_id.clone();

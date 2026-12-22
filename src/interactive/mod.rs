@@ -382,6 +382,10 @@ fn run_record(started_at: u64, duration_ms: u64, status: Status, exit_code: Opti
         blockers: vec![],
         error,
         model: None,
+        role: None,
+        verdict: None,
+        issues: None,
+        wrote_during_review: false,
     }
 }
 

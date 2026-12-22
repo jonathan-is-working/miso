@@ -80,6 +80,18 @@ pub struct RunRecord {
     /// Model actually used as reported by the CLI (e.g. alias resolved).
     #[serde(default)]
     pub model: Option<String>,
+    /// Part played in a reviewed turn: main, judge, critic, escalate or revise.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// What a reviewer concluded: accept, revise, reject or unknown.
+    #[serde(default)]
+    pub verdict: Option<String>,
+    /// Issues the reviewer listed.
+    #[serde(default)]
+    pub issues: Option<u32>,
+    /// A read-only review pass wrote files anyway (they were put back).
+    #[serde(default)]
+    pub wrote_during_review: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -95,6 +107,24 @@ pub struct Task {
     pub status: Status,
     #[serde(default)]
     pub runs: Vec<RunRecord>,
+    /// Fusion tier in force when the task was routed (eco, standard, high, max).
+    #[serde(default)]
+    pub tier: Option<String>,
+    /// How the turn was handled: single, cascade or critique.
+    #[serde(default)]
+    pub pattern: Option<String>,
+    /// Kind of request read from the prompt (bugfix, feature...); main passes only.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Passes of one reviewed turn share this id.
+    #[serde(default)]
+    pub chain_id: Option<String>,
+    /// The user put the turn's files back with /undo within the next 2 user turns.
+    #[serde(default)]
+    pub undone: bool,
+    /// The user switched agent or model by hand right after this turn.
+    #[serde(default)]
+    pub overridden: bool,
 }
 
 /// Last known state of a quota window, as reported by an agent CLI.
@@ -210,8 +240,23 @@ impl Store {
             native_session_id: None,
             status: Status::Starting,
             runs: vec![],
+            tier: None,
+            pattern: None,
+            kind: None,
+            chain_id: None,
+            undone: false,
+            overridden: false,
         });
         id
+    }
+
+    /// Change one task in place and save (learning marks set after the run ended).
+    pub fn annotate(dir: &Path, task_id: &str, f: impl FnOnce(&mut Task)) {
+        let Ok(mut store) = Store::open(dir) else { return };
+        if let Some(t) = store.task_mut(task_id) {
+            f(t);
+            let _ = store.save();
+        }
     }
 
     pub fn task_mut(&mut self, id: &str) -> Option<&mut Task> {
@@ -312,6 +357,46 @@ mod tests {
         assert_eq!(t.profile.id, "codex-fast");
         assert_eq!(t.decision, rec);
         assert!(s.latest_for("/other").is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn old_tasks_json_without_learning_fields_still_loads() {
+        let dir = tmpdir("old");
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = Config::parse(SAMPLE).unwrap();
+        let profile = serde_json::to_value(&cfg.profiles[0]).unwrap();
+        let old = serde_json::json!({"version": 1, "tasks": [{
+            "id": "t1", "project": "/p", "created_at": 1, "updated_at": 2,
+            "profile": profile,
+            "decision": {"source": {"kind": "llm"}, "reason": "r", "selector_usage": null},
+            "native_session_id": null, "status": "finished",
+            "runs": [{"kind": "run", "started_at": 1, "duration_ms": 5, "status": "finished", "exit_code": 0,
+                      "usage": {"input_tokens": null, "output_tokens": null, "cost_usd": null},
+                      "summary": null, "error": null}]
+        }]});
+        std::fs::write(dir.join("tasks.json"), old.to_string()).unwrap();
+        let s = Store::open(&dir).unwrap();
+        assert!(s.warning.is_none(), "{:?}", s.warning);
+        let t = &s.tasks()[0];
+        assert!(t.tier.is_none() && t.pattern.is_none() && t.kind.is_none() && t.chain_id.is_none());
+        assert!(!t.undone && !t.overridden);
+        let r = &t.runs[0];
+        assert!(r.role.is_none() && r.verdict.is_none() && r.issues.is_none() && !r.wrote_during_review);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn annotate_changes_one_task() {
+        let dir = tmpdir("annotate");
+        let cfg = Config::parse(SAMPLE).unwrap();
+        let rec = DecisionRecord { source: Source::Llm, reason: "r".into(), selector_usage: None, selector_called: true };
+        let mut s = Store::open(&dir).unwrap();
+        let id = s.create_task("/p", cfg.profiles[0].clone(), rec);
+        s.save().unwrap();
+        Store::annotate(&dir, &id, |t| t.undone = true);
+        Store::annotate(&dir, "nope", |t| t.undone = true);
+        assert!(Store::open(&dir).unwrap().tasks()[0].undone);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
