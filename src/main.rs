@@ -1411,7 +1411,7 @@ fn review_run(
     if plan.pattern == fusion::Pattern::Single {
         return Reviewed { draft: None, pattern: plan.pattern, team: plan.team, driven: headless::Driven::default(), notes: vec![] };
     }
-    let chain_id = chat::store::new_id();
+    let chain_id = sessions::new_id();
     let (pattern, cid) = (plan.pattern.to_string(), chain_id.clone());
     Store::annotate(&sessions::default_dir(), task_id, |t| {
         t.pattern = Some(pattern);

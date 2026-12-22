@@ -558,7 +558,7 @@ fn review(
     if plan.pattern == Pattern::Single {
         return Reviewed { interrupted: false };
     }
-    let chain_id = crate::chat::store::new_id();
+    let chain_id = sessions::new_id();
     if let Some(tid) = task_id {
         let (pattern, cid) = (plan.pattern.to_string(), chain_id.clone());
         Store::annotate(&sessions::default_dir(), tid, |t| {

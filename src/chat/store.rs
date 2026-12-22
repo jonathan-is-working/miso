@@ -154,10 +154,7 @@ pub fn dir() -> PathBuf {
     sessions::default_dir().join("chats")
 }
 
-pub fn new_id() -> String {
-    let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-    format!("c{millis:x}")
-}
+pub use crate::sessions::new_id;
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')

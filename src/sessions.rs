@@ -193,6 +193,12 @@ pub struct Store {
     pub warning: Option<String>,
 }
 
+/// A fresh id for a chain of passes: `c` and the time in milliseconds, in hex.
+pub fn new_id() -> String {
+    let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    format!("c{millis:x}")
+}
+
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
