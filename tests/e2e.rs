@@ -276,3 +276,35 @@ fn acp_agent_without_executable_is_not_admissible_and_agent_flag_takes_the_name(
     assert!(t.contains("echo: hi"), "{t}");
     std::fs::remove_dir_all(&e.dir).unwrap();
 }
+
+#[test]
+fn json_output_is_one_object_on_stdout_with_the_usage_file_and_exit_code_0() {
+    let e = Env::new("json", "");
+    let usage = e.dir.join("usage.json");
+    let o = e.sr(
+        &["run", "--profile", "fake-alt", "--output-format", "json", "--usage-output-file", usage.to_str().unwrap(), "fix the test"],
+        "ok",
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let out = String::from_utf8_lossy(&o.stdout);
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("stdout is not one JSON object ({e}): {out}"));
+    assert_eq!(v["pattern"], "single");
+    assert_eq!(v["plan"]["main"], "fake-alt");
+    assert_eq!(v["passes"][0]["role"], "main");
+    assert_eq!(v["passes"][0]["status"], "finished");
+    assert_eq!(v["passes"][0]["usage"]["input_tokens"], 10);
+    assert_eq!(v["final_text"], "echo: fix the test");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("Technical end"), "progress goes to stderr");
+    let u: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(usage).unwrap()).unwrap();
+    assert_eq!(u["total"]["input_tokens"], 10);
+    assert_eq!(u["passes"][0]["profile"], "fake-alt");
+}
+
+#[test]
+fn a_failed_main_run_exits_1_and_still_reports_json() {
+    let e = Env::new("jsonfail", "");
+    let o = e.sr(&["run", "--profile", "fake-alt", "--output-format", "json", "fix the test"], "fail");
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let v: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&o.stdout).trim()).unwrap();
+    assert_eq!(v["passes"][0]["status"], "failed");
+}

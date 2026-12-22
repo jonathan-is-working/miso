@@ -94,6 +94,13 @@ enum Cmd {
         /// Show stderr and unrecognized raw events
         #[arg(short, long)]
         verbose: bool,
+        /// text: the agent's output as it comes. json: one object on stdout at the end (tier,
+        /// pattern, plan, passes, final_text, changed_files, notes), progress on stderr
+        #[arg(long, value_name = "FORMAT", default_value = "text", value_parser = ["text", "json"])]
+        output_format: String,
+        /// Write the token and cost totals, and those of each pass, to this file as JSON
+        #[arg(long, value_name = "PATH")]
+        usage_output_file: Option<PathBuf>,
         /// Request ("-" to read stdin)
         #[arg(required = true, num_args = 1.., trailing_var_arg = true)]
         prompt: Vec<String>,
@@ -324,11 +331,12 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             interactive::run(interactive::Env { cfg, cwd: cwd.clone(), project })?;
             Ok(ExitCode::SUCCESS)
         }
-        Some(Cmd::Run { profile, agent, model, effort, verbose, prompt }) => {
+        Some(Cmd::Run { profile, agent, model, effort, verbose, output_format, usage_output_file, prompt }) => {
             let prompt = read_prompt(prompt)?;
             let cfg = load_cfg()?;
             let manual = ManualChoice { profile, agent, model, effort };
-            run_task(&cfg, &cwd, &project, &st, &prompt, &manual, verbose, &open_store)
+            let outp = RunOut { json: output_format == "json", usage_file: usage_output_file };
+            run_task(&cfg, &cwd, &project, &st, &prompt, &manual, verbose, &outp, &open_store)
         }
         Some(Cmd::Continue { verbose, prompt }) => {
             let prompt = read_prompt(prompt)?;
@@ -1110,6 +1118,25 @@ fn print_decision(st: &Style, d: &Decision, show: supervisor::Show) {
     }
 }
 
+/// How `miso run` reports: the agent's text as it comes (default) or one JSON object at the end.
+#[derive(Clone, Default)]
+struct RunOut {
+    json: bool,
+    usage_file: Option<PathBuf>,
+}
+
+fn pass_json(role: &str, profile: &registry::Profile, o: &supervisor::Outcome) -> headless::PassJson {
+    headless::PassJson {
+        role: role.into(),
+        profile: profile.id.clone(),
+        status: o.status.to_string(),
+        verdict: None,
+        issues: vec![],
+        usage: o.usage.clone(),
+        duration_ms: o.duration_ms,
+    }
+}
+
 /// `miso run`: route, run the agent (one automatic failover when it cannot have touched
 /// anything), then, at the fusion tiers high and max, review what it wrote.
 #[allow(clippy::too_many_arguments)]
@@ -1121,17 +1148,23 @@ fn run_task(
     prompt: &str,
     manual: &ManualChoice,
     verbose: bool,
+    outp: &RunOut,
     open_store: &dyn Fn() -> Result<Store, String>,
 ) -> Result<ExitCode, String> {
     use supervisor::Show;
-    let show = Show::Stdout;
+    // with json, stdout is for the result alone: everything else goes to stderr
+    let show = if outp.json { Show::Stderr } else { Show::Stdout };
     let tier = fusion::Tier::from_config(&cfg.routing);
     let reviewing = matches!(tier, fusion::Tier::High | fusion::Tier::Max);
     let (decision, _) = decide(cfg, cwd, prompt, manual, true)?;
     print_decision(st, &decision, show);
     // the tree before the run: what it wrote is read from here
     let in_git = chat::snapshot::root(cwd).is_some();
-    let start_snap = (reviewing && in_git).then(|| chat::snapshot::take(cwd).ok()).flatten();
+    let mut notes: Vec<String> = vec![];
+    let start_snap = ((reviewing || outp.json) && in_git).then(|| chat::snapshot::take(cwd).ok()).flatten();
+    if outp.json && start_snap.is_none() {
+        notes.push("not a git repository: changed_files is empty".into());
+    }
     let new_task = |decision: &Decision| -> Result<String, String> {
         let mut store = open_store()?;
         let rec = DecisionRecord {
@@ -1149,12 +1182,13 @@ fn run_task(
         store.save()?;
         Ok(task_id)
     };
+    let mut passes: Vec<headless::PassJson> = vec![];
     let mut task_id = new_task(&decision)?;
     let mut decision = decision;
     let store = open_store()?;
-    let (code, out) = launch(cfg, store, &task_id, prompt, None, verbose, cwd, show)?;
+    let (_, out) = launch(cfg, store, &task_id, prompt, None, verbose, cwd, show)?;
     let mut out = out.ok_or("the run left no outcome")?;
-    let mut code = code;
+    passes.push(pass_json("main", &decision.profile, &out));
     // one automatic failover, only when the agent cannot have touched anything
     if let Some((failed, why)) = failover_run(&out, manual.is_set()) {
         let input = fusion::Input { exclude: vec![failed], ..Default::default() };
@@ -1168,27 +1202,70 @@ fn run_task(
                 task_id = new_task(&again)?;
                 decision = again;
                 let store = open_store()?;
-                let (c, o) = launch(cfg, store, &task_id, prompt, None, verbose, cwd, show)?;
-                code = c;
+                let (_, o) = launch(cfg, store, &task_id, prompt, None, verbose, cwd, show)?;
                 out = o.ok_or("the run left no outcome")?;
+                passes.push(pass_json("main", &decision.profile, &out));
             }
         }
     }
+    let mut team = headless::Team::default();
+    let mut pattern = fusion::Pattern::Single;
+    let mut driven = headless::Driven::default();
     if reviewing && matches!(out.status, Status::Finished | Status::Suspect) {
-        match start_snap {
+        match &start_snap {
             Some(start) => {
-                if let Some(c) = review_run(cfg, cwd, project, tier, prompt, &decision, &task_id, &out, &start, verbose, show) {
-                    code = c;
-                }
+                let r = review_run(cfg, cwd, project, tier, prompt, &decision, &task_id, &out, start, verbose, show);
+                (pattern, team, driven) = (r.pattern, r.team, r.driven);
+                notes.extend(r.notes);
             }
-            None => eprintln!("{}", st.dim("  ◆ review skipped: not a git repository, nothing to read the change from")),
+            None => notes.push("review skipped: not a git repository, nothing to read the change from".into()),
         }
     }
-    Ok(code)
+    notes.extend(std::mem::take(&mut driven.notes));
+    for n in &notes {
+        eprintln!("{}", Style::detect().dim(&format!("  ◆ {n}")));
+    }
+    let interrupted = driven.interrupted || interrupt_flag().load(Ordering::SeqCst);
+    let code = headless::exit_code(out.status, interrupted, driven.unresolved);
+    if code == 3 {
+        eprintln!("{}", st.yellow("  ◆ actionable issues remain after the review (exit code 3)"));
+    }
+    passes.extend(std::mem::take(&mut driven.passes));
+    let changed_files = match &start_snap {
+        Some(start) => chat::snapshot::take(cwd)
+            .and_then(|end| chat::snapshot::files_between(cwd, start, &end))
+            .map(|f| f.into_iter().map(|(_, p)| p).collect())
+            .unwrap_or_default(),
+        None => vec![],
+    };
+    let report = headless::RunReport {
+        tier: tier.to_string(),
+        pattern: pattern.to_string(),
+        plan: headless::plan_json(&decision.profile, &team),
+        passes,
+        final_text: driven.final_text.or_else(|| out.final_text.clone()).unwrap_or_default(),
+        changed_files,
+        notes,
+    };
+    if let Some(path) = &outp.usage_file {
+        let body = serde_json::to_string_pretty(&report.usage_report()).map_err(|e| e.to_string())?;
+        std::fs::write(path, body + "\n").map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    if outp.json {
+        println!("{}", serde_json::to_string(&report).map_err(|e| e.to_string())?);
+    }
+    Ok(ExitCode::from(code))
+}
+
+struct Reviewed {
+    pattern: fusion::Pattern,
+    team: headless::Team,
+    driven: headless::Driven,
+    notes: Vec<String>,
 }
 
 /// The review of a run that finished at a fusion tier: read the change, choose the reviewers,
-/// drive the passes. The exit code when it differs from the main run's.
+/// drive the passes.
 #[allow(clippy::too_many_arguments)]
 fn review_run(
     cfg: &Config,
@@ -1202,23 +1279,22 @@ fn review_run(
     start: &str,
     verbose: bool,
     show: supervisor::Show,
-) -> Option<ExitCode> {
-    let dim = |s: &str| eprintln!("{}", Style::detect().dim(s));
+) -> Reviewed {
+    let skipped = |why: String| Reviewed {
+        pattern: fusion::Pattern::Single,
+        team: headless::Team::default(),
+        driven: headless::Driven::default(),
+        notes: vec![format!("review skipped: {why}")],
+    };
     // the end of the main run, taken now (nothing else wrote since: the run is over)
     let end = match chat::snapshot::take(cwd) {
         Ok(e) => e,
-        Err(e) => {
-            dim(&format!("  ◆ review skipped: no snapshot of the result ({e})"));
-            return None;
-        }
+        Err(e) => return skipped(format!("no snapshot of the result ({e})")),
     };
     let learned = if cfg.routing.learn { load_learned() } else { None };
     let plan = match headless::plan_review(cfg, cwd, tier, prompt, decision, start, &end, learned.as_ref()) {
         Ok(p) => p,
-        Err(e) => {
-            dim(&format!("  ◆ review skipped: {}", adapters::short(&e, 200)));
-            return None;
-        }
+        Err(e) => return skipped(adapters::short(&e, 200)),
     };
     let roles_text = match plan.pattern {
         fusion::Pattern::Cascade => format!(
@@ -1231,9 +1307,9 @@ fn review_run(
         }
         fusion::Pattern::Single => String::new(),
     };
-    dim(&format!("  ◆ {} · {} — {}{roles_text}", tier.label(), plan.pattern, plan.reason));
+    eprintln!("{}", Style::detect().dim(&format!("  ◆ {} · {} — {}{roles_text}", tier.label(), plan.pattern, plan.reason)));
     if plan.pattern == fusion::Pattern::Single {
-        return None;
+        return Reviewed { pattern: plan.pattern, team: plan.team, driven: headless::Driven::default(), notes: vec![] };
     }
     let chain_id = chat::store::new_id();
     let (pattern, cid) = (plan.pattern.to_string(), chain_id.clone());
@@ -1265,13 +1341,7 @@ fn review_run(
         main_session: out.session.clone(),
     };
     let driven = headless::drive(plan.pattern, &plan.team, &decision.profile, &ctx, &runner);
-    for n in &driven.notes {
-        dim(&format!("  ◆ {n}"));
-    }
-    if driven.interrupted {
-        return Some(ExitCode::from(130));
-    }
-    None
+    Reviewed { pattern: plan.pattern, team: plan.team, driven, notes: vec![] }
 }
 
 /// The process-wide Ctrl-C flag (one handler: a failover or a review pass launches more runs).

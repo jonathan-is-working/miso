@@ -40,7 +40,6 @@ pub struct PassJson {
     pub duration_ms: u64,
 }
 
-#[allow(dead_code)] // wired by J2/J3
 /// Who took which role.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct PlanJson {
@@ -50,7 +49,6 @@ pub struct PlanJson {
     pub critics: Vec<String>,
 }
 
-#[allow(dead_code)] // wired by J2/J3
 /// The object `--output-format json` prints on stdout once the run is over.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RunReport {
@@ -63,7 +61,6 @@ pub struct RunReport {
     pub notes: Vec<String>,
 }
 
-#[allow(dead_code)] // wired by J2/J3
 /// What `--usage-output-file` receives: the totals, then each pass.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UsageReport {
@@ -71,7 +68,6 @@ pub struct UsageReport {
     pub passes: Vec<PassUsage>,
 }
 
-#[allow(dead_code)] // wired by J2/J3
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PassUsage {
     pub role: String,
@@ -80,7 +76,6 @@ pub struct PassUsage {
     pub duration_ms: u64,
 }
 
-#[allow(dead_code)] // wired by J2/J3
 impl RunReport {
     pub fn usage_report(&self) -> UsageReport {
         let sum = |f: &dyn Fn(&Usage) -> Option<u64>| {
@@ -104,7 +99,6 @@ impl RunReport {
     }
 }
 
-#[allow(dead_code)] // wired by J2/J3
 /// The exit code of `miso run`: 130 interrupted, 1 the main run failed, 3 actionable issues are
 /// still there after the review, 0 otherwise (accepted, or nothing to review).
 pub fn exit_code(main: Status, interrupted: bool, unresolved: bool) -> u8 {
@@ -403,8 +397,6 @@ pub struct ReviewPlan {
     pub reason: String,
     pub diff: String,
     pub stat: String,
-    #[allow(dead_code)] // wired by J2
-    pub files: Vec<String>,
     pub team: Team,
 }
 
@@ -426,7 +418,7 @@ pub fn plan_review(
     learned: Option<&crate::fusion::learn::Learned>,
 ) -> Result<ReviewPlan, String> {
     let (diff, stat) = snapshot::diff(cwd, start, end)?;
-    let files: Vec<String> = snapshot::files_between(cwd, start, end)?.into_iter().map(|(_, p)| p).collect();
+    let files = snapshot::files_between(cwd, start, end)?;
     let changed = ChangeStats { files: files.len(), lines: count_lines(&diff) };
     let sig = signals::signals(prompt, 0);
     let main = &decision.profile;
@@ -459,10 +451,9 @@ pub fn plan_review(
             }
         }
     }
-    Ok(ReviewPlan { pattern, reason, diff, stat, files, team })
+    Ok(ReviewPlan { pattern, reason, diff, stat, team })
 }
 
-#[allow(dead_code)] // wired by J2/J3
 pub fn plan_json(main: &Profile, team: &Team) -> PlanJson {
     PlanJson {
         main: main.id.clone(),
@@ -1155,7 +1146,8 @@ mod tests {
             review_worth: false,
         };
         let p = plan_review(&cfg, &dir, Tier::High, "change the colour", &d, &start, &end, None).unwrap();
-        assert_eq!((p.pattern, p.files.clone()), (Pattern::Single, vec!["a.txt".to_string()]));
+        assert_eq!(p.pattern, Pattern::Single);
+        assert!(p.stat.contains("a.txt"));
         let m = plan_review(&cfg, &dir, Tier::Max, "change the colour", &d, &start, &end, None).unwrap();
         assert_ne!(m.pattern, Pattern::Single, "max reviews any written line");
         assert!(m.diff.contains("+two"));

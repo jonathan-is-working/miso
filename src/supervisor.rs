@@ -74,7 +74,6 @@ impl Style {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Show {
     Stdout,
-    #[allow(dead_code)] // wired by J2
     Stderr,
     Silent,
 }
