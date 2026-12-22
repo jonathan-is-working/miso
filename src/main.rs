@@ -495,6 +495,16 @@ pub(crate) struct Prefer {
     pub lock: Option<Option<String>>,
 }
 
+/// What `decide_with` needs from the machine, replaceable in tests.
+pub(crate) struct Deps<'a> {
+    /// Is the CLI of this agent installed?
+    pub exe_ok: &'a dyn Fn(AgentKind) -> bool,
+    /// Read the quotas of these agents.
+    pub gather: &'a dyn Fn(&Config, &[AgentKind]) -> Vec<quotas::AgentQuota>,
+    /// Use this instead of the configured selector (CLI chain or API).
+    pub llm: Option<selector::LlmFn<'a>>,
+}
+
 /// `decide`, staying on the agent that holds the conversation when it can: switching agent
 /// loses its native memory (the next one only gets an excerpt), so the selector then only
 /// chooses among that agent's models and efforts.
@@ -507,14 +517,9 @@ pub(crate) fn decide_with(
     prefer: Option<&Prefer>,
 ) -> Result<(Decision, Vec<String>), String> {
     let exe_ok = |k: AgentKind| registry::resolve_exe(cfg.cli.for_agent(k)).is_some();
-    if manual.is_set() {
-        return Ok((selector::resolve_manual(cfg, manual, &exe_ok)?, vec![]));
+    if let Some(r) = decide_manual(cfg, manual, &exe_ok) {
+        return r;
     }
-    let say = |m: &str| {
-        if announce {
-            eprintln!("{}", Style::detect().dim(m));
-        }
-    };
     // every native model is a candidate, with the efforts it accepts (cached catalogue)
     let mut full = cfg.clone();
     let cat = catalog::load(cfg, false);
@@ -525,132 +530,212 @@ pub(crate) fn decide_with(
             catalog::add_model(&mut full, &info.clone());
         }
     }
-    let cfg = &full;
+    let deps = Deps { exe_ok: &exe_ok, gather: &limits::gather, llm: None };
+    decide_auto(&full, cwd, prompt, announce, prefer, &deps)
+}
+
+/// An explicit choice (`--agent`, `--model`, `--profile`…) bypasses the routing.
+fn decide_manual(
+    cfg: &Config,
+    manual: &ManualChoice,
+    exe_ok: &dyn Fn(AgentKind) -> bool,
+) -> Option<Result<(Decision, Vec<String>), String>> {
+    manual.is_set().then(|| selector::resolve_manual(cfg, manual, &exe_ok).map(|d| (d, vec![])))
+}
+
+/// The automatic routing: admissibility, quota exclusion, sticky agent or lock, then selection.
+fn decide_auto(
+    full: &Config,
+    cwd: &Path,
+    prompt: &str,
+    announce: bool,
+    prefer: Option<&Prefer>,
+    deps: &Deps,
+) -> Result<(Decision, Vec<String>), String> {
+    let say = |m: &str| {
+        if announce {
+            eprintln!("{}", Style::detect().dim(m));
+        }
+    };
     let ctx = context::inspect(cwd);
-    let adm = registry::filter_admissible(cfg, &exe_ok);
-    let mut notes: Vec<String> =
-        adm.excluded.iter().filter(|(p, _)| p.enabled).map(|(p, why)| format!("excluded: {} — {why}", p.id)).collect();
-    let mut candidates = adm.admissible.clone();
-    let mut cfg = cfg.clone();
-
-    // quotas: only worth reading when there is a choice to make
-    let mut quotas = vec![];
-    if candidates.len() > 1 {
-        let mut agents: Vec<AgentKind> = candidates.iter().map(|p| p.agent).collect();
-        if let Some(s) = cfg.selector.as_ref().filter(|s| s.provider == "cli") {
-            agents.extend(s.chain.iter().map(|a| a.agent));
-        }
-        agents.sort_by_key(|a| *a as u8);
-        agents.dedup();
-        say("  reading quotas (claude /usage, agy /quota, codex journal)…");
-        quotas = limits::gather(&cfg, &agents);
-        let threshold = cfg.min_remaining_pct / 100.0;
-        let low = |p: &registry::Profile| limits::for_profile(p, &quotas).filter(|q| q.min_remaining < threshold);
-        let (exhausted, rest): (Vec<&registry::Profile>, Vec<&registry::Profile>) =
-            candidates.iter().copied().partition(|p| low(p).is_some());
-        if !exhausted.is_empty() && !rest.is_empty() {
-            // one note per agent window, not one per profile (an agent may have many models)
-            let mut grouped: Vec<(String, Vec<&str>)> = vec![];
-            for p in &exhausted {
-                let why = low(p).map(|q| q.text).unwrap_or_default();
-                match grouped.iter_mut().find(|g| g.0 == why) {
-                    Some(g) => g.1.push(p.id.as_str()),
-                    None => grouped.push((why, vec![p.id.as_str()])),
-                }
-            }
-            for (why, ids) in grouped {
-                let who = if ids.len() > 3 { format!("{}, {} and {} more", ids[0], ids[1], ids.len() - 2) } else { ids.join(", ") };
-                notes.push(format!("excluded: {who} — quota almost exhausted ({why})"));
-            }
-            candidates = rest;
-            if !candidates.iter().any(|p| p.id == cfg.reference) {
-                // reference exhausted: the candidate with the most quota left replaces it
-                let best = candidates
-                    .iter()
-                    .max_by(|a, b| {
-                        let r = |p: &registry::Profile| limits::for_profile(p, &quotas).map_or(0.5, |q| q.min_remaining);
-                        r(a).total_cmp(&r(b))
-                    })
-                    .expect("non-empty");
-                notes.push(format!("reference {} exhausted → replaced by {} for this routing", cfg.reference, best.id));
-                cfg.reference = best.id.clone();
-            }
-        }
-    }
-
+    let (mut candidates, mut notes) = admissible(full, deps.exe_ok);
+    let mut cfg = full.clone();
+    let quotas = apply_quota(&mut cfg, &mut candidates, &mut notes, deps, &say);
     let locked = prefer.and_then(|pr| pr.lock.as_ref().map(|m| (pr, m)));
-    if let Some((pr, model)) = locked {
-        let label = format!(
-            "{}/{}",
-            if pr.agent == AgentKind::Antigravity { "agy".to_string() } else { pr.agent.to_string() },
-            model.as_deref().unwrap_or("default")
-        );
-        let mine: Vec<&registry::Profile> = candidates.iter().copied().filter(|p| p.agent == pr.agent && &p.model == model).collect();
-        if mine.is_empty() {
-            notes.push(format!("lock on {label} ignored: that model is not available now (quota exhausted or disabled)"));
-        } else {
-            if let Some(k) = pr.keep.as_ref().filter(|k| k.agent == pr.agent && &k.model == model) {
-                notes.push(format!("kept {}: a continuation of the previous message (locked on {label})", k.id));
-                let d = Decision {
-                    profile: k.clone(),
-                    source: Source::Continue,
-                    reason: "continuation of the previous message".into(),
-                    selector_usage: None,
-                    selector_called: false,
-                };
-                return Ok((d, notes));
-            }
-            notes.push(format!("locked on {label}: the selector only picks the effort"));
-            candidates = mine;
-            if !candidates.iter().any(|p| p.id == cfg.reference) {
-                cfg.reference = candidates[0].id.clone();
+    let kept = match (locked, prefer) {
+        (Some((pr, model)), _) => apply_lock(&mut cfg, &mut candidates, &mut notes, pr, model),
+        (None, Some(pr)) => apply_sticky(&mut cfg, &mut candidates, &mut notes, pr, &quotas),
+        (None, None) => None,
+    };
+    if let Some(d) = kept {
+        return Ok((d, notes));
+    }
+    select(&cfg, &candidates, prompt, &ctx.summary(), &quotas, deps, &mut notes, announce, &say)
+}
+
+/// Enabled profiles whose CLI is installed (and allowed by the permission settings), with a
+/// note for each enabled profile left out.
+fn admissible<'a>(cfg: &'a Config, exe_ok: &dyn Fn(AgentKind) -> bool) -> (Vec<&'a registry::Profile>, Vec<String>) {
+    let adm = registry::filter_admissible(cfg, exe_ok);
+    let notes = adm.excluded.iter().filter(|(p, _)| p.enabled).map(|(p, why)| format!("excluded: {} — {why}", p.id)).collect();
+    (adm.admissible.clone(), notes)
+}
+
+/// Read the quotas (only worth it when there is a choice to make) and drop the profiles whose
+/// agent is almost out of quota, unless nothing else is left. Returns the quotas read.
+fn apply_quota(
+    cfg: &mut Config,
+    candidates: &mut Vec<&registry::Profile>,
+    notes: &mut Vec<String>,
+    deps: &Deps,
+    say: &dyn Fn(&str),
+) -> Vec<quotas::AgentQuota> {
+    if candidates.len() <= 1 {
+        return vec![];
+    }
+    let mut agents: Vec<AgentKind> = candidates.iter().map(|p| p.agent).collect();
+    if let Some(s) = cfg.selector.as_ref().filter(|s| s.provider == "cli") {
+        agents.extend(s.chain.iter().map(|a| a.agent));
+    }
+    agents.sort_by_key(|a| *a as u8);
+    agents.dedup();
+    say("  reading quotas (claude /usage, agy /quota, codex journal)…");
+    let quotas = (deps.gather)(cfg, &agents);
+    let threshold = cfg.min_remaining_pct / 100.0;
+    let low = |p: &registry::Profile| limits::for_profile(p, &quotas).filter(|q| q.min_remaining < threshold);
+    let (exhausted, rest): (Vec<&registry::Profile>, Vec<&registry::Profile>) = candidates.iter().copied().partition(|p| low(p).is_some());
+    if !exhausted.is_empty() && !rest.is_empty() {
+        // one note per agent window, not one per profile (an agent may have many models)
+        let mut grouped: Vec<(String, Vec<&str>)> = vec![];
+        for p in &exhausted {
+            let why = low(p).map(|q| q.text).unwrap_or_default();
+            match grouped.iter_mut().find(|g| g.0 == why) {
+                Some(g) => g.1.push(p.id.as_str()),
+                None => grouped.push((why, vec![p.id.as_str()])),
             }
         }
-    } else if let Some(pr) = prefer {
-        let mine: Vec<&registry::Profile> = candidates.iter().copied().filter(|p| p.agent == pr.agent).collect();
-        let left = mine.first().and_then(|p| limits::for_profile(p, &quotas)).map(|q| q.min_remaining);
-        let name = |k: AgentKind| if k == AgentKind::Antigravity { "agy".to_string() } else { k.to_string() };
-        if !mine.is_empty() && left.is_none_or(|l| l >= pr.min_left) {
-            let pct = left.map(|l| format!(", {:.0} % quota left", l * 100.0)).unwrap_or_default();
-            if let Some(k) = pr.keep.as_ref().filter(|k| mine.iter().any(|p| p.id == k.id)) {
-                notes.push(format!("kept {}: a continuation of the previous message{pct}", k.id));
-                if let Some(q) = limits::for_profile(k, &quotas) {
-                    notes.push(format!("quota {}: {}", k.agent, q.text));
-                }
-                let d = Decision {
-                    profile: k.clone(),
-                    source: Source::Continue,
-                    reason: "continuation of the previous message".into(),
-                    selector_usage: None,
-                    selector_called: false,
-                };
-                return Ok((d, notes));
-            }
-            if mine.len() < candidates.len() {
-                notes.push(format!("stayed on {}: its session holds the conversation{pct}", name(pr.agent)));
-            }
-            candidates = mine;
-            if !candidates.iter().any(|p| p.id == cfg.reference) {
-                let r = pr
-                    .keep
-                    .as_ref()
-                    .map(|k| k.id.clone())
-                    .filter(|id| candidates.iter().any(|p| &p.id == id))
-                    .unwrap_or_else(|| candidates[0].id.clone());
-                cfg.reference = r;
-            }
-        } else if !mine.is_empty() {
-            notes.push(format!(
-                "left {}: under {:.0} % quota left ({:.0} %), another agent takes over with an excerpt",
-                name(pr.agent),
-                pr.min_left * 100.0,
-                left.unwrap_or(0.0) * 100.0
-            ));
+        for (why, ids) in grouped {
+            let who = if ids.len() > 3 { format!("{}, {} and {} more", ids[0], ids[1], ids.len() - 2) } else { ids.join(", ") };
+            notes.push(format!("excluded: {who} — quota almost exhausted ({why})"));
+        }
+        *candidates = rest;
+        if !candidates.iter().any(|p| p.id == cfg.reference) {
+            // reference exhausted: the candidate with the most quota left replaces it
+            let best = candidates
+                .iter()
+                .max_by(|a, b| {
+                    let r = |p: &registry::Profile| limits::for_profile(p, &quotas).map_or(0.5, |q| q.min_remaining);
+                    r(a).total_cmp(&r(b))
+                })
+                .expect("non-empty");
+            notes.push(format!("reference {} exhausted → replaced by {} for this routing", cfg.reference, best.id));
+            cfg.reference = best.id.clone();
         }
     }
+    quotas
+}
 
-    let quota_text = |p: &registry::Profile| limits::for_profile(p, &quotas).map(|q| q.text);
-    let quota_left = |p: &registry::Profile| limits::for_profile(p, &quotas).map(|q| q.min_remaining);
+/// `/lock`: only this model family of the locked agent. A continuation keeps its exact
+/// configuration (returned); otherwise the candidates are narrowed and the selector picks the effort.
+fn apply_lock(
+    cfg: &mut Config,
+    candidates: &mut Vec<&registry::Profile>,
+    notes: &mut Vec<String>,
+    pr: &Prefer,
+    model: &Option<String>,
+) -> Option<Decision> {
+    let label = format!(
+        "{}/{}",
+        if pr.agent == AgentKind::Antigravity { "agy".to_string() } else { pr.agent.to_string() },
+        model.as_deref().unwrap_or("default")
+    );
+    let mine: Vec<&registry::Profile> = candidates.iter().copied().filter(|p| p.agent == pr.agent && &p.model == model).collect();
+    if mine.is_empty() {
+        notes.push(format!("lock on {label} ignored: that model is not available now (quota exhausted or disabled)"));
+        return None;
+    }
+    if let Some(k) = pr.keep.as_ref().filter(|k| k.agent == pr.agent && &k.model == model) {
+        notes.push(format!("kept {}: a continuation of the previous message (locked on {label})", k.id));
+        return Some(continuation(k));
+    }
+    notes.push(format!("locked on {label}: the selector only picks the effort"));
+    *candidates = mine;
+    if !candidates.iter().any(|p| p.id == cfg.reference) {
+        cfg.reference = candidates[0].id.clone();
+    }
+    None
+}
+
+/// Stay on the agent holding the conversation while it has enough quota. A continuation keeps
+/// its exact configuration (returned); otherwise the candidates are narrowed to the agent.
+fn apply_sticky(
+    cfg: &mut Config,
+    candidates: &mut Vec<&registry::Profile>,
+    notes: &mut Vec<String>,
+    pr: &Prefer,
+    quotas: &[quotas::AgentQuota],
+) -> Option<Decision> {
+    let mine: Vec<&registry::Profile> = candidates.iter().copied().filter(|p| p.agent == pr.agent).collect();
+    let left = mine.first().and_then(|p| limits::for_profile(p, quotas)).map(|q| q.min_remaining);
+    let name = |k: AgentKind| if k == AgentKind::Antigravity { "agy".to_string() } else { k.to_string() };
+    if !mine.is_empty() && left.is_none_or(|l| l >= pr.min_left) {
+        let pct = left.map(|l| format!(", {:.0} % quota left", l * 100.0)).unwrap_or_default();
+        if let Some(k) = pr.keep.as_ref().filter(|k| mine.iter().any(|p| p.id == k.id)) {
+            notes.push(format!("kept {}: a continuation of the previous message{pct}", k.id));
+            if let Some(q) = limits::for_profile(k, quotas) {
+                notes.push(format!("quota {}: {}", k.agent, q.text));
+            }
+            return Some(continuation(k));
+        }
+        if mine.len() < candidates.len() {
+            notes.push(format!("stayed on {}: its session holds the conversation{pct}", name(pr.agent)));
+        }
+        *candidates = mine;
+        if !candidates.iter().any(|p| p.id == cfg.reference) {
+            let r = pr
+                .keep
+                .as_ref()
+                .map(|k| k.id.clone())
+                .filter(|id| candidates.iter().any(|p| &p.id == id))
+                .unwrap_or_else(|| candidates[0].id.clone());
+            cfg.reference = r;
+        }
+    } else if !mine.is_empty() {
+        notes.push(format!(
+            "left {}: under {:.0} % quota left ({:.0} %), another agent takes over with an excerpt",
+            name(pr.agent),
+            pr.min_left * 100.0,
+            left.unwrap_or(0.0) * 100.0
+        ));
+    }
+    None
+}
+
+fn continuation(k: &registry::Profile) -> Decision {
+    Decision {
+        profile: k.clone(),
+        source: Source::Continue,
+        reason: "continuation of the previous message".into(),
+        selector_usage: None,
+        selector_called: false,
+    }
+}
+
+/// Final choice among the remaining candidates (rules, quota dominance, selector call).
+#[allow(clippy::too_many_arguments)]
+fn select(
+    cfg: &Config,
+    candidates: &[&registry::Profile],
+    prompt: &str,
+    summary: &str,
+    quotas: &[quotas::AgentQuota],
+    deps: &Deps,
+    notes: &mut Vec<String>,
+    announce: bool,
+    say: &dyn Fn(&str),
+) -> Result<(Decision, Vec<String>), String> {
+    let quota_text = |p: &registry::Profile| limits::for_profile(p, quotas).map(|q| q.text);
+    let quota_left = |p: &registry::Profile| limits::for_profile(p, quotas).map(|q| q.min_remaining);
     let used_selector = std::cell::RefCell::new(None::<String>);
     let sel = cfg.selector.clone();
     let key = sel.as_ref().filter(|s| s.provider != "cli").and_then(|s| std::env::var(&s.api_key_env).ok()).filter(|k| !k.is_empty());
@@ -668,7 +753,7 @@ pub(crate) fn decide_with(
                 .iter()
                 .filter_map(|a| registry::resolve_exe(cfg.cli.for_agent(a.agent)).map(|e| (a.clone(), e)))
                 .filter(|(a, _)| {
-                    limits::for_agent_model(a.agent, a.model.as_deref(), &quotas)
+                    limits::for_agent_model(a.agent, a.model.as_deref(), quotas)
                         .is_none_or(|q| q.min_remaining >= cfg.min_remaining_pct / 100.0)
                 })
                 .collect()
@@ -689,7 +774,9 @@ pub(crate) fn decide_with(
         }
         Err(errs.join("; "))
     };
-    let llm: Option<selector::LlmFn> = if !chain.is_empty() {
+    let llm: Option<selector::LlmFn> = if deps.llm.is_some() {
+        deps.llm
+    } else if !chain.is_empty() {
         Some(&cli_impl)
     } else if key.is_some() {
         Some(&api_impl)
@@ -699,21 +786,21 @@ pub(crate) fn decide_with(
     if candidates.len() > 1 && llm.is_some() {
         say("  selecting (1 selector call)…");
     }
-    let d = selector::select_auto(&cfg, &candidates, prompt, &ctx.summary(), llm, &quota_text, &quota_left)?;
+    let d = selector::select_auto(cfg, candidates, prompt, summary, llm, &quota_text, &quota_left)?;
     if let Some(s) = used_selector.into_inner() {
         notes.push(format!("selector: {s}"));
     } else if candidates.len() > 1 && sel.as_ref().is_some_and(|s| s.provider == "cli") && chain.is_empty() {
         notes.push("no selector CLI available (missing or quota exhausted)".into());
     }
-    if let Some(q) = limits::for_profile(&d.profile, &quotas) {
+    if let Some(q) = limits::for_profile(&d.profile, quotas) {
         notes.push(format!("quota {}: {}", d.profile.agent, q.text));
     }
     if announce {
-        for n in &notes {
+        for n in notes.iter() {
             eprintln!("{}", Style::detect().dim(&format!("  {n}")));
         }
     }
-    Ok((d, notes))
+    Ok((d, std::mem::take(notes)))
 }
 
 fn print_decision(st: &Style, d: &Decision) {
@@ -1099,4 +1186,95 @@ fn doctor(st: &Style, cfg: &Config) {
 /// panics, ratatui's panic hook restores (and prints) again, and the process aborts.
 pub(crate) fn restore_term() {
     let _ = ratatui::try_restore();
+}
+
+#[cfg(test)]
+mod decide_tests {
+    use super::*;
+    use crate::quotas::{AgentQuota, QuotaRow, SourceKind, Window};
+
+    fn cfg() -> Config {
+        Config::parse(registry::tests::SAMPLE).unwrap()
+    }
+
+    fn quota(agent: &str, used: f64) -> AgentQuota {
+        AgentQuota {
+            agent: agent.into(),
+            source: SourceKind::CodexJournal,
+            observed_at: sessions::now(),
+            rows: vec![QuotaRow { scope: String::new(), window: Window::Week, used: Some(used), resets_at: None, reset_text: None }],
+            extra: vec![],
+            error: None,
+        }
+    }
+
+    fn route(cfg: &Config, prefer: Option<&Prefer>, qs: Vec<AgentQuota>) -> (Decision, Vec<String>) {
+        let (exe_ok, gather) = (|_: AgentKind| true, move |_: &Config, _: &[AgentKind]| qs.clone());
+        let deps = Deps { exe_ok: &exe_ok, gather: &gather, llm: None };
+        decide_auto(cfg, &std::env::temp_dir(), "do something", false, prefer, &deps).unwrap()
+    }
+
+    fn profile(cfg: &Config, id: &str) -> registry::Profile {
+        cfg.profiles.iter().find(|p| p.id == id).unwrap().clone()
+    }
+
+    #[test]
+    fn manual_choice_bypasses_the_routing() {
+        let c = cfg();
+        let m = ManualChoice { profile: Some("codex-fast".into()), ..Default::default() };
+        let (d, notes) = decide_manual(&c, &m, &|_| true).unwrap().unwrap();
+        assert_eq!(d.profile.id, "codex-fast");
+        assert!(notes.is_empty());
+        assert!(decide_manual(&c, &ManualChoice::default(), &|_| true).is_none());
+        // an explicit choice that cannot run is an error, never a silent substitution
+        assert!(decide_manual(&c, &m, &|k| k != AgentKind::Codex).unwrap().is_err());
+    }
+
+    #[test]
+    fn an_exhausted_agent_is_excluded_and_replaces_the_reference() {
+        let c = cfg();
+        let (d, notes) = route(&c, None, vec![quota("claude", 0.99), quota("codex", 0.1)]);
+        assert_eq!(d.profile.id, "codex-fast");
+        assert!(notes.iter().any(|n| n.starts_with("excluded: claude-main — quota almost exhausted")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.contains("reference claude-main exhausted → replaced by codex-fast")), "{notes:?}");
+    }
+
+    #[test]
+    fn nothing_is_excluded_when_every_agent_is_low() {
+        let c = cfg();
+        let (_, notes) = route(&c, None, vec![quota("claude", 0.99), quota("codex", 0.99)]);
+        assert!(!notes.iter().any(|n| n.starts_with("excluded")), "{notes:?}");
+    }
+
+    #[test]
+    fn a_continuation_keeps_the_agent_and_its_exact_configuration() {
+        let c = cfg();
+        let keep = profile(&c, "codex-fast");
+        let pr = Prefer { agent: AgentKind::Codex, keep: Some(keep), min_left: 0.2, lock: None };
+        let (d, notes) = route(&c, Some(&pr), vec![quota("claude", 0.1), quota("codex", 0.1)]);
+        assert_eq!(d.profile.id, "codex-fast");
+        assert!(matches!(d.source, Source::Continue));
+        assert!(!d.selector_called);
+        assert!(notes.iter().any(|n| n.starts_with("kept codex-fast")), "{notes:?}");
+    }
+
+    #[test]
+    fn the_sticky_agent_is_left_under_the_minimum_quota() {
+        let c = cfg();
+        let pr = Prefer { agent: AgentKind::Codex, keep: Some(profile(&c, "codex-fast")), min_left: 0.3, lock: None };
+        // codex has 10 % left (above the exclusion threshold, below the sticky minimum)
+        let (d, notes) = route(&c, Some(&pr), vec![quota("claude", 0.1), quota("codex", 0.9)]);
+        assert_eq!(d.profile.id, "claude-main");
+        assert!(!matches!(d.source, Source::Continue));
+        assert!(notes.iter().any(|n| n.starts_with("left codex: under 30 % quota left")), "{notes:?}");
+    }
+
+    #[test]
+    fn a_sticky_agent_with_enough_quota_narrows_the_candidates() {
+        let c = cfg();
+        let pr = Prefer { agent: AgentKind::Codex, keep: None, min_left: 0.1, lock: None };
+        let (d, notes) = route(&c, Some(&pr), vec![quota("claude", 0.1), quota("codex", 0.1)]);
+        assert_eq!(d.profile.agent, AgentKind::Codex);
+        assert!(notes.iter().any(|n| n.starts_with("stayed on codex")), "{notes:?}");
+    }
 }
