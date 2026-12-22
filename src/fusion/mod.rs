@@ -142,6 +142,8 @@ pub struct Input {
     pub handoff_chars: Option<usize>,
     /// Context window of the holder's session: (used, size) in tokens.
     pub holder_ctx: (Option<u64>, Option<u64>),
+    /// Agents this message must not go to (the one that just failed on it), whatever the tier.
+    pub exclude: Vec<crate::registry::AgentKind>,
 }
 
 /// How a turn is executed (used by the later passes of the plan).

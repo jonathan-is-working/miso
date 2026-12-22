@@ -54,7 +54,7 @@ fn run(c: &Config, prompt: &str, tier: Tier, used: Option<(f64, f64)>, prefer: O
         *seen.borrow_mut() = user.to_string();
         Ok(LlmReply { text: reply.clone(), usage: None })
     };
-    let deps = Deps { exe_ok: &exe_ok, gather: &gather, llm: Some(&llm) };
+    let deps = Deps { exe_ok: &exe_ok, gather: &gather, llm: Some(&llm), health: &crate::fusion::health::Health::default(), now: 0 };
     let (d, notes) = decide_auto_in(c, &std::env::temp_dir(), prompt, false, prefer.as_ref(), &deps, tier, input).unwrap();
     Run {
         id: d.profile.id,

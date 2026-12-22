@@ -347,6 +347,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             let (decision, _) = decide(&cfg, &cwd, &prompt, &ManualChoice::default(), true)?;
             print_decision(&st, &decision);
             println!("  Tier: {}", fusion::Tier::from_config(&cfg.routing).label());
+            print_cooldowns(&st, &fusion::health::Health::load_default());
             if let Some(w) = adapters::profile_permission_warning(&cfg, &decision.profile, &cfg.chat.permissions) {
                 println!("  {}", st.yellow(&format!("Permissions: {w}")));
             }
@@ -537,6 +538,10 @@ pub(crate) struct Deps<'a> {
     pub gather: &'a dyn Fn(&Config, &[AgentKind]) -> Vec<quotas::AgentQuota>,
     /// Use this instead of the configured selector (CLI chain or API).
     pub llm: Option<selector::LlmFn<'a>>,
+    /// Agents on cooldown after a failure: kept out of every tier, eco included.
+    pub health: &'a fusion::health::Health,
+    /// The clock (unix seconds) the cooldowns are read against.
+    pub now: u64,
 }
 
 /// `decide`, staying on the agent that holds the conversation when it can: switching agent
@@ -568,7 +573,8 @@ pub(crate) fn decide_with(
             catalog::add_model(&mut full, &info.clone());
         }
     }
-    let deps = Deps { exe_ok: &exe_ok, gather: &limits::gather_cached, llm: None };
+    let health = fusion::health::Health::load_default();
+    let deps = Deps { exe_ok: &exe_ok, gather: &limits::gather_cached, llm: None, health: &health, now: sessions::now() };
     decide_auto_in(&full, cwd, prompt, announce, prefer, &deps, tier, input)
 }
 
@@ -616,6 +622,7 @@ fn decide_auto_in(
     let ctx = context::inspect(cwd);
     let (mut candidates, mut notes) = admissible(full, deps.exe_ok);
     let mut cfg = full.clone();
+    apply_health(&mut cfg, &mut candidates, &mut notes, deps, &input.exclude)?;
     let quotas = apply_quota(&mut cfg, &mut candidates, &mut notes, deps, &say);
     let locked = prefer.and_then(|pr| pr.lock.as_ref().map(|m| (pr, m)));
     let fusion_tier = !tier.is_eco();
@@ -723,6 +730,66 @@ fn admissible<'a>(cfg: &'a Config, exe_ok: &dyn Fn(AgentKind) -> bool) -> (Vec<&
     let adm = registry::filter_admissible(cfg, exe_ok);
     let notes = adm.excluded.iter().filter(|(p, _)| p.enabled).map(|(p, why)| format!("excluded: {} — {why}", p.id)).collect();
     (adm.admissible.clone(), notes)
+}
+
+/// The name of an agent as shown in notes (`agy` for antigravity).
+fn agent_label(k: AgentKind) -> String {
+    if k == AgentKind::Antigravity {
+        "agy".to_string()
+    } else {
+        k.to_string()
+    }
+}
+
+/// Drop the agents that cannot take the turn: the ones named in `exclude` (a failed attempt
+/// being retried elsewhere; an error when nobody else is left) and the ones on cooldown (kept
+/// when every candidate is cooling, with a note: a possibly failing agent beats no agent).
+/// Applies to every tier, eco included.
+fn apply_health(
+    cfg: &mut Config,
+    candidates: &mut Vec<&registry::Profile>,
+    notes: &mut Vec<String>,
+    deps: &Deps,
+    exclude: &[AgentKind],
+) -> Result<(), String> {
+    if !exclude.is_empty() && candidates.iter().any(|p| exclude.contains(&p.agent)) {
+        let rest: Vec<&registry::Profile> = candidates.iter().copied().filter(|p| !exclude.contains(&p.agent)).collect();
+        if rest.is_empty() {
+            return Err(format!(
+                "no other agent available: {} failed and nothing else is admissible",
+                exclude.iter().map(|k| agent_label(*k)).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        for k in exclude {
+            notes.push(format!("excluded: {} — it just failed on this message", agent_label(*k)));
+        }
+        *candidates = rest;
+    }
+    let cooling = |p: &registry::Profile| deps.health.cooling(p.agent, deps.now);
+    let (cold, rest): (Vec<&registry::Profile>, Vec<&registry::Profile>) = candidates.iter().copied().partition(|p| cooling(p).is_some());
+    if cold.is_empty() {
+        return Ok(());
+    }
+    let mut agents: Vec<AgentKind> = cold.iter().map(|p| p.agent).collect();
+    agents.sort_by_key(|a| *a as u8);
+    agents.dedup();
+    let mut say = |tail: &str| {
+        for a in &agents {
+            if let Some(c) = deps.health.cooling(*a, deps.now) {
+                notes.push(format!("{} cooling down {}{tail}", agent_label(*a), c.describe()));
+            }
+        }
+    };
+    if rest.is_empty() {
+        say(": every candidate is cooling down, cooldowns ignored");
+        return Ok(());
+    }
+    say("");
+    *candidates = rest;
+    if !candidates.iter().any(|p| p.id == cfg.reference) {
+        cfg.reference = candidates[0].id.clone();
+    }
+    Ok(())
 }
 
 /// Read the quotas (only worth it when there is a choice to make) and drop the profiles whose
@@ -1217,6 +1284,50 @@ fn acp_report(st: &Style, cfg: &Config, cwd: &Path, models: bool) {
     }
 }
 
+/// The agents currently kept out of the routing, with the moment they come back.
+fn print_cooldowns(st: &Style, health: &fusion::health::Health) {
+    let now = sessions::now();
+    for c in health.active(now) {
+        let detail = if c.detail.is_empty() { String::new() } else { format!(" — {}", adapters::short(&c.detail, 100)) };
+        println!("  {}", st.yellow(&format!("Cooling down: {} {}{detail}", agent_label(c.agent), c.describe())));
+    }
+}
+
+/// Does `k` answer as a logged-in CLI? Only asked of an agent held out for an auth failure.
+fn auth_probe(k: AgentKind, exe: &Path) -> bool {
+    match k {
+        AgentKind::Claude => probe(exe, &["auth", "status"], 15).is_some_and(|(ok, out)| ok && !out.contains("\"loggedIn\": false")),
+        AgentKind::Codex => probe(exe, &["login", "status"], 15).is_some_and(|(ok, _)| ok),
+        AgentKind::Antigravity => probe(exe, &["models"], 30).is_some_and(|(ok, _)| ok),
+        AgentKind::Acp => false,
+    }
+}
+
+/// Health: an agent held out for an auth failure comes back when its login check passes; then
+/// the cooldowns still running are listed.
+fn doctor_health(st: &Style, cfg: &Config) {
+    let mut health = fusion::health::Health::load_default();
+    let now = sessions::now();
+    let auth = health.agents_cooling_for(fusion::health::FailKind::Auth, now);
+    if auth.is_empty() && health.active(now).is_empty() {
+        return;
+    }
+    println!("{}", st.bold("Health"));
+    for k in auth {
+        let ok = registry::resolve_exe(cfg.cli.for_agent(k)).is_some_and(|exe| auth_probe(k, &exe));
+        if ok {
+            health.clear(k);
+            println!("  {} {}: login check passed, back in the routing", st.green("✓"), agent_label(k));
+        } else {
+            println!("  {} {}: still not logged in (log in to the CLI, then run `miso doctor` again)", st.red("✗"), agent_label(k));
+        }
+    }
+    if let Err(e) = health.save() {
+        println!("  {}", st.yellow(&format!("cannot save health.json: {e}")));
+    }
+    print_cooldowns(st, &health);
+}
+
 fn doctor(st: &Style, cfg: &Config) {
     println!("{}", st.bold("Executables"));
     let mut agy_models: Option<Vec<String>> = None;
@@ -1253,6 +1364,7 @@ fn doctor(st: &Style, cfg: &Config) {
         }
     }
     acp_report(st, cfg, &std::env::current_dir().unwrap_or_else(|_| ".".into()), false);
+    doctor_health(st, cfg);
     println!("{}", st.bold(&format!("Permission levels (chat.permissions = \"{}\")", cfg.chat.permissions)));
     println!("  {:<12}{}", "", adapters::LEVELS.iter().map(|l| format!("{l:<18}")).collect::<String>());
     for k in [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity] {
@@ -1377,12 +1489,72 @@ mod decide_tests {
 
     fn route(cfg: &Config, prefer: Option<&Prefer>, qs: Vec<AgentQuota>) -> (Decision, Vec<String>) {
         let (exe_ok, gather) = (|_: AgentKind| true, move |_: &Config, _: &[AgentKind]| qs.clone());
-        let deps = Deps { exe_ok: &exe_ok, gather: &gather, llm: None };
+        let deps = Deps { exe_ok: &exe_ok, gather: &gather, llm: None, health: &fusion::health::Health::default(), now: 0 };
         decide_auto(cfg, &std::env::temp_dir(), "do something", false, prefer, &deps, fusion::Tier::Eco).unwrap()
     }
 
     fn profile(cfg: &Config, id: &str) -> registry::Profile {
         cfg.profiles.iter().find(|p| p.id == id).unwrap().clone()
+    }
+
+    const NOW: u64 = 1_800_000_000;
+
+    fn route_health(
+        cfg: &Config,
+        tier: fusion::Tier,
+        health: &fusion::health::Health,
+        exclude: Vec<AgentKind>,
+    ) -> Result<(Decision, Vec<String>), String> {
+        let (exe_ok, gather) = (|_: AgentKind| true, |_: &Config, _: &[AgentKind]| vec![]);
+        let deps = Deps { exe_ok: &exe_ok, gather: &gather, llm: None, health, now: NOW };
+        let input = fusion::Input { exclude, ..Default::default() };
+        decide_auto_in(cfg, &std::env::temp_dir(), "do something", false, None, &deps, tier, &input)
+    }
+
+    fn cooling(agents: &[(AgentKind, fusion::health::FailKind)]) -> fusion::health::Health {
+        let mut h = fusion::health::Health::default();
+        for (a, k) in agents {
+            h.record_failure(*a, *k, Some(NOW + 3600), "test", NOW);
+        }
+        h
+    }
+
+    #[test]
+    fn a_cooling_agent_is_excluded_in_every_tier_with_a_note() {
+        use fusion::health::FailKind;
+        let c = cfg();
+        for tier in [fusion::Tier::Eco, fusion::Tier::Standard, fusion::Tier::Max] {
+            let h = cooling(&[(AgentKind::Claude, FailKind::RateLimit)]);
+            let (d, notes) = route_health(&c, tier, &h, vec![]).unwrap();
+            assert_ne!(d.profile.agent, AgentKind::Claude, "{tier}");
+            assert!(notes.iter().any(|n| n.starts_with("claude cooling down until ") && n.ends_with("(rate limit)")), "{notes:?}");
+        }
+        // an expired cooldown does not count
+        let h = cooling(&[(AgentKind::Codex, FailKind::Timeout)]);
+        let late = Deps { exe_ok: &|_| true, gather: &|_, _| vec![], llm: None, health: &h, now: NOW + 7200 };
+        let (_, notes) =
+            decide_auto_in(&c, &std::env::temp_dir(), "x", false, None, &late, fusion::Tier::Eco, &fusion::Input::default()).unwrap();
+        assert!(!notes.iter().any(|n| n.contains("cooling")), "{notes:?}");
+    }
+
+    #[test]
+    fn cooldowns_are_ignored_when_every_candidate_is_cooling() {
+        use fusion::health::FailKind;
+        let c = cfg();
+        let h = cooling(&[(AgentKind::Claude, FailKind::Auth), (AgentKind::Codex, FailKind::RateLimit)]);
+        let (_, notes) = route_health(&c, fusion::Tier::Eco, &h, vec![]).unwrap();
+        assert!(notes.iter().any(|n| n.contains("every candidate is cooling down, cooldowns ignored")), "{notes:?}");
+    }
+
+    #[test]
+    fn an_explicit_exclusion_works_without_a_cooldown_and_errors_when_nothing_is_left() {
+        let c = cfg();
+        let h = fusion::health::Health::default();
+        let (d, notes) = route_health(&c, fusion::Tier::Eco, &h, vec![AgentKind::Claude]).unwrap();
+        assert_eq!(d.profile.agent, AgentKind::Codex);
+        assert!(notes.iter().any(|n| n.starts_with("excluded: claude — it just failed")), "{notes:?}");
+        let err = route_health(&c, fusion::Tier::Standard, &h, vec![AgentKind::Claude, AgentKind::Codex]).unwrap_err();
+        assert!(err.starts_with("no other agent available"), "{err}");
     }
 
     #[test]
