@@ -68,6 +68,8 @@ fn spawn_server(dir: &Path, project: &Path, envs: &[(String, String)]) -> (Child
         .current_dir(project)
         .env("MISO_CONFIG", dir.join("config.toml"))
         .env("MISO_STATE_DIR", dir.join("state"))
+        // codex's own rate limits are read from its session files: never the machine's
+        .env("CODEX_HOME", dir.join("codex-home"))
         .env("NO_COLOR", "1")
         .env("MISO_SERVE_TOKEN", TOKEN)
         .stdout(Stdio::piped());

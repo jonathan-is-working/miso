@@ -19,6 +19,10 @@ pub struct ProfileQuota {
 
 /// Query the quota sources of the given agents in parallel.
 pub fn gather(cfg: &Config, agents: &[AgentKind]) -> Vec<AgentQuota> {
+    // unit tests never call the machine's CLIs nor read its session files: no reading = plenty
+    if cfg!(test) {
+        return vec![];
+    }
     let mut handles = vec![];
     for &a in agents {
         // ACP agents report no quota
