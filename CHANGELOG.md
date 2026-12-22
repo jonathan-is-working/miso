@@ -8,6 +8,7 @@ All notable changes to Miso are listed here. The format follows
 
 ### Added
 
+- **`miso stats`.** Per profile, per review pattern and per kind of request, from the local task history (`--days`, `--json`, `--project`). Tasks and runs now also record the tier, pattern, kind of request, the role and verdict of each pass, and two implicit signals: a turn undone with `/undo` within the next 2 user turns, and a turn whose agent or model the user switched by hand before sending anything else. Nothing leaves the machine.
 - **Agent picker at startup.** A new conversation opens on a panel: "Auto" (the router picks per message) or one installed agent, with its models and remaining quota. The last choice is remembered per project. `/agent` reopens it, `miso --agent <a>[/<model>[/<effort>]]` skips it, `chat.picker = false` turns it off.
 - **ACP agents.** Any agent that speaks the Agent Client Protocol can be added with `[[acp]]` (`name`, `command`, `env`, `modes`) and targeted with `agent = "acp:<name>"`. Works in `miso run`, `miso continue` (session resume), the chat, the picker, `/model`, `miso models` and `miso doctor`. Tested with `agy acp`.
 - **Git worktree per conversation.** `chat.worktree = "ask" | "always"` or `miso --worktree` runs a conversation on its own `miso/<id>` branch. `/worktree` shows its diff; `/worktree merge [--commit]`, `remove [--force]` and `path` manage it. Nothing is deleted automatically, and `--resume` reopens the conversation in its worktree.

@@ -8,6 +8,7 @@ pub mod policy;
 pub mod prompts;
 pub mod roles;
 pub mod signals;
+pub mod stats;
 pub mod verdict;
 
 use crate::registry::RoutingConfig;

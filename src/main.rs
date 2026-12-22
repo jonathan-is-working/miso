@@ -136,6 +136,18 @@ enum Cmd {
         #[arg(short, default_value_t = 10)]
         n: usize,
     },
+    /// What the local history says about the routing: per profile, pattern and kind of request
+    Stats {
+        /// Period to look at, in days
+        #[arg(long, default_value_t = 30)]
+        days: u64,
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+        /// Only the current project
+        #[arg(long)]
+        project: bool,
+    },
     /// Profile catalogue and admissibility
     Profiles,
     /// Check installed CLIs, listable models and the selector
@@ -412,6 +424,16 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
                     t.profile.id,
                     last.and_then(|r| r.summary.as_deref()).map(|s| adapters::short(s, 60)).unwrap_or_default()
                 );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Stats { days, json, project: only_here }) => {
+            let store = open_store()?;
+            let s = fusion::stats::aggregate(store.tasks(), sessions::now(), days, only_here.then_some(project.as_str()));
+            if json {
+                println!("{}", serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?);
+            } else {
+                print!("{}", fusion::stats::render(&s, &|t| st.bold(t)));
             }
             Ok(ExitCode::SUCCESS)
         }

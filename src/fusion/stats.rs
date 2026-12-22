@@ -1,0 +1,372 @@
+//! What the local task history says about the routing: per profile, per pattern, per kind.
+//! Pure aggregation over `Task`s (read from `tasks.json`); nothing here leaves the machine.
+
+use crate::sessions::{Status, Task};
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+const DAY: u64 = 86_400;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProfileStats {
+    pub profile: String,
+    pub runs: usize,
+    /// Share of runs that finished (not failed, suspect or interrupted), in percent.
+    pub success_pct: f64,
+    pub median_duration_ms: u64,
+    pub cost_usd: f64,
+    /// Share of the profile's writing turns that the user undid soon after, in percent.
+    pub undo_pct: f64,
+    /// Share of its turns the user overrode by switching agent or model, in percent.
+    pub override_pct: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PatternStats {
+    pub pattern: String,
+    pub turns: usize,
+    /// Reviewer verdicts that accepted, over the verdicts that were understood (None: no verdict).
+    pub accept_pct: Option<f64>,
+    pub escalations: usize,
+    pub revisions: usize,
+    /// Cost of the passes after the main one.
+    pub extra_cost_usd: f64,
+    /// Cost of the main passes, to read the extra cost against.
+    pub main_cost_usd: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct KindStats {
+    pub kind: String,
+    pub turns: usize,
+    pub top_profile: String,
+    pub success_pct: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Stats {
+    pub days: u64,
+    pub tasks: usize,
+    pub profiles: Vec<ProfileStats>,
+    pub patterns: Vec<PatternStats>,
+    pub kinds: Vec<KindStats>,
+}
+
+/// A pass that read and judged but did not change the project's files.
+pub fn is_reviewer(role: Option<&str>) -> bool {
+    matches!(role, Some("judge" | "critic"))
+}
+
+/// A pass of the main agent: not a reviewer, not an escalation or revision.
+fn is_main(role: Option<&str>) -> bool {
+    matches!(role, None | Some("main"))
+}
+
+fn pct(n: usize, d: usize) -> f64 {
+    if d == 0 {
+        0.0
+    } else {
+        (n as f64 * 1000.0 / d as f64).round() / 10.0
+    }
+}
+
+fn median(mut v: Vec<u64>) -> u64 {
+    if v.is_empty() {
+        return 0;
+    }
+    v.sort_unstable();
+    let m = v.len() / 2;
+    if v.len() % 2 == 1 {
+        v[m]
+    } else {
+        (v[m - 1] + v[m]) / 2
+    }
+}
+
+fn cost(t: &Task) -> f64 {
+    t.runs.iter().filter_map(|r| r.usage.cost_usd).sum::<f64>() + 0.0
+}
+
+/// Tasks created in the last `days` days (and of `project`, when given).
+pub fn window<'a>(tasks: &'a [Task], now: u64, days: u64, project: Option<&str>) -> Vec<&'a Task> {
+    let since = now.saturating_sub(days * DAY);
+    tasks.iter().filter(|t| t.created_at >= since && project.is_none_or(|p| t.project == p)).collect()
+}
+
+pub fn aggregate(tasks: &[Task], now: u64, days: u64, project: Option<&str>) -> Stats {
+    let tasks = window(tasks, now, days, project);
+    Stats { days, tasks: tasks.len(), profiles: by_profile(&tasks), patterns: by_pattern(&tasks), kinds: by_kind(&tasks) }
+}
+
+fn by_profile(tasks: &[&Task]) -> Vec<ProfileStats> {
+    let mut groups: BTreeMap<&str, Vec<&Task>> = BTreeMap::new();
+    for t in tasks {
+        groups.entry(t.profile.id.as_str()).or_default().push(t);
+    }
+    let mut out: Vec<ProfileStats> = groups
+        .into_iter()
+        .map(|(id, ts)| {
+            let runs: Vec<_> = ts.iter().flat_map(|t| &t.runs).collect();
+            // undo and override are judged on the turns whose result the user kept or not
+            let turns: Vec<&&Task> = ts.iter().filter(|t| t.runs.iter().any(|r| !is_reviewer(r.role.as_deref()))).collect();
+            ProfileStats {
+                profile: id.to_string(),
+                runs: runs.len(),
+                success_pct: pct(runs.iter().filter(|r| r.status == Status::Finished).count(), runs.len()),
+                median_duration_ms: median(runs.iter().map(|r| r.duration_ms).collect()),
+                cost_usd: ts.iter().map(|t| cost(t)).sum::<f64>() + 0.0,
+                undo_pct: pct(turns.iter().filter(|t| t.undone).count(), turns.len()),
+                override_pct: pct(turns.iter().filter(|t| t.overridden).count(), turns.len()),
+            }
+        })
+        .filter(|p| p.runs > 0)
+        .collect();
+    out.sort_by(|a, b| b.runs.cmp(&a.runs).then(a.profile.cmp(&b.profile)));
+    out
+}
+
+fn by_pattern(tasks: &[&Task]) -> Vec<PatternStats> {
+    let mut groups: BTreeMap<String, Vec<&Task>> = BTreeMap::new();
+    for t in tasks.iter().filter(|t| t.tier.is_some() || t.pattern.is_some()) {
+        groups.entry(t.pattern.clone().unwrap_or_else(|| "single".into())).or_default().push(t);
+    }
+    groups
+        .into_iter()
+        .map(|(pattern, ts)| {
+            let runs: Vec<_> = ts.iter().flat_map(|t| &t.runs).collect();
+            let role = |name: &str| runs.iter().filter(|r| r.role.as_deref() == Some(name)).count();
+            let verdicts: Vec<&str> = runs
+                .iter()
+                .filter(|r| is_reviewer(r.role.as_deref()))
+                .filter_map(|r| r.verdict.as_deref())
+                .filter(|v| *v != "unknown")
+                .collect();
+            let run_cost =
+                |main: bool| -> f64 { runs.iter().filter(|r| is_main(r.role.as_deref()) == main).filter_map(|r| r.usage.cost_usd).sum() };
+            PatternStats {
+                pattern,
+                turns: ts.iter().filter(|t| t.runs.iter().any(|r| is_main(r.role.as_deref()))).count(),
+                accept_pct: (!verdicts.is_empty()).then(|| pct(verdicts.iter().filter(|v| **v == "accept").count(), verdicts.len())),
+                escalations: role("escalate"),
+                revisions: role("revise"),
+                extra_cost_usd: run_cost(false),
+                main_cost_usd: run_cost(true),
+            }
+        })
+        .collect()
+}
+
+fn by_kind(tasks: &[&Task]) -> Vec<KindStats> {
+    let mut groups: BTreeMap<&str, Vec<&Task>> = BTreeMap::new();
+    for t in tasks {
+        if let Some(k) = t.kind.as_deref() {
+            groups.entry(k).or_default().push(t);
+        }
+    }
+    let mut out: Vec<KindStats> = groups
+        .into_iter()
+        .map(|(kind, ts)| {
+            let mut used: BTreeMap<&str, usize> = BTreeMap::new();
+            for t in &ts {
+                *used.entry(t.profile.id.as_str()).or_default() += 1;
+            }
+            // most used; the name breaks a tie so the output is stable
+            let top = used.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|(p, _)| p.to_string()).unwrap_or_default();
+            let runs: Vec<_> = ts.iter().flat_map(|t| &t.runs).collect();
+            KindStats {
+                kind: kind.to_string(),
+                turns: ts.len(),
+                top_profile: top,
+                success_pct: pct(runs.iter().filter(|r| r.status == Status::Finished).count(), runs.len()),
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| b.turns.cmp(&a.turns).then(a.kind.cmp(&b.kind)));
+    out
+}
+
+fn secs(ms: u64) -> String {
+    format!("{:.1} s", ms as f64 / 1000.0)
+}
+
+/// The text report; `bold` styles the headings (identity when colours are off).
+pub fn render(s: &Stats, bold: &dyn Fn(&str) -> String) -> String {
+    let mut o = String::new();
+    o.push_str(&format!("{}\n", bold(&format!("Routing statistics · last {} days · {} tasks (local data only)", s.days, s.tasks))));
+    if s.tasks == 0 {
+        o.push_str("\nNo task recorded in this period.\n");
+        return o;
+    }
+    o.push_str(&format!("\n{}\n", bold("Per profile")));
+    o.push_str(&format!(
+        "  {:<30} {:>5} {:>9} {:>9} {:>10} {:>7} {:>9}\n",
+        "profile", "runs", "success", "median", "cost", "undo", "override"
+    ));
+    for p in &s.profiles {
+        o.push_str(&format!(
+            "  {:<30} {:>5} {:>8.0}% {:>9} {:>10} {:>6.0}% {:>8.0}%\n",
+            p.profile,
+            p.runs,
+            p.success_pct,
+            secs(p.median_duration_ms),
+            format!("{:.4} USD", p.cost_usd),
+            p.undo_pct,
+            p.override_pct
+        ));
+    }
+    if !s.patterns.is_empty() {
+        o.push_str(&format!("\n{}\n", bold("Per pattern")));
+        o.push_str(&format!(
+            "  {:<10} {:>6} {:>8} {:>11} {:>10} {:>12}  {}\n",
+            "pattern", "turns", "accept", "escalations", "revisions", "extra cost", "vs main"
+        ));
+        for p in &s.patterns {
+            let accept = p.accept_pct.map(|a| format!("{a:.0}%")).unwrap_or_else(|| "—".into());
+            let vs = if p.main_cost_usd > 0.0 && p.extra_cost_usd > 0.0 {
+                format!("+{:.0}%", p.extra_cost_usd * 100.0 / p.main_cost_usd)
+            } else {
+                "—".into()
+            };
+            o.push_str(&format!(
+                "  {:<10} {:>6} {:>8} {:>11} {:>10} {:>12}  {}\n",
+                p.pattern,
+                p.turns,
+                accept,
+                p.escalations,
+                p.revisions,
+                format!("{:.4} USD", p.extra_cost_usd),
+                vs
+            ));
+        }
+    }
+    if !s.kinds.is_empty() {
+        o.push_str(&format!("\n{}\n", bold("Per kind of request")));
+        o.push_str(&format!("  {:<10} {:>6}  {:<22} {:>8}\n", "kind", "turns", "most used profile", "success"));
+        for k in &s.kinds {
+            o.push_str(&format!("  {:<10} {:>6}  {:<22} {:>7.0}%\n", k.kind, k.turns, k.top_profile, k.success_pct));
+        }
+    }
+    o
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::registry::tests::SAMPLE;
+    use crate::registry::Config;
+    use crate::selector::Source;
+    use crate::sessions::{DecisionRecord, RunRecord, Usage};
+
+    pub const NOW: u64 = 100 * DAY;
+
+    /// One pass as a task: (profile index, role, status, verdict, cost, age in days).
+    #[allow(clippy::too_many_arguments)]
+    pub fn task(profile: usize, role: &str, status: Status, verdict: Option<&str>, cost: f64, age_days: u64) -> Task {
+        let cfg = Config::parse(SAMPLE).unwrap();
+        let at = NOW - age_days * DAY;
+        Task {
+            id: format!("t{at}-{profile}-{role}"),
+            project: "/p".into(),
+            created_at: at,
+            updated_at: at,
+            profile: cfg.profiles[profile].clone(),
+            decision: DecisionRecord { source: Source::Llm, reason: "r".into(), selector_usage: None, selector_called: true },
+            native_session_id: None,
+            status,
+            runs: vec![RunRecord {
+                kind: "chat".into(),
+                started_at: at,
+                duration_ms: 4000,
+                status,
+                exit_code: Some(0),
+                usage: Usage { input_tokens: None, output_tokens: None, cost_usd: Some(cost) },
+                summary: None,
+                blockers: vec![],
+                error: None,
+                model: None,
+                role: Some(role.into()),
+                verdict: verdict.map(String::from),
+                issues: None,
+                wrote_during_review: false,
+            }],
+            tier: Some("high".into()),
+            pattern: Some("cascade".into()),
+            kind: (role == "main").then(|| "bugfix".into()),
+            chain_id: Some("c".into()),
+            undone: false,
+            overridden: false,
+        }
+    }
+
+    #[test]
+    fn aggregates_profiles_patterns_and_kinds_over_the_window() {
+        let mut main_a = task(0, "main", Status::Finished, None, 0.10, 1);
+        main_a.undone = true;
+        let main_b = task(0, "main", Status::Failed, None, 0.20, 2);
+        let mut main_c = task(1, "main", Status::Finished, None, 0.30, 3);
+        main_c.overridden = true;
+        let judge = task(1, "judge", Status::Finished, Some("accept"), 0.05, 1);
+        let judge2 = task(1, "judge", Status::Finished, Some("revise"), 0.05, 2);
+        let judge3 = task(1, "judge", Status::Finished, Some("unknown"), 0.05, 2);
+        let esc = task(0, "escalate", Status::Finished, None, 0.40, 2);
+        let rev = task(0, "revise", Status::Finished, None, 0.10, 2);
+        let old = task(0, "main", Status::Failed, None, 9.0, 60);
+        let all = vec![main_a, main_b, main_c, judge, judge2, judge3, esc, rev, old];
+        let s = aggregate(&all, NOW, 30, None);
+        assert_eq!(s.tasks, 8);
+
+        let p0 = s.profiles.iter().find(|p| p.profile == all[0].profile.id).unwrap();
+        // main_a, main_b, escalate, revise
+        assert_eq!(p0.runs, 4);
+        assert_eq!(p0.success_pct, 75.0);
+        assert_eq!(p0.median_duration_ms, 4000);
+        assert!((p0.cost_usd - 0.80).abs() < 1e-9);
+        // 4 writing turns, one undone
+        assert_eq!(p0.undo_pct, 25.0);
+        let p1 = s.profiles.iter().find(|p| p.profile == all[2].profile.id).unwrap();
+        // the judges are not writing turns: 1 turn, overridden
+        assert_eq!(p1.override_pct, 100.0);
+
+        let c = s.patterns.iter().find(|p| p.pattern == "cascade").unwrap();
+        assert_eq!(c.turns, 3);
+        assert_eq!(c.accept_pct, Some(50.0));
+        assert_eq!((c.escalations, c.revisions), (1, 1));
+        assert!((c.extra_cost_usd - 0.65).abs() < 1e-9);
+        assert!((c.main_cost_usd - 0.60).abs() < 1e-9);
+
+        let k = &s.kinds[0];
+        assert_eq!((k.kind.as_str(), k.turns), ("bugfix", 3));
+        assert_eq!(k.top_profile, all[0].profile.id);
+        // old task outside the window
+        assert!(aggregate(&all, NOW, 90, None).tasks == 9);
+    }
+
+    #[test]
+    fn project_filter_and_empty_history() {
+        let t = task(0, "main", Status::Finished, None, 0.1, 1);
+        assert_eq!(aggregate(std::slice::from_ref(&t), NOW, 30, Some("/other")).tasks, 0);
+        assert_eq!(aggregate(std::slice::from_ref(&t), NOW, 30, Some("/p")).tasks, 1);
+        let empty = aggregate(&[], NOW, 30, None);
+        assert!(render(&empty, &|s| s.to_string()).contains("No task recorded"));
+    }
+
+    #[test]
+    fn median_of_even_and_odd() {
+        assert_eq!(median(vec![5, 1, 3]), 3);
+        assert_eq!(median(vec![1, 2, 3, 10]), 2);
+        assert_eq!(median(vec![]), 0);
+    }
+
+    #[test]
+    fn text_report_has_the_three_tables_and_json_serializes() {
+        let all = vec![task(0, "main", Status::Finished, None, 0.1, 1), task(0, "judge", Status::Finished, Some("accept"), 0.1, 1)];
+        let s = aggregate(&all, NOW, 30, None);
+        let text = render(&s, &|s| s.to_string());
+        for head in ["Per profile", "Per pattern", "Per kind of request"] {
+            assert!(text.contains(head), "{text}");
+        }
+        let j = serde_json::to_value(&s).unwrap();
+        assert_eq!(j["tasks"], 2);
+        assert!(j["patterns"][0]["accept_pct"].is_number());
+    }
+}

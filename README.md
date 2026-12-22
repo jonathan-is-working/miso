@@ -92,6 +92,7 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 | `miso models [--refresh]` | List native models and supported reasoning efforts across all CLIs |
 | `miso profiles` · `miso doctor` | Inspect configured profiles and verify installed CLIs and selector; clears an agent held out for a login failure once its login check passes |
 | `miso status` · `miso history` | Inspect the current project's task state and recent runs |
+| `miso stats [--days N] [--json] [--project]` | What the local history says about the routing: per profile (success, median duration, cost, undo and override rates), per review pattern (accept rate, escalations, extra cost) and per kind of request. Local data only |
 
 An agent that hits a rate limit, a login failure or crashes is kept out of the routing for a while (`health.json` in the state directory, next to `tasks.json`). In the chat, if it fails before touching any file, the same message is re-run once on another agent; if files changed, miso leaves them and offers `/retry` (puts the failed attempt's files back, keeps your own edits, then re-routes). `miso run` does the same failover only when the agent called no tool.
 
