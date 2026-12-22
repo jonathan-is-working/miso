@@ -36,16 +36,33 @@ pub fn root(cwd: &Path) -> Option<PathBuf> {
     git(cwd, None, &["rev-parse", "--show-toplevel"]).ok().filter(|s| !s.is_empty()).map(PathBuf::from)
 }
 
+/// Snapshots are serialised in this process: `git add -A` on one index at a time.
+static TREE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static INDEX_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Tree of the working tree as it is now.
 fn tree(root: &Path) -> Result<String, String> {
+    let _guard = TREE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let gitdir = PathBuf::from(git(root, None, &["rev-parse", "--absolute-git-dir"])?);
-    let index = gitdir.join(format!("sr-index-{}", std::process::id()));
+    // unique per call, so that nothing else (another process included) shares the file
+    let seq = INDEX_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let index = gitdir.join(format!("sr-index-{}-{seq}", std::process::id()));
     // start from the real index: its stat cache makes `add -A` fast
     let _ = std::fs::copy(gitdir.join("index"), &index);
     let r = git(root, Some(&index), &["add", "-A", "--", "."]).and_then(|_| git(root, Some(&index), &["write-tree"]));
+    let r = r.and_then(|t| {
+        // an empty tree for a work tree that has files is a failed read, never a snapshot: undoing
+        // to it would delete every file
+        if t == EMPTY_TREE && !git(root, None, &["ls-files", "-c", "-o", "--exclude-standard", "--", "."])?.is_empty() {
+            return Err("snapshot read an empty tree (concurrent git access?)".into());
+        }
+        Ok(t)
+    });
     let _ = std::fs::remove_file(&index);
     r
 }
+
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// Snapshot of the working tree; returns its commit id.
 pub fn take(cwd: &Path) -> Result<String, String> {
@@ -409,6 +426,24 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "human b\n");
         assert_eq!(std::fs::read_to_string(dir.join("new.txt")).unwrap(), "agent new\n");
         assert_eq!(std::fs::read_to_string(dir.join("c.txt")).unwrap(), "agent c\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_snapshots_all_succeed_with_the_same_non_empty_tree() {
+        let dir = repo("concurrent");
+        let trees: Vec<_> = (0..8)
+            .map(|_| {
+                let d = dir.clone();
+                std::thread::spawn(move || (0..10).map(|_| tree(&root(&d).unwrap())).collect::<Vec<_>>())
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect();
+        let first = trees[0].clone().unwrap();
+        assert_ne!(first, EMPTY_TREE);
+        assert!(trees.iter().all(|t| t.as_deref() == Ok(first.as_str())), "{trees:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
