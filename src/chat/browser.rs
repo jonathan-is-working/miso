@@ -620,6 +620,7 @@ mod tests {
                 superseded: false,
                 review_note: None,
                 chain_id: None,
+                task_id: None,
                 display: None,
             }],
             sessions: vec![],

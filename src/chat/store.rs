@@ -63,6 +63,9 @@ pub enum SavedEntry {
         /// the reviewed turn this entry belongs to
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chain_id: Option<String>,
+        /// the task record of the run, so that undo and verdicts can still be marked after a resume
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task_id: Option<String>,
         /// the message as typed (large pastes as markers), when it differs from `user`
         #[serde(default, skip_serializing_if = "Option::is_none")]
         display: Option<String>,
@@ -263,6 +266,7 @@ mod tests {
                     superseded: false,
                     review_note: None,
                     chain_id: None,
+                    task_id: None,
                     display: None,
                 },
             ],
@@ -288,6 +292,17 @@ mod tests {
         let SavedEntry::Turn { snap_v2, .. } = serde_json::from_str(&new).unwrap() else { panic!() };
         assert!(snap_v2);
         assert!(crate::chat::state::Reply::new().snap_v2);
+    }
+
+    #[test]
+    fn the_task_id_survives_a_save_and_old_files_load_without_it() {
+        let old = r#"{"kind":"turn","user":"u","skill":null,"decision":null,"parts":[],"state":"done","error":null,"model":null,
+            "elapsed_ms":1,"input_tokens":null,"output_tokens":null,"handed":0,"session":null,"snap":"abc"}"#;
+        let SavedEntry::Turn { task_id, .. } = serde_json::from_str(old).unwrap() else { panic!() };
+        assert!(task_id.is_none());
+        let new = old.replace("\"snap\":\"abc\"", "\"snap\":\"abc\",\"task_id\":\"t-1\"");
+        let SavedEntry::Turn { task_id, .. } = serde_json::from_str(&new).unwrap() else { panic!() };
+        assert_eq!(task_id.as_deref(), Some("t-1"));
     }
 
     #[test]

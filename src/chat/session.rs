@@ -37,6 +37,7 @@ impl Chat {
                     superseded: reply.superseded,
                     review_note: reply.review_note.clone(),
                     chain_id: reply.chain_id.clone(),
+                    task_id: reply.task_id.clone(),
                     display: reply.display.clone(),
                 }),
                 _ => None,
@@ -169,6 +170,7 @@ impl Chat {
                     superseded,
                     review_note,
                     chain_id,
+                    task_id,
                     display,
                 } => {
                     let mut r = Reply::new();
@@ -194,6 +196,7 @@ impl Chat {
                     r.superseded = *superseded;
                     r.review_note = review_note.clone();
                     r.chain_id = chain_id.clone();
+                    r.task_id = task_id.clone();
                     r.display = display.clone();
                     let skill = skill.as_ref().map(|n| {
                         self.skills.iter().find(|s| &s.name == n).cloned().unwrap_or(Skill {
