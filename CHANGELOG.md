@@ -8,6 +8,17 @@ All notable changes to Miso are listed here. The format follows
 
 ### Added
 
+- **Fusion routing, now the default.** Requests are routed by the class they need (`fast`, `balanced`, `frontier`), from signals read in the request (kind, scope, risk, continuation); quota is a soft constraint and the agent holding the conversation is kept when it is capable. The selector also gets the last three exchanges and may answer `review_worth`. `[routing]` configures it (`mode`, `tier`, `review_min_lines`, `review_rounds`, `max_passes`, `review_diff_chars`, `critics`, `parallel_critics`, `learn`, `headless_review`). Profiles gain `class` and `roles`, and `cost_tier` is validated; `miso doctor` shows the class.
+- **Tiers `eco`, `standard`, `high`, `max`.** `/eco`, `/tier`, `/fusion` and `Ctrl-F` in the chat (shown in the status line), `--eco` and `--tier` on `miso`, `miso run`, `miso route` and `miso stats`. `eco` is the previous quota-saving routing, unchanged (pinned by a table of 20 prompts). `standard` is one pass. `high` and `max` review a turn that wrote files, which costs extra passes (more quota and time) on the turns they review.
+- **Cascade and critique reviews.** In a cascade, a judge from another agent reads the diff; on a reject the draft is put back and a stronger agent takes over. In a critique, critics from other model families read it (in parallel with `parallel_critics`, verdicts merged and attributed), then the main revises. At `max`, a high-risk text answer is critiqued too. Reviewers run read-only and the working tree is checked after each pass: a reviewer that wrote has its changes undone and flagged. Passes fold into one line under the reply (`Ctrl-T` unfolds them), `/undo` undoes a reviewed turn as a whole, `/redo` brings back a rejected draft that was put back, and a message sent during a review is queued.
+- **`/review [fix|revert]`** rebuilt on the same read-only verified passes: structured verdicts from other families, `fix` applies the issues, `revert` undoes stray changes.
+- **`/why`** shows the tier, signals, plan, each role's choice and verdict, and the cost and duration of every pass. `miso route --tier high "<prompt>"` shows the review a prompt would get without running anything.
+- **Agent health and failover.** Rate limits, login failures, crashes and timeouts put an agent on a cooldown (`health.json`) that keeps it out of every tier; `miso route` and `miso doctor` list them. In the chat, a turn that failed before writing is re-run once on another agent; if files changed, `/retry` puts them back and re-routes. `miso run` fails over only when no tool was called.
+- **Headless review in `miso run`.** `--tier high|max` (or `routing.headless_review = true`) reviews the change like the chat, with progress on stderr and, when a rejected draft was put back, its snapshot and a `git restore` command. `--output-format json` prints one report on stdout; `--usage-output-file <path>` writes token and cost totals per pass. Exit codes are in `miso run --help`.
+- **Desktop notifications** (`chat.notify = true`) at the end of a long or reviewed turn and on an approval request (OSC 777, `notify-send` as a fallback).
+- **Dashboard Fusion panel**: pattern split, judge accept rate, escalations and the extra cost of each pattern.
+- **`MISO_CONFIG`, `MISO_STATE_DIR` and `MISO_COMPANION_PIXELS`** environment variables; the `SR_*` names still work.
+- `config.example.toml` documents every option, and a test parses it.
 - **Adaptive gating (`routing.learn`, on by default).** From the last 30 days of local history, with at least 10 samples: a review is skipped when the judge accepted more than 90% of similar turns (same kind of request, same class of main), and a profile that failed or was undone in more than 30% of its runs is dropped when another of its class is available, or ranked after the others. Fusion tiers only; eco is unchanged. Each decision says why in `/why`.
 - **`miso stats`.** Per profile, per review pattern and per kind of request, from the local task history (`--days`, `--json`, `--project`). Tasks and runs now also record the tier, pattern, kind of request, the role and verdict of each pass, and two implicit signals: a turn undone with `/undo` within the next 2 user turns, and a turn whose agent or model the user switched by hand before sending anything else. Nothing leaves the machine.
 - **`miso stats --reset`.** Forgets the task history the learning reads, after a y/N question (`--yes` skips it) and a copy in `tasks.json.bak`. The latest task of each project stays so `miso continue` still works. The history is local; there is no network telemetry.
@@ -22,11 +33,24 @@ All notable changes to Miso are listed here. The format follows
 
 ### Changed
 
+- **Breaking:** the default routing is now `fusion` at tier `standard`, which routes by capability. For the previous quota-saving behaviour, set `routing.mode = "eco"` (or use `--eco`, or `/eco` in a session). `high` and `max` are opt-in and cost extra review passes.
+- **Breaking:** the configuration is rejected when `routing.max_passes` is less than `routing.critics + 2`, since a turn needs room for the main, every critic and a revision.
+- **Breaking:** `miso run` exits with code 3 only when a review ran and actionable issues (critical or high, or a reject) remain. Without a review the codes are 0, 1 and 130.
+- **Breaking:** agents now run in their own process group, which is killed as a whole on timeout or interrupt, including a grandchild that holds the pipes. A process that detaches itself with `setsid` still escapes it.
+- Snapshots are anchored under `refs/miso/snapshots/` (was `refs/sr/snapshots/`). Existing snapshots stay restorable and are counted when pruning.
+- The default working folder is `.miso` (was `.sr`). A project that already has `.sr` and no `.miso` keeps using `.sr`; prompt commands are read from `.miso/commands` then `.sr/commands`.
+- Quota readings are cached for 45 s.
+- A clean exit with no end event is marked suspect by the supervisor.
 - A permission level a CLI does not support now runs as the nearest stricter level, or warns when only looser ones exist. agy at `edits` now uses `--mode=accept-edits` (edits only, no commands).
 - The chat module is split into focused files. No behaviour change.
 
 ### Fixed
 
+- `/undo` waits for the end snapshot, `/redo` keeps later edits, and `/undo` no longer reverts edits made after a resume.
+- A review never starts from a fresh snapshot or through a stale writer, an unchecked reviewer discards only its own verdict, and a reviewer's changes are reverted only for the files its write tools named, never your work.
+- A reviewer's verdict is read from its own fenced block, not from an object quoted in the diff; availability failures are classified only from messages a CLI prints.
+- The selector sends the agy prompt on stdin rather than argv.
+- Snapshot trees are safe under concurrent use, and keep the index mtime so same-second rewrites are seen.
 - An ACP turn is refused when the session mode for the permission level cannot be set, instead of running in the agent's default mode.
 - ACP `delete` and `move` requests are no longer approved by a "don't ask again" rule given for edits.
 - An interrupt sent between ACP session creation and the prompt is no longer lost.
