@@ -215,10 +215,19 @@ impl Catalog {
 /// (their accepted efforts are still recorded).
 pub fn augment(cfg: &mut Config, cat: &Catalog) {
     let add = cfg.routing.catalog != "off";
+    // no profile enabled at all (a fresh configuration): every agent is on, else nothing could route
+    let none_enabled = !cfg.profiles.iter().any(|p| p.enabled);
     for m in cat.models.iter().filter(|m| add && !m.legacy) {
         // only for agents the user routes to (an agent whose profiles are all disabled stays off)
-        if cfg.profiles.iter().any(|p| p.enabled && p.agent == m.agent) {
+        if none_enabled || cfg.profiles.iter().any(|p| p.enabled && p.agent == m.agent) {
             add_model(cfg, m);
+        }
+    }
+    // the reference of a fresh configuration is disabled: the fallback is a model that runs
+    if none_enabled && add && !cfg.profiles.iter().any(|p| p.enabled && p.id == cfg.reference) {
+        let pick = ["claude-sonnet", "claude-opus"].iter().find_map(|id| cfg.profiles.iter().find(|p| p.enabled && p.id == *id));
+        if let Some(p) = pick.or_else(|| cfg.profiles.iter().find(|p| p.enabled)) {
+            cfg.reference = p.id.clone();
         }
     }
     for p in &cfg.profiles {
@@ -290,6 +299,17 @@ fn class_of(model: &str) -> Option<crate::fusion::Class> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_fresh_configuration_routes_over_every_agent_with_a_working_reference() {
+        let mut cfg =
+            Config::parse("reference = \"gone\"\n[[profile]]\nid = \"gone\"\nagent = \"claude\"\nmodel = \"x\"\nenabled = false\n")
+                .unwrap();
+        let cat = Catalog { fetched_at: 0, errors: vec![], models: claude_models() };
+        augment(&mut cfg, &cat);
+        assert!(cfg.profiles.iter().any(|p| p.enabled && p.id == "claude-sonnet"));
+        assert_eq!(cfg.reference, "claude-sonnet");
+    }
+
     use super::*;
 
     #[test]
