@@ -870,7 +870,7 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
     pub(super) fn undo(&mut self, env: &Env, all: bool) {
         let warn = Style::default().fg(th::due());
         let last = self.entries.iter().enumerate().rev().find_map(|(i, e)| match e {
-            Entry::Turn { reply, .. } if reply.snap.is_some() && !reply.undone => {
+            Entry::Turn { reply, .. } if reply.snap.is_some() && !reply.undone && !reply.never_ran() => {
                 Some((i, reply.snap.clone().unwrap_or_default(), reply.snap_end.clone(), reply.end_slot.clone(), !reply.snap_v2))
             }
             _ => None,
@@ -968,7 +968,11 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
             .iter()
             .enumerate()
             .filter_map(|(i, e)| match e {
-                Entry::Turn { reply, .. } if reply.chain_id.as_deref() == Some(cid) && reply.snap.is_some() && !reply.undone => Some(i),
+                Entry::Turn { reply, .. }
+                    if reply.chain_id.as_deref() == Some(cid) && reply.snap.is_some() && !reply.undone && !reply.never_ran() =>
+                {
+                    Some(i)
+                }
                 _ => None,
             })
             .collect();

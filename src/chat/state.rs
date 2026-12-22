@@ -161,6 +161,16 @@ impl Reply {
             pattern: None,
         }
     }
+    /// A pass of a reviewed turn that never started (stopped first, or its snapshots failed):
+    /// there is nothing of it to undo, and it must not stand in the way of `/undo`.
+    pub(super) fn never_ran(&self) -> bool {
+        self.chain_id.is_some()
+            && matches!(self.state, State::Failed | State::Interrupted)
+            && self.snap_end.is_none()
+            && self.end_slot.is_none()
+            && self.parts.is_empty()
+            && self.session.is_none()
+    }
     pub(super) fn text(&self) -> String {
         let t: Vec<&str> = self.parts.iter().filter_map(|p| if let Part::Text(t) = p { Some(t.trim()) } else { None }).collect();
         t.join("\n\n")
@@ -628,5 +638,38 @@ mod undo_wait_tests {
         assert_eq!(w.on_end_snap(3, "abc", true), WaitVerdict::Cancel);
         assert_eq!(w.on_end_snap(2, "abc", false), WaitVerdict::Keep);
         assert_eq!(w.on_end_snap(3, "other", false), WaitVerdict::Keep, "a new conversation reusing the index");
+    }
+}
+
+#[cfg(test)]
+mod never_ran_tests {
+    use super::*;
+
+    #[test]
+    fn a_chain_pass_that_never_started_is_recognised() {
+        let mut r = Reply::new();
+        r.chain_id = Some("c".into());
+        r.snap = Some("abc".into());
+        r.end(State::Interrupted);
+        assert!(r.never_ran());
+        // it ran: parts, a session, an end snapshot (or one being taken) say so
+        let mut ran = Reply::new();
+        ran.chain_id = Some("c".into());
+        ran.parts.push(Part::Text("hi".into()));
+        ran.end(State::Failed);
+        assert!(!ran.never_ran());
+        let mut done = Reply::new();
+        done.chain_id = Some("c".into());
+        done.end(State::Done);
+        assert!(!done.never_ran());
+        // an ordinary turn is never a stub
+        let mut plain = Reply::new();
+        plain.end(State::Failed);
+        assert!(!plain.never_ran());
+        let mut with_end = Reply::new();
+        with_end.chain_id = Some("c".into());
+        with_end.snap_end = Some("e".into());
+        with_end.end(State::Failed);
+        assert!(!with_end.never_ran());
     }
 }

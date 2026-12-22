@@ -122,7 +122,10 @@ impl Chat {
                     failed = Some("stopped before it started".to_string());
                 }
                 if let Some(rep) = self.reply_mut(entry) {
-                    rep.snap = snap;
+                    // only a pass that starts has a snapshot to be undone to
+                    if failed.is_none() {
+                        rep.snap = snap;
+                    }
                     if let Some(why) = &failed {
                         rep.error = Some(why.clone());
                         rep.end(if stopped { State::Interrupted } else { State::Failed });
@@ -130,6 +133,12 @@ impl Chat {
                 }
                 if failed.is_none() {
                     self.launch_pass(spec, env);
+                    // the CLI could not even be spawned: nothing ran, nothing to undo
+                    if !matches!(self.phase, Phase::Running(_)) {
+                        if let Some(rep) = self.reply_mut(entry) {
+                            rep.snap = None;
+                        }
+                    }
                 }
                 self.sync(entry);
                 // a pass that did not start has ended: the chain moves on
