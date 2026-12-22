@@ -8,7 +8,7 @@
 //!   automatically in kitty;
 //! - **half blocks** (`▀ ▄ █`, 1 × 2 pixels per cell): 16 × 12 pixels, everywhere else.
 //!
-//! `MISO_COMPANION_PIXELS=octant|half` (or the older `MISO_COMPANION_PIXELS`) forces one. Each resolution has its own base art (below),
+//! `MISO_COMPANION_PIXELS=octant|half` (or the older `SR_COMPANION_PIXELS`) forces one. Each resolution has its own base art (below),
 //! and each state's frames come from it by a few
 //! deterministic transforms (shift, squash, face, satellites): every frame has the same size.
 //!

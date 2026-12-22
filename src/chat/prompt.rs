@@ -1,15 +1,17 @@
 use super::*;
 
-/// Create the hidden working folder (ignored by git through its own `.gitignore`).
-/// The work folder under `cwd`. With the default name (`.miso`), a project that has the former
-/// `.sr` folder and no `.miso` keeps using `.sr`.
+/// The work folder under `cwd`. With the default name (`.miso`), a project whose former `.sr`
+/// folder holds the work-folder markers (`state/` or `.gitignore`) while `.miso` holds none keeps
+/// using `.sr`. A `.miso` that exists only for its `commands/` does not move the work folder.
 pub(super) fn work_dir_path(cwd: &std::path::Path, rel: &str) -> PathBuf {
-    if rel == crate::registry::DEFAULT_WORK_DIR && !cwd.join(rel).exists() && cwd.join(".sr").is_dir() {
+    let marked = |d: &str| cwd.join(d).join("state").exists() || cwd.join(d).join(".gitignore").exists();
+    if rel == crate::registry::DEFAULT_WORK_DIR && !marked(rel) && marked(".sr") {
         return cwd.join(".sr");
     }
     cwd.join(rel)
 }
 
+/// Create the hidden working folder (ignored by git through its own `.gitignore`).
 pub(super) fn ensure_work_dir(cwd: &std::path::Path, rel: &str) -> PathBuf {
     let d = work_dir_path(cwd, rel);
     let _ = std::fs::create_dir_all(&d);
@@ -480,13 +482,17 @@ mod tests {
         assert_eq!(std::fs::read_to_string(d.join(".gitignore")).unwrap().lines().last(), Some("*"));
         let _ = std::fs::remove_dir_all(&tmp);
         // a project with the former `.sr` folder and no `.miso` keeps it
-        std::fs::create_dir_all(tmp.join(".sr")).unwrap();
+        std::fs::create_dir_all(tmp.join(".sr/state")).unwrap();
         assert_eq!(ensure_work_dir(&tmp, ".miso"), tmp.join(".sr"));
         assert!(!tmp.join(".miso").exists());
+        // `.miso` that only holds commands/ does not take the work folder away from `.sr`
+        std::fs::create_dir_all(tmp.join(".miso/commands")).unwrap();
+        assert_eq!(work_dir_path(&tmp, ".miso"), tmp.join(".sr"));
+        std::fs::remove_dir_all(tmp.join(".miso")).unwrap();
         // an explicit other name is respected
         assert_eq!(ensure_work_dir(&tmp, ".work"), tmp.join(".work"));
-        // once `.miso` exists, it wins
-        std::fs::create_dir_all(tmp.join(".miso")).unwrap();
+        // once `.miso` holds its own state, it wins
+        std::fs::create_dir_all(tmp.join(".miso/state")).unwrap();
         assert_eq!(ensure_work_dir(&tmp, ".miso"), tmp.join(".miso"));
         let _ = std::fs::remove_dir_all(&tmp);
         assert_eq!(with_note("/sr-echo go\n\nctx", "N", true), "/sr-echo go\n\nN\n\nctx");
