@@ -72,11 +72,9 @@ pub fn plan_turn(
     slot: Option<snapshot::EndSlot>,
     learned: Option<&crate::fusion::learn::Learned>,
 ) -> Result<FusionPlan, String> {
-    let end = slot
-        .and_then(|s| s.wait(Duration::from_secs(30)))
-        .flatten()
-        .or_else(|| snapshot::take_end(cwd))
-        .ok_or("no end-of-turn snapshot")?;
+    // never a fresh snapshot here: it would hold what the user edited since the turn ended, and
+    // a reject would put that back
+    let end = slot.and_then(|s| s.wait(Duration::from_secs(30))).flatten().ok_or("no end-of-turn snapshot")?;
     let (diff, stat) = snapshot::diff(cwd, start, &end)?;
     let files = snapshot::files_between(cwd, start, &end)?.len();
     let changed = ChangeStats { files, lines: count_lines(&diff) };
@@ -428,5 +426,29 @@ impl Chat {
         };
         self.persist(env);
         self.fusion_apply(step, env)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_an_end_snapshot_the_turn_is_not_reviewed_and_no_fresh_snapshot_is_taken() {
+        let cfg = Config::parse(crate::registry::tests::SAMPLE).unwrap();
+        let decision = super::super::review::review_decision(cfg.profiles[0].clone(), "t");
+        // a directory that is not a repository: a fresh snapshot could not be taken anyway, and
+        // the error must be the missing end snapshot, not a git one
+        let dir = std::env::temp_dir().join(format!("miso-fusion-noend-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = plan_turn(&cfg, &dir, Tier::High, "fix it", &decision, "abc", None, None);
+        assert_eq!(r.err().as_deref(), Some("no end-of-turn snapshot"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn counts_added_and_removed_lines_not_headers() {
+        let d = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-old\n+new\n same\n";
+        assert_eq!(count_lines(d), 2);
     }
 }

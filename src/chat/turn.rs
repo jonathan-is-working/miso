@@ -827,6 +827,13 @@ impl Chat {
             Phase::Info { .. } => self.phase = Phase::Idle,
             // snapshots or an end check in progress: they finish (data must not be left half
             // reverted), but nothing follows them
+            Phase::Guard { .. } if self.fusion_wait.is_some() => {
+                // the turn is being read for a review: stop waiting; the worker's late answer is
+                // dropped (its generation no longer matches the phase)
+                self.fusion_wait = None;
+                self.phase = Phase::Idle;
+                self.info(vec![Line::styled("  ◆ review skipped: stopped while the change was being read", dim())]);
+            }
             Phase::Guard { .. } => {
                 self.fusion_wait = None;
                 if self.chain.take().is_some() {
