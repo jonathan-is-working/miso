@@ -383,6 +383,15 @@ impl RoutingConfig {
                 return Err(format!("[routing] {name}: must be at least 1"));
             }
         }
+        // the main pass, every critic, and the revision that answers them
+        if self.max_passes < self.critics + 2 {
+            return Err(format!(
+                "[routing] max_passes = {}: too low for critics = {} (needs at least critics + 2 = {}: the main pass, each critic and the revision)",
+                self.max_passes,
+                self.critics,
+                self.critics + 2
+            ));
+        }
         Ok(())
     }
 }
@@ -792,15 +801,20 @@ enabled = false
         let c = Config::parse(SAMPLE).unwrap();
         assert_eq!(c.routing, RoutingConfig::default());
         assert_eq!((c.routing.mode.as_str(), c.routing.tier.as_str()), ("fusion", "standard"));
-        let eco = format!("{SAMPLE}\n[routing]\nmode = \"eco\"\nmax_passes = 2\n");
+        let eco = format!("{SAMPLE}\n[routing]\nmode = \"eco\"\nmax_passes = 3\ncritics = 1\n");
         let c = Config::parse(&eco).unwrap();
-        assert_eq!((c.routing.mode.as_str(), c.routing.max_passes, c.routing.critics), ("eco", 2, 2));
+        assert_eq!((c.routing.mode.as_str(), c.routing.max_passes, c.routing.critics), ("eco", 3, 1));
         let bad = format!("{SAMPLE}\n[routing]\nmode = \"turbo\"\n");
         assert!(Config::parse(&bad).unwrap_err().contains("mode \"turbo\""));
         let bad = format!("{SAMPLE}\n[routing]\ntier = \"ultra\"\n");
         assert!(Config::parse(&bad).unwrap_err().contains("tier \"ultra\""));
         let bad = format!("{SAMPLE}\n[routing]\nmax_passes = 0\n");
         assert!(Config::parse(&bad).unwrap_err().contains("max_passes"));
+        // the main pass, 2 critics and the revision need 4 passes
+        let bad = format!("{SAMPLE}\n[routing]\nmax_passes = 3\n");
+        assert!(Config::parse(&bad).unwrap_err().contains("critics + 2"));
+        let ok = format!("{SAMPLE}\n[routing]\nmax_passes = 5\ncritics = 3\n");
+        assert!(Config::parse(&ok).is_ok());
     }
 
     #[test]
