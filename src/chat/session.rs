@@ -215,6 +215,7 @@ impl Chat {
         self.title = Some(c.title.clone());
         self.redo.clear();
         self.undo_wait = None;
+        (self.route_ctx, self.retry_offer, self.pending_failure) = (None, None, None);
 
         // the terminal is cleared before the conversation is shown (no mix with what was there)
         self.pending.clear();

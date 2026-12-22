@@ -180,6 +180,19 @@ impl Chat {
                 _ => None,
             });
         }
+        self.route_ctx = Some(RouteCtx {
+            entry,
+            cfg: cfg.clone(),
+            request: request.clone(),
+            manual: manual.clone(),
+            prefer: prefer.clone(),
+            tier,
+            input: input.clone(),
+            forced: manual.is_set() || self.lock.is_some(),
+            retried: false,
+            failed: vec![],
+        });
+        self.retry_offer = None;
         std::thread::spawn(move || {
             // the snapshot for /undo is taken while the selector thinks
             let snap = if snap { snapshot::take(&cwd).ok() } else { None };
@@ -505,6 +518,7 @@ impl Chat {
                 self.title = None;
                 self.redo.clear();
                 self.undo_wait = None;
+                (self.route_ctx, self.retry_offer, self.pending_failure) = (None, None, None);
                 self.undo_note = false;
                 self.note_changes_left();
                 self.set_work(env, None);
@@ -698,6 +712,7 @@ impl Chat {
                     Style::default().fg(th::ok()),
                 )]);
             }
+            "retry" => return self.guard_idle_then(env, |c, env| c.retry(env), "retry"),
             "undo" => return self.guard_idle_then(env, |c, env| c.undo(env, arg.trim() == "all"), "undo"),
             "redo" => return self.guard_idle_then(env, Self::redo_last, "redo"),
             "review" => {

@@ -51,6 +51,11 @@ pub const COMMANDS: &[Command] = &[
         help: "put back what the last turn changed (any agent); files you edited since are kept, `all` takes them too",
     },
     Command { name: "redo", args: "", help: "cancel the last /undo" },
+    Command {
+        name: "retry",
+        args: "",
+        help: "after an agent failed (rate limit, login, crash): put its files back, then run the message on another agent",
+    },
     Command { name: "review", args: "[focus]", help: "review the uncommitted changes, by another agent than the one that wrote them" },
     Command { name: "ask", args: "<question>", help: "side question: quick answer from a cheap agent, kept out of the conversation" },
     Command { name: "context", args: "", help: "how full each agent's context window is" },

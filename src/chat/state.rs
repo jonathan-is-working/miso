@@ -93,6 +93,9 @@ pub(super) struct Reply {
     pub(super) read_only: bool,
     /// The message as typed, when it differs from what was sent (large pastes as markers).
     pub(super) display: Option<String>,
+    /// This failed attempt was retried on another agent (a later entry holds the new attempt):
+    /// the next agent is not handed it. Not saved.
+    pub(super) superseded: bool,
 }
 
 impl Reply {
@@ -128,6 +131,7 @@ impl Reply {
             aside: false,
             display: None,
             read_only: false,
+            superseded: false,
         }
     }
     pub(super) fn text(&self) -> String {
@@ -206,6 +210,9 @@ pub(super) enum Msg {
     Compacted(u64, AgentKind, Result<Option<String>, String>),
     /// The clipboard changed while the window had the focus (a selection was copied).
     Copied(usize),
+    /// What a failed turn left in the working tree (files changed since its snapshot, None when
+    /// it could not be told), for the failover decision.
+    Failover(u64, usize, Option<usize>),
 }
 
 pub(super) struct Job {
@@ -372,6 +379,14 @@ pub(super) struct Chat {
     pub(super) undo_note: bool,
     /// `/undo` asked while the end snapshot was being taken: (all), run when it arrives.
     pub(super) undo_wait: Option<UndoWait>,
+    /// How the last message was routed, kept to route it again after a failure.
+    pub(super) route_ctx: Option<RouteCtx>,
+    /// The failure of the turn whose working tree is being compared (failover decision).
+    pub(super) pending_failure: Option<(usize, crate::fusion::failure::Failure)>,
+    /// A failed turn `/retry` applies to.
+    pub(super) retry_offer: Option<(usize, String)>,
+    /// Shown when the re-routing of a failed turn answers: "claude failed (rate limit)".
+    pub(super) failover_notice: Option<(u64, String)>,
     /// Title given with `/rename`.
     pub(super) title: Option<String>,
     /// More directories the agents may work in (`/add-dir`).
@@ -498,6 +513,25 @@ pub(super) enum Act {
 }
 
 // ───────────────────────── terminal ─────────────────────────
+
+/// Everything needed to route a message again.
+#[derive(Clone)]
+pub(super) struct RouteCtx {
+    /// The turn it belongs to.
+    pub(super) entry: usize,
+    pub(super) cfg: Config,
+    pub(super) request: String,
+    pub(super) manual: ManualChoice,
+    pub(super) prefer: Option<crate::Prefer>,
+    pub(super) tier: crate::fusion::Tier,
+    pub(super) input: crate::fusion::Input,
+    /// The user chose the agent (profile, `/model`, `/lock`): never failed over on its own.
+    pub(super) forced: bool,
+    /// This message was already re-routed after a failure.
+    pub(super) retried: bool,
+    /// Agents that failed on this message.
+    pub(super) failed: Vec<AgentKind>,
+}
 
 /// An `/undo` waiting for the end snapshot of one turn.
 #[derive(Debug, Clone, PartialEq)]

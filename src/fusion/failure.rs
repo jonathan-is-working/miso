@@ -1,5 +1,4 @@
 //! Classify how a run failed (rate limit, auth, crash, timeout) from what the CLI left behind:
-#![allow(dead_code)] // wired in below
 //! exit code, the tail of stderr, the error of its end event and the quota windows it reported.
 //! Pure functions, no I/O.
 
@@ -16,8 +15,6 @@ pub struct EventsSummary {
     pub limits: Vec<LimitWindow>,
     /// Miso killed the run because it ran too long.
     pub timed_out: bool,
-    /// The agent called at least one tool (it may have changed something).
-    pub tools_seen: bool,
 }
 
 /// The verdict: the kind, the moment the limit lifts when known, and a short reason.

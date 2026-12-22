@@ -68,6 +68,13 @@ impl Chat {
                 if let Some(rep) = self.reply_mut(entry) {
                     rep.snap = snap;
                 }
+                if let Some((_, why)) = self.failover_notice.take().filter(|(g, _)| *g == gen) {
+                    let line = match &r {
+                        Ok((d, _)) => format!("  ↻ {why}: retrying on {}", d.profile.label()),
+                        Err(e) => format!("  ✗ {why}: {e}"),
+                    };
+                    self.emit(vec![Line::styled(line, Style::default().fg(th::warn()))]);
+                }
                 match r {
                     Err(e) => {
                         if let Some(rep) = self.reply_mut(entry) {
@@ -86,6 +93,13 @@ impl Chat {
                     }
                 }
                 self.sync(entry);
+            }
+            Msg::Failover(gen, entry, changed) => {
+                if !matches!(self.phase, Phase::Routing { gen: g, .. } if g == gen) {
+                    return;
+                }
+                self.phase = Phase::Idle;
+                self.failover_decided(entry, changed, env);
             }
             Msg::Copied(n) => {
                 // only while nothing more important is shown
@@ -603,7 +617,6 @@ impl Chat {
                 result_detail: job.result.as_ref().and_then(|(ok, d)| if *ok { None } else { d.clone() }),
                 limits: job.limits.clone(),
                 timed_out: false,
-                tools_seen: false,
             };
             let tail = job.stderr.iter().cloned().collect::<Vec<_>>().join("\n");
             crate::fusion::failure::classify_failure(job.kind, code, &tail, &ev)
@@ -654,6 +667,9 @@ impl Chat {
         }
         self.sync(entry);
         self.persist(env);
+        if let Some(f) = failure {
+            self.failover_check(entry, f, env);
+        }
         // tell the user, when they are elsewhere
         if state != State::Interrupted && (self.focused == Some(false) || (self.focused.is_none() && took > Duration::from_secs(30))) {
             extras::notify("miso", &format!("{} {ended} ({})", companion::short(kind), secs(took)));
@@ -665,6 +681,15 @@ impl Chat {
         if !self.queue.is_empty() && self.input.is_empty() {
             let back: Vec<String> = self.queue.drain(..).collect();
             self.set_input(&back.join("\n"));
+        }
+        // the failover check is not a routing of the failed turn: stopping it leaves the failure
+        // as it was, with /retry on offer
+        if let (Some((entry, _)), Phase::Routing { .. }) = (&self.pending_failure, &self.phase) {
+            let entry = *entry;
+            self.pending_failure = None;
+            self.phase = Phase::Idle;
+            self.offer_retry(entry, "stopped before miso looked at the files; nothing was retried");
+            return;
         }
         match &mut self.phase {
             Phase::Idle => {}

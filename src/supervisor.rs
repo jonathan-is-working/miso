@@ -12,6 +12,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 pub struct Outcome {
+    /// The agent that ran.
+    pub agent: crate::registry::AgentKind,
     pub status: Status,
     pub exit_code: Option<i32>,
     pub duration_ms: u64,
@@ -83,6 +85,7 @@ pub fn execute(
     let st = Style::detect();
     let start = Instant::now();
     let mut out = Outcome {
+        agent: launch.profile.agent,
         status: Status::Failed,
         exit_code: None,
         duration_ms: 0,
@@ -334,12 +337,7 @@ pub fn execute(
         Status::Finished => crate::fusion::health::note_outcome(launch.profile.agent, None),
         Status::Failed => {
             let tail = stderr_tail.iter().cloned().collect::<Vec<_>>().join("\n");
-            let ev = crate::fusion::failure::EventsSummary {
-                result_detail,
-                limits: out.limits.clone(),
-                timed_out: false,
-                tools_seen: out.tools_seen,
-            };
+            let ev = crate::fusion::failure::EventsSummary { result_detail, limits: out.limits.clone(), timed_out: false };
             let f = crate::fusion::failure::classify_failure(launch.profile.agent, out.exit_code, &tail, &ev);
             crate::fusion::health::note_outcome(launch.profile.agent, Some(&f));
             out.failure = Some(f);

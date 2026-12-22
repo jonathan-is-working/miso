@@ -20,6 +20,7 @@ mod complete;
 mod diff;
 mod draw;
 mod extras;
+mod failover;
 mod history;
 mod input;
 mod kitty;
@@ -234,6 +235,10 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
         redo: vec![],
         undo_note: false,
         undo_wait: None,
+        route_ctx: None,
+        pending_failure: None,
+        retry_offer: None,
+        failover_notice: None,
         title: None,
         add_dirs: vec![],
         images: vec![],

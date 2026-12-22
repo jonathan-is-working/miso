@@ -88,12 +88,14 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 | `miso dash [--once] [--no-live]` | Open the interactive TUI dashboard (or print a text snapshot with `--once`) |
 | `miso run "<prompt>"` | Headless run with automatic routing (`--profile` or `--agent/--model/--effort` to override) |
 | `miso continue "<prompt>"` | Continue the current project's task natively with zero selector calls |
-| `miso route "<prompt>"` | Preview routing decision and quota checks without launching an agent |
+| `miso route "<prompt>"` | Preview routing decision and quota checks without launching an agent (also lists agents cooling down) |
 | `miso models [--refresh]` | List native models and supported reasoning efforts across all CLIs |
-| `miso profiles` · `miso doctor` | Inspect configured profiles and verify installed CLIs and selector |
+| `miso profiles` · `miso doctor` | Inspect configured profiles and verify installed CLIs and selector; clears an agent held out for a login failure once its login check passes |
 | `miso status` · `miso history` | Inspect the current project's task state and recent runs |
 
-Inside `miso`, type `/help` for slash commands (`/agent`, `/worktree`, `/model`, `/lock`, `/usage`, `/review`, `/undo`, `/context`, `/compact`, `/theme`, `/companion`, `/vim`), `@` for fuzzy file completion, `$` for skills, `!` for inline shell commands, `Shift-Tab` to cycle permission modes, `Ctrl-S` for sessions, `Ctrl-D` for the dashboard, and `Ctrl-O` to jump into the active agent's native TUI.
+An agent that hits a rate limit, a login failure or crashes is kept out of the routing for a while (`health.json` in the state directory, next to `tasks.json`). In the chat, if it fails before touching any file, the same message is re-run once on another agent; if files changed, miso leaves them and offers `/retry` (puts the failed attempt's files back, keeps your own edits, then re-routes). `miso run` does the same failover only when the agent called no tool.
+
+Inside `miso`, type `/help` for slash commands (`/agent`, `/worktree`, `/model`, `/lock`, `/usage`, `/review`, `/undo`, `/retry`, `/context`, `/compact`, `/theme`, `/companion`, `/vim`), `@` for fuzzy file completion, `$` for skills, `!` for inline shell commands, `Shift-Tab` to cycle permission modes, `Ctrl-S` for sessions, `Ctrl-D` for the dashboard, and `Ctrl-O` to jump into the active agent's native TUI.
 
 ---
 

@@ -85,7 +85,7 @@ pub(super) fn handoff(entries: &[Entry], budget: usize) -> (String, usize) {
                 ));
             }
             Entry::Turn { user, skill, reply } => {
-                if matches!(reply.state, State::Routing | State::Running) || reply.aside {
+                if matches!(reply.state, State::Routing | State::Running) || reply.aside || reply.superseded {
                     continue;
                 }
                 let who = reply.decision.as_ref().map(|d| format!("{} ({})", d.profile.id, d.profile.label())).unwrap_or("no agent".into());

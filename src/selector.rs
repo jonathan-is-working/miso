@@ -61,7 +61,7 @@ pub struct Decision {
     pub review_worth: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ManualChoice {
     pub profile: Option<String>,
     pub agent: Option<String>,

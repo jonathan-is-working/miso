@@ -1,6 +1,5 @@
 //! Agent health: cooldowns after a failure, persisted in `health.json` next to `tasks.json`.
 //! The store is pure data plus a clock passed by the caller; only `load` / `save` touch disk.
-#![allow(dead_code)] // wired in by D2-D4, then the judge/critic selection
 
 use crate::registry::AgentKind;
 use serde::{Deserialize, Serialize};
@@ -186,6 +185,7 @@ pub fn note_outcome(agent: AgentKind, failure: Option<&super::failure::Failure>)
 }
 
 /// The profiles whose agent is not cooling down at `now` (reviewer and critic selection).
+#[allow(dead_code)] // used by the judge and critic selection (lot E)
 pub fn healthy<'a>(profiles: &'a [crate::registry::Profile], health: &Health, now: u64) -> Vec<&'a crate::registry::Profile> {
     profiles.iter().filter(|p| health.cooling(p.agent, now).is_none()).collect()
 }

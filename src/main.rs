@@ -320,7 +320,36 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             };
             let task_id = store.create_task(&project, decision.profile.clone(), rec);
             store.save()?;
-            launch(&cfg, store, &task_id, &prompt, None, verbose, &cwd)
+            let (code, out) = launch(&cfg, store, &task_id, &prompt, None, verbose, &cwd)?;
+            // one automatic failover, only when the agent cannot have touched anything
+            let again = out.as_ref().and_then(|o| failover_run(o, manual.is_set()));
+            match again {
+                Some((failed, why)) => {
+                    let input = fusion::Input { exclude: vec![failed], ..Default::default() };
+                    let tier = fusion::Tier::from_config(&cfg.routing);
+                    match decide_with(&cfg, &cwd, &prompt, &manual, true, None, tier, &input) {
+                        Err(e) => {
+                            println!("{}", st.yellow(&format!("  ↻ {why}: no other agent to retry on ({e})")));
+                            Ok(code)
+                        }
+                        Ok((decision, _)) => {
+                            println!("{}", st.yellow(&format!("  ↻ {why}: retrying on {}", decision.profile.label())));
+                            print_decision(&st, &decision);
+                            let mut store = open_store()?;
+                            let rec = DecisionRecord {
+                                source: decision.source.clone(),
+                                reason: decision.reason.clone(),
+                                selector_usage: decision.selector_usage.clone(),
+                                selector_called: decision.selector_called,
+                            };
+                            let task_id = store.create_task(&project, decision.profile.clone(), rec);
+                            store.save()?;
+                            launch(&cfg, store, &task_id, &prompt, None, verbose, &cwd).map(|r| r.0)
+                        }
+                    }
+                }
+                None => Ok(code),
+            }
         }
         Some(Cmd::Continue { verbose, prompt }) => {
             let prompt = read_prompt(prompt)?;
@@ -339,7 +368,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
                 task.profile.label(),
                 st.dim(&format!("[{} · session {session} · no selector call]", task.profile.id))
             );
-            launch(&cfg, store, &task.id, &prompt, Some(session), verbose, &cwd)
+            launch(&cfg, store, &task.id, &prompt, Some(session), verbose, &cwd).map(|r| r.0)
         }
         Some(Cmd::Route { prompt }) => {
             let prompt = read_prompt(prompt)?;
@@ -1046,18 +1075,24 @@ fn launch(
     resume: Option<String>,
     verbose: bool,
     cwd: &Path,
-) -> Result<ExitCode, String> {
+) -> Result<(ExitCode, Option<supervisor::Outcome>), String> {
     let st = Style::detect();
-    let interrupted = Arc::new(AtomicBool::new(false));
-    {
-        let flag = interrupted.clone();
-        let _ = ctrlc::set_handler(move || {
-            if flag.swap(true, Ordering::SeqCst) {
-                // second Ctrl-C: leave immediately
-                std::process::exit(130);
-            }
-        });
-    }
+    // one handler for the process (a failover launches a second run): its flag is reset here
+    static INTERRUPTED: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();
+    let interrupted = INTERRUPTED
+        .get_or_init(|| {
+            let flag = Arc::new(AtomicBool::new(false));
+            let f = flag.clone();
+            let _ = ctrlc::set_handler(move || {
+                if f.swap(true, Ordering::SeqCst) {
+                    // second Ctrl-C: leave immediately
+                    std::process::exit(130);
+                }
+            });
+            flag
+        })
+        .clone();
+    interrupted.store(false, Ordering::SeqCst);
     let store = RefCell::new(store);
     let profile = store.borrow_mut().task_mut(task_id).ok_or("task not found")?.profile.clone();
     let adapter = adapters::for_profile(cfg, &profile);
@@ -1154,11 +1189,12 @@ fn launch(
         }
         None => println!("   Session: no native session received — `miso continue` will not be possible"),
     }
-    Ok(match out.status {
+    let code = match out.status {
         Status::Finished | Status::Suspect => ExitCode::SUCCESS,
         Status::Interrupted => ExitCode::from(130),
         _ => ExitCode::from(1),
-    })
+    };
+    Ok((code, Some(out)))
 }
 
 fn print_status(st: &Style, t: &sessions::Task, cfg: Option<&Config>) {
@@ -1282,6 +1318,17 @@ fn acp_report(st: &Style, cfg: &Config, cwd: &Path, models: bool) {
             None => println!("  {} {label}: {} — did not answer", st.yellow("!"), path.display()),
         }
     }
+}
+
+/// After a `miso run` ended Failed: the agent to leave out and why, when the message can be
+/// run again on another one on its own. Only for an availability failure (rate limit, login,
+/// crash), only when the agent called no tool (nothing may have been changed) and only when
+/// the user did not choose the agent.
+fn failover_run(out: &supervisor::Outcome, manual: bool) -> Option<(AgentKind, String)> {
+    let f = out.failure.as_ref()?;
+    let action = fusion::failover::failover_action(f.kind, usize::from(out.tools_seen), manual, false);
+    (out.status == Status::Failed && action == fusion::failover::FailoverAction::Auto)
+        .then(|| (out.agent, format!("{} failed ({})", out.agent, f.kind)))
 }
 
 /// The agents currently kept out of the routing, with the moment they come back.
@@ -1517,6 +1564,35 @@ mod decide_tests {
             h.record_failure(*a, *k, Some(NOW + 3600), "test", NOW);
         }
         h
+    }
+
+    #[test]
+    fn miso_run_fails_over_only_without_tool_calls_and_without_a_manual_choice() {
+        use fusion::failure::Failure;
+        use fusion::health::FailKind;
+        let out = |kind: FailKind, tools: bool| supervisor::Outcome {
+            agent: AgentKind::Codex,
+            status: Status::Failed,
+            exit_code: Some(1),
+            duration_ms: 0,
+            usage: Default::default(),
+            summary: None,
+            blockers: vec![],
+            error: None,
+            session: None,
+            model: None,
+            limits: vec![],
+            failure: Some(Failure { kind, reset_at: None, detail: String::new() }),
+            tools_seen: tools,
+        };
+        assert_eq!(failover_run(&out(FailKind::RateLimit, false), false).map(|r| r.0), Some(AgentKind::Codex));
+        assert!(failover_run(&out(FailKind::Crash, false), false).is_some());
+        assert!(failover_run(&out(FailKind::Crash, true), false).is_none(), "a tool ran: it may have changed files");
+        assert!(failover_run(&out(FailKind::Crash, false), true).is_none(), "the user chose the agent");
+        assert!(failover_run(&out(FailKind::Other, false), false).is_none());
+        let mut ok = out(FailKind::Crash, false);
+        ok.failure = None;
+        assert!(failover_run(&ok, false).is_none());
     }
 
     #[test]

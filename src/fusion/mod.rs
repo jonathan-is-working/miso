@@ -1,5 +1,6 @@
 //! Fusion routing: modes, tiers and the shape of a turn. Pure types, no I/O.
 
+pub mod failover;
 pub mod failure;
 pub mod health;
 pub mod policy;
