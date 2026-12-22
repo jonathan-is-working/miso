@@ -603,6 +603,8 @@ pub(crate) struct Deps<'a> {
     pub health: &'a fusion::health::Health,
     /// The clock (unix seconds) the cooldowns are read against.
     pub now: u64,
+    /// What the local history taught (`routing.learn`): fusion tiers only, eco never reads it.
+    pub learned: Option<&'a fusion::learn::Learned>,
 }
 
 /// `decide`, staying on the agent that holds the conversation when it can: switching agent
@@ -635,8 +637,22 @@ pub(crate) fn decide_with(
         }
     }
     let health = fusion::health::Health::load_default();
-    let deps = Deps { exe_ok: &exe_ok, gather: &limits::gather_cached, llm: None, health: &health, now: sessions::now() };
+    let learned = (cfg.routing.learn && !tier.is_eco()).then(|| input.learned.clone().or_else(load_learned)).flatten();
+    let deps = Deps {
+        exe_ok: &exe_ok,
+        gather: &limits::gather_cached,
+        llm: None,
+        health: &health,
+        now: sessions::now(),
+        learned: learned.as_ref(),
+    };
     decide_auto_in(&full, cwd, prompt, announce, prefer, &deps, tier, input)
+}
+
+/// The lessons of the last 30 days of local history (None when the file cannot be read).
+pub(crate) fn load_learned() -> Option<fusion::learn::Learned> {
+    let store = Store::open(&sessions::default_dir()).ok()?;
+    Some(fusion::learn::learned(store.tasks(), sessions::now(), fusion::learn::WINDOW_DAYS))
 }
 
 /// An explicit choice (`--agent`, `--model`, `--profile`…) bypasses the routing.
@@ -759,7 +775,11 @@ fn route_fusion(
     let n = fusion::policy::narrow(candidates, &fx.signals, tier, cfg.avoid_below_pct / 100.0, &quota_left, holder.as_ref());
     notes.push(format!("required class: {}", n.required));
     notes.extend(n.notes);
-    let left = n.candidates;
+    let (left, learn_notes) = match deps.learned {
+        Some(l) => l.rank(n.candidates),
+        None => (n.candidates, vec![]),
+    };
+    notes.extend(learn_notes);
     if left.is_empty() {
         return Err("no admissible configuration (see `miso profiles`)".into());
     }
@@ -1575,7 +1595,7 @@ mod decide_tests {
 
     fn route(cfg: &Config, prefer: Option<&Prefer>, qs: Vec<AgentQuota>) -> (Decision, Vec<String>) {
         let (exe_ok, gather) = (|_: AgentKind| true, move |_: &Config, _: &[AgentKind]| qs.clone());
-        let deps = Deps { exe_ok: &exe_ok, gather: &gather, llm: None, health: &fusion::health::Health::default(), now: 0 };
+        let deps = Deps { exe_ok: &exe_ok, gather: &gather, llm: None, health: &fusion::health::Health::default(), now: 0, learned: None };
         decide_auto(cfg, &std::env::temp_dir(), "do something", false, prefer, &deps, fusion::Tier::Eco).unwrap()
     }
 
@@ -1592,7 +1612,7 @@ mod decide_tests {
         exclude: Vec<AgentKind>,
     ) -> Result<(Decision, Vec<String>), String> {
         let (exe_ok, gather) = (|_: AgentKind| true, |_: &Config, _: &[AgentKind]| vec![]);
-        let deps = Deps { exe_ok: &exe_ok, gather: &gather, llm: None, health, now: NOW };
+        let deps = Deps { exe_ok: &exe_ok, gather: &gather, llm: None, health, now: NOW, learned: None };
         let input = fusion::Input { exclude, ..Default::default() };
         decide_auto_in(cfg, &std::env::temp_dir(), "do something", false, None, &deps, tier, &input)
     }
@@ -1646,7 +1666,7 @@ mod decide_tests {
         }
         // an expired cooldown does not count
         let h = cooling(&[(AgentKind::Codex, FailKind::Timeout)]);
-        let late = Deps { exe_ok: &|_| true, gather: &|_, _| vec![], llm: None, health: &h, now: NOW + 7200 };
+        let late = Deps { exe_ok: &|_| true, gather: &|_, _| vec![], llm: None, health: &h, now: NOW + 7200, learned: None };
         let (_, notes) =
             decide_auto_in(&c, &std::env::temp_dir(), "x", false, None, &late, fusion::Tier::Eco, &fusion::Input::default()).unwrap();
         assert!(!notes.iter().any(|n| n.contains("cooling")), "{notes:?}");

@@ -423,6 +423,8 @@ pub(super) struct Chat {
     pub(super) undo_note: bool,
     /// `/undo` asked while the end snapshot was being taken: (all), run when it arrives.
     pub(super) undo_wait: Option<UndoWait>,
+    /// What the local history taught, read at most once a minute (`routing.learn`).
+    pub(super) learned_cache: Option<(Instant, crate::fusion::learn::Learned)>,
     /// How the last message was routed, kept to route it again after a failure.
     pub(super) route_ctx: Option<RouteCtx>,
     /// The failure of the turn whose working tree is being compared (failover decision).

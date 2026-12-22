@@ -170,6 +170,7 @@ impl Chat {
         let mut input = crate::fusion::Input::default();
         let mut prev_snap = None;
         if fusion_tier {
+            input.learned = self.learned_now(env);
             // the entry just pushed is this message: the exchanges are the ones before it
             let before = &self.entries[..self.entries.len() - 1];
             input.exchanges = routing_exchanges(before);

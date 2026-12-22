@@ -1,6 +1,7 @@
 //! Fusion routing through `decide_auto`: rules, the class policy, the sticky agent, the single
 //! candidate that needs no selector call, and what the selector is told.
 
+use crate::fusion::learn::Learned;
 use crate::fusion::{Exchange, Input, Tier};
 use crate::quotas::{AgentQuota, QuotaRow, SourceKind, Window};
 use crate::registry::{AgentKind, Config};
@@ -43,6 +44,20 @@ struct Run {
 
 /// Route `prompt`; the stand-in selector answers `answer` (a profile id) and records its prompt.
 fn run(c: &Config, prompt: &str, tier: Tier, used: Option<(f64, f64)>, prefer: Option<Prefer>, input: &Input, answer: &str) -> Run {
+    run_learned(c, prompt, tier, used, prefer, input, answer, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_learned(
+    c: &Config,
+    prompt: &str,
+    tier: Tier,
+    used: Option<(f64, f64)>,
+    prefer: Option<Prefer>,
+    input: &Input,
+    answer: &str,
+    learned: Option<&Learned>,
+) -> Run {
     let qs: Vec<AgentQuota> = used.map(|(a, b)| vec![quota("claude", a), quota("codex", b)]).unwrap_or_default();
     let exe_ok = |_: AgentKind| true;
     let gather = move |_: &Config, _: &[AgentKind]| qs.clone();
@@ -54,7 +69,8 @@ fn run(c: &Config, prompt: &str, tier: Tier, used: Option<(f64, f64)>, prefer: O
         *seen.borrow_mut() = user.to_string();
         Ok(LlmReply { text: reply.clone(), usage: None })
     };
-    let deps = Deps { exe_ok: &exe_ok, gather: &gather, llm: Some(&llm), health: &crate::fusion::health::Health::default(), now: 0 };
+    let deps =
+        Deps { exe_ok: &exe_ok, gather: &gather, llm: Some(&llm), health: &crate::fusion::health::Health::default(), now: 0, learned };
     let (d, notes) = decide_auto_in(c, &std::env::temp_dir(), prompt, false, prefer.as_ref(), &deps, tier, input).unwrap();
     Run {
         id: d.profile.id,
@@ -215,4 +231,17 @@ fn the_quota_floor_still_excludes_before_the_class_policy() {
     assert!(has(&r, "excluded:"));
     assert!(has(&r, "no frontier profile available, using balanced"));
     assert_eq!(r.id, "codex-mid");
+}
+
+#[test]
+fn a_failing_profile_is_replaced_by_its_twin_in_fusion_tiers_and_eco_ignores_it() {
+    let c = config();
+    let l = Learned::with_runs("claude-mid", 6, 10);
+    let std = run_learned(&c, "change the colour of the button", Tier::Standard, None, None, &Input::default(), "claude-mid", Some(&l));
+    assert_eq!((std.id.as_str(), std.source.as_str(), std.calls), ("codex-mid", "SingleCandidate", 0));
+    assert!(has(&std, "learned: claude-mid failed or was undone in 60% of its last 10 runs"), "{:?}", std.notes);
+    // eco never reads what was learned
+    let eco = run_learned(&c, "change the colour of the button", Tier::Eco, None, None, &Input::default(), "claude-mid", Some(&l));
+    let plain = run(&c, "change the colour of the button", Tier::Eco, None, None, &Input::default(), "claude-mid");
+    assert_eq!((eco.id, eco.notes), (plain.id, plain.notes));
 }

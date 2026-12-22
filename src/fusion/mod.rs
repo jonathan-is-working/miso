@@ -3,6 +3,7 @@
 pub mod failover;
 pub mod failure;
 pub mod health;
+pub mod learn;
 pub mod orchestrator;
 pub mod policy;
 pub mod prompts;
@@ -150,6 +151,8 @@ pub struct Input {
     pub holder_ctx: (Option<u64>, Option<u64>),
     /// Agents this message must not go to (the one that just failed on it), whatever the tier.
     pub exclude: Vec<crate::registry::AgentKind>,
+    /// What the local history taught (`routing.learn`); loaded by `decide_with` when absent.
+    pub learned: Option<learn::Learned>,
 }
 
 /// How a turn is executed (used by the later passes of the plan).

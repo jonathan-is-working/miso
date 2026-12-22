@@ -12,6 +12,9 @@ use super::*;
 /// How many user turns may follow a turn for its `/undo` to count against the routing.
 pub(super) const UNDO_WINDOW: usize = 2;
 
+/// How long what was learned is reused before `tasks.json` is read again.
+const LEARNED_TTL: Duration = Duration::from_secs(60);
+
 /// Whether the entry is a message the user sent (not a pass of a reviewed turn, not a side question).
 fn user_turn(e: &Entry) -> bool {
     match e {
@@ -45,6 +48,22 @@ impl Chat {
                 }
             }
         }
+    }
+
+    /// The lessons of the local history for this decision: read from `tasks.json` at most once
+    /// every `LEARNED_TTL`, nothing when `routing.learn` is off.
+    pub(super) fn learned_now(&mut self, env: &Env) -> Option<crate::fusion::learn::Learned> {
+        if !env.cfg.routing.learn {
+            return None;
+        }
+        if let Some((at, l)) = &self.learned_cache {
+            if at.elapsed() < LEARNED_TTL {
+                return Some(l.clone());
+            }
+        }
+        let l = crate::load_learned()?;
+        self.learned_cache = Some((Instant::now(), l.clone()));
+        Some(l)
     }
 
     /// The user is switching by hand: if the last message was routed automatically and nothing

@@ -119,7 +119,8 @@ fn route(c: &Config, prompt: &str, used: Used, pref: Pref, tier: Tier) -> (Strin
     let exe_ok = |_: AgentKind| true;
     let gather = move |_: &Config, _: &[AgentKind]| qs.clone();
     let l = llm;
-    let deps = Deps { exe_ok: &exe_ok, gather: &gather, llm: Some(&l), health: &crate::fusion::health::Health::default(), now: 0 };
+    let deps =
+        Deps { exe_ok: &exe_ok, gather: &gather, llm: Some(&l), health: &crate::fusion::health::Health::default(), now: 0, learned: None };
     let (d, _) = decide_auto(c, &std::env::temp_dir(), prompt, false, prefer(c, pref).as_ref(), &deps, tier).unwrap();
     (d.profile.id, format!("{:?}", d.source).split('(').next().unwrap().to_string(), d.reason)
 }

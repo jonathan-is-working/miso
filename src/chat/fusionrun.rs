@@ -61,6 +61,7 @@ pub fn count_lines(diff: &str) -> usize {
 
 /// The worker's job: wait for the end snapshot, read the change, choose the pattern and the
 /// reviewers. Pure of the chat: everything comes in as arguments.
+#[allow(clippy::too_many_arguments)]
 pub fn plan_turn(
     cfg: &Config,
     cwd: &Path,
@@ -69,6 +70,7 @@ pub fn plan_turn(
     decision: &Decision,
     start: &str,
     slot: Option<snapshot::EndSlot>,
+    learned: Option<&crate::fusion::learn::Learned>,
 ) -> Result<FusionPlan, String> {
     let end = slot
         .and_then(|s| s.wait(Duration::from_secs(30)))
@@ -80,7 +82,12 @@ pub fn plan_turn(
     let changed = ChangeStats { files, lines: count_lines(&diff) };
     let sig = signals::signals(user, 0);
     let main = &decision.profile;
-    let (pattern, reason) = policy::choose_pattern(tier, &sig, main.class, changed, decision.review_worth, cfg.routing.review_min_lines);
+    let (mut pattern, mut reason) =
+        policy::choose_pattern(tier, &sig, main.class, changed, decision.review_worth, cfg.routing.review_min_lines);
+    // the judge nearly always accepted this kind of turn: no review (the samples age out, so it comes back)
+    if let (true, Some(why)) = (pattern != Pattern::Single, learned.and_then(|l| l.skip_review(&sig.kind.to_string(), main.class))) {
+        (pattern, reason) = (Pattern::Single, why);
+    }
     let mut roster = FusionRoster::default();
     if pattern != Pattern::Single {
         let mut agents: Vec<AgentKind> = cfg.profiles.iter().filter(|p| p.enabled).map(|p| p.agent).collect();
@@ -140,9 +147,10 @@ impl Chat {
         let gen = self.gen;
         self.phase = Phase::Guard { gen };
         self.fusion_wait = Some((gen, entry));
+        let learned = self.learned_now(env);
         let (cfg, cwd, tier, tx) = (env.cfg.clone(), self.cwd(env), self.tier, self.tx.clone());
         std::thread::spawn(move || {
-            let r = plan_turn(&cfg, &cwd, tier, &user, &decision, &start, slot);
+            let r = plan_turn(&cfg, &cwd, tier, &user, &decision, &start, slot, learned.as_ref());
             let _ = tx.send(Msg::FusionPlanned(gen, entry, Box::new(r)));
         });
     }

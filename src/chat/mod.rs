@@ -238,6 +238,7 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
         redo: vec![],
         undo_note: false,
         undo_wait: None,
+        learned_cache: None,
         route_ctx: None,
         pending_failure: None,
         retry_offer: None,
