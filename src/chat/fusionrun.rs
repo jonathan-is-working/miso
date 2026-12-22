@@ -106,6 +106,111 @@ pub fn count_lines(diff: &str) -> usize {
     diff.lines().filter(|l| (l.starts_with('+') && !l.starts_with("+++")) || (l.starts_with('-') && !l.starts_with("---"))).count()
 }
 
+/// "◇ judge claude-sonnet · revise (2 issues) · 4 s · $0.012": one line for a pass of a reviewed
+/// turn, what a folded reviewer shows (and `/why` lists).
+pub(super) fn pass_line(r: &Reply) -> String {
+    let role = r.role.unwrap_or(Role::Main);
+    let who = r.decision.as_ref().map(|d| d.profile.id.clone()).unwrap_or_default();
+    let mark = if matches!(role, Role::Judge | Role::Critic) { "◇" } else { "◆" };
+    let what = match (r.state, &r.verdict) {
+        (State::Done, Some((v, n))) if v == "unknown" => {
+            let _ = n;
+            "no structured verdict".to_string()
+        }
+        (State::Done, Some((v, 0))) => format!("{v} · no issues"),
+        (State::Done, Some((v, n))) => format!("{v} · {}", issues_word(*n)),
+        (State::Done, None) => "done".to_string(),
+        (State::Interrupted, _) => "stopped".to_string(),
+        (State::Routing | State::Running, _) => "running".to_string(),
+        (_, _) => format!("failed{}", r.error.as_deref().map(|e| format!(" — {}", adapters::short(e, 80))).unwrap_or_default()),
+    };
+    let time = r.elapsed.map(|d| format!(" · {}", secs(d))).unwrap_or_default();
+    let cost = r.usage.cost_usd.map(|c| format!(" · ${c:.3}")).unwrap_or_default();
+    format!("{mark} {role} {who} · {what}{time}{cost}")
+}
+
+/// A reviewer pass in a transcript or the history view: one line, or its whole verdict when the
+/// passes are unfolded. Colour as when it was written.
+pub(super) fn render_reviewer(r: &Reply, open: bool) -> Vec<Line<'static>> {
+    let color = pass_color(r);
+    let mut out = vec![Line::raw("")];
+    if open && !r.verdict_lines.is_empty() {
+        for (i, l) in r.verdict_lines.iter().enumerate() {
+            out.push(Line::styled(l.clone(), if i == 0 { Style::default().fg(color).add_modifier(Modifier::BOLD) } else { dim() }));
+        }
+    } else {
+        out.push(Line::styled(format!("  {}", pass_line(r)), Style::default().fg(color)));
+    }
+    out
+}
+
+/// `/why`: how the last message was routed (tier, signals, class, notes, switch cost) and, when
+/// a fusion tier read it, the plan, each pass with its verdict, time and cost, and the outcome.
+/// What the routing recorded is shown as it was; nothing is recomputed.
+pub(super) fn why_lines(main: &Reply, tier_now: Tier, passes: &[&Reply], w: usize) -> Vec<Line<'static>> {
+    let Some(d) = main.decision.as_ref() else { return vec![] };
+    let row = |k: &str, v: &str| prefixed(v, &format!("  {k:<12} "), w, dim());
+    let mut l = vec![kv("profile", &format!("{} ({})", d.profile.id, d.profile.label())), kv("origin", &d.source.describe())];
+    l.extend(row("reason", &d.reason));
+    // the tier the turn was routed under is in the plan note ("fusion·high · ..."); else today's
+    let tier = main
+        .fusion_note
+        .as_deref()
+        .and_then(|n| n.strip_prefix("fusion·"))
+        .and_then(|n| n.split([' ', '·']).next())
+        .map(|t| t.to_string())
+        .unwrap_or_else(|| format!("{tier_now} (now)"));
+    l.extend(row("tier", &tier));
+    // what the routing recorded, by kind
+    let mut other = vec![];
+    for n in &main.notes {
+        match n {
+            n if n.starts_with("signals: ") => l.extend(row("signals", &n["signals: ".len()..])),
+            n if n.starts_with("required class: ") => l.extend(row("needs class", &n["required class: ".len()..])),
+            n if n.starts_with("learned: ") => l.extend(row("learned", &n["learned: ".len()..])),
+            n if n.starts_with("switch cost: ") => l.extend(row("switch cost", &n["switch cost: ".len()..])),
+            n if n.contains("cooling down") => l.extend(row("cooldown", n)),
+            n => other.push(n.clone()),
+        }
+    }
+    for n in other {
+        l.extend(row("routing", &n));
+    }
+    if main.handed > 0 {
+        l.push(kv("context", &format!("{} exchange(s) handed over", main.handed)));
+    }
+    if let Some(plan) = &main.fusion_note {
+        l.extend(row("plan", plan));
+    }
+    for p in passes {
+        l.extend(row("pass", &pass_line(p)));
+        // the issues of a verdict, as they were shown
+        for extra in p.verdict_lines.iter().skip(1) {
+            l.extend(prefixed(extra.trim_start(), "               ", w, dim()));
+        }
+    }
+    if let Some(s) = &main.fusion_summary {
+        l.extend(row("outcome", s.trim_start_matches("◆ ")));
+    }
+    if !passes.is_empty() {
+        let cost: Vec<f64> = passes.iter().filter_map(|p| p.usage.cost_usd).collect();
+        let time: Duration = passes.iter().filter_map(|p| p.elapsed).sum();
+        let extra = if cost.is_empty() { String::new() } else { format!(" · ${:.3}", cost.iter().sum::<f64>()) };
+        l.push(kv("extra", &format!("{} pass{} · {}{extra}", passes.len(), if passes.len() == 1 { "" } else { "es" }, secs(time))));
+    }
+    l
+}
+
+fn pass_color(r: &Reply) -> ratatui::style::Color {
+    match (r.state, r.verdict.as_ref().map(|v| v.0.as_str())) {
+        (State::Done, Some("accept")) => th::ok(),
+        (State::Done, Some("reject")) => th::due(),
+        (State::Done, Some(_)) => th::warn(),
+        (State::Done, None) => th::muted(),
+        _ => th::due(),
+    }
+}
+
 /// How a pass of a reviewed turn went, for the one-line summary.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PassBrief {
@@ -678,7 +783,7 @@ impl Chat {
                     },
                     Parsed::Unknown(_) => th::warn(),
                 };
-                let lines: Vec<Line<'static>> = lines
+                let mut lines: Vec<Line<'static>> = lines
                     .into_iter()
                     .enumerate()
                     .map(|(i, l)| Line::styled(l, if i == 0 { Style::default().fg(color).add_modifier(Modifier::BOLD) } else { dim() }))
@@ -688,11 +793,21 @@ impl Chat {
                     reply.verdict = Some(verdict_brief(&parsed));
                     reply.verdict_lines = lines_text.clone();
                     mark_verdict(reply.task_id.as_deref(), &parsed);
+                    if reply.collapsed {
+                        lines = vec![Line::styled(format!("  {}", pass_line(reply)), Style::default().fg(color))];
+                    }
                 }
                 self.info(lines);
                 (parsed, false)
             }
-            _ => (Parsed::Unknown(String::new()), !reviewer && !failed),
+            _ => {
+                // a folded reviewer that failed has no foot to say so: its line does
+                if let (true, Some(Entry::Turn { reply, .. })) = (reviewer && self.reply_collapsed(entry), self.entries.get(entry)) {
+                    let line = Line::styled(format!("  {}", pass_line(reply)), Style::default().fg(pass_color(reply)));
+                    self.info(vec![line]);
+                }
+                (Parsed::Unknown(String::new()), !reviewer && !failed)
+            }
         };
         let out = PassOutcome { who, verdict, wrote, failed };
         let step = match self.chain.as_mut() {
@@ -780,6 +895,87 @@ mod tests {
         assert!(chain_summary(Tier::High, Pattern::Cascade, "m", &failed, false).ends_with("judge j failed"));
         assert!(matches!(summary_tone(&[brief(Role::Judge, "j", Some("accept"), 0)]), Tone::Good));
         assert!(matches!(summary_tone(&critics), Tone::Warn));
+    }
+
+    fn judged(verdict: &str, n: usize) -> Reply {
+        let cfg = Config::parse(crate::registry::tests::SAMPLE).unwrap();
+        let mut r = Reply::new();
+        r.decision = Some(super::super::review::review_decision(cfg.profiles[0].clone(), "t"));
+        r.role = Some(Role::Judge);
+        r.state = State::Done;
+        r.elapsed = Some(Duration::from_secs(4));
+        r.usage.cost_usd = Some(0.0123);
+        r.verdict = Some((verdict.into(), n));
+        r.verdict_lines = vec![format!("◆ judge x: {verdict}"), "  high     a.rs:3 — bug".into()];
+        r
+    }
+
+    #[test]
+    fn why_lists_the_notes_by_kind_the_plan_and_each_pass() {
+        let text = |ls: Vec<Line>| {
+            ls.iter().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect::<String>()).collect::<Vec<_>>().join("\n")
+        };
+        let mut main = judged("accept", 0);
+        main.role = None;
+        main.notes = vec![
+            "signals: kind bugfix, scope multi".into(),
+            "required class: balanced".into(),
+            "agy cooling down for 4 min (crash)".into(),
+            "learned: codex-mini failed in 40% of its last 10 runs; codex of the same class takes its place".into(),
+            "switch cost: ~4200 characters handed over".into(),
+            "excluded: x — not installed".into(),
+        ];
+        main.fusion_note = Some("fusion·high · cascade — 25 lines written · judge a, escalate b".into());
+        main.fusion_summary = Some("◆ fusion·high · cascade · m → judge a ✓ accept".into());
+        let pass = judged("revise", 1);
+        let t = text(why_lines(&main, Tier::Standard, &[&pass], 100));
+        for want in [
+            "tier         high",
+            "signals      kind bugfix",
+            "needs class  balanced",
+            "cooldown     agy cooling down",
+            "learned      codex-mini failed",
+            "switch cost  ~4200",
+            "routing      excluded: x",
+            "plan         fusion·high · cascade",
+            "pass         ◇ judge",
+            "revise · 1 issue · 4 s · $0.012",
+            "high     a.rs:3 — bug",
+            "outcome      fusion·high · cascade · m → judge a ✓ accept",
+            "extra        1 pass · 4 s · $0.012",
+        ] {
+            assert!(t.contains(want), "missing {want:?} in:\n{t}");
+        }
+        // a turn nobody reviewed: today's tier, no pass
+        let plain = judged("accept", 0);
+        let t = text(why_lines(&Reply { role: None, ..plain }, Tier::Eco, &[], 100));
+        assert!(t.contains("tier         eco (now)") && !t.contains("pass "), "{t}");
+    }
+
+    #[test]
+    fn a_folded_pass_is_one_line_with_verdict_issues_time_and_cost() {
+        let id = judged("revise", 2).decision.unwrap().profile.id;
+        assert_eq!(pass_line(&judged("revise", 2)), format!("◇ judge {id} · revise · 2 issues · 4 s · $0.012"));
+        assert!(pass_line(&judged("accept", 0)).contains("accept · no issues"));
+        assert!(pass_line(&judged("unknown", 0)).contains("no structured verdict"));
+        let mut failed = judged("accept", 0);
+        (failed.state, failed.error, failed.verdict) = (State::Failed, Some("boom".into()), None);
+        assert!(pass_line(&failed).contains("failed — boom"));
+    }
+
+    #[test]
+    fn a_reviewer_in_the_transcript_is_folded_or_unfolded_by_the_toggle() {
+        let text = |ls: Vec<Line>| ls.iter().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect::<String>()).collect::<Vec<_>>();
+        let r = judged("revise", 1);
+        let folded = text(render_reviewer(&r, false));
+        assert_eq!(folded.len(), 2, "a blank line and one line: {folded:?}");
+        let open = text(render_reviewer(&r, true));
+        assert_eq!(open.len(), 3);
+        assert!(open[2].contains("a.rs:3"));
+        // nothing recorded (an old conversation): one line even when unfolded
+        let mut old = judged("revise", 1);
+        old.verdict_lines.clear();
+        assert_eq!(text(render_reviewer(&old, true)).len(), 2);
     }
 
     #[test]
