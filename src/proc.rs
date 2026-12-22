@@ -106,6 +106,8 @@ pub fn run_with_timeout(cmd: &mut Command, stdin: Option<&str>, timeout: Duratio
     Ok(Output { status, stdout: text(&out), stderr: text(&err), timed_out })
 }
 
+// Known limit: a grandchild that calls setsid/setpgid leaves the group and survives this kill;
+// our wait stays bounded (the grace period) either way.
 fn kill_group(pid: u32) {
     // the child leads its own group (process_group(0)), so -pid reaches its descendants
     unsafe {
