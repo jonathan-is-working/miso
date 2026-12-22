@@ -182,7 +182,10 @@ pub fn execute(
                 for ev in events {
                     match ev {
                         Event::Model(m) => out.model = Some(m),
-                        Event::RateLimits(w) => out.limits = w,
+                        Event::RateLimits(w) => {
+                            out.limits = w;
+                            crate::limits::invalidate();
+                        }
                         Event::Session(id) => {
                             if out.session.is_none() {
                                 on_session(&id);

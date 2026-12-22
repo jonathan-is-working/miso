@@ -36,6 +36,52 @@ pub fn gather(cfg: &Config, agents: &[AgentKind]) -> Vec<AgentQuota> {
     handles.into_iter().filter_map(|h| h.join().ok()).collect()
 }
 
+/// How long a quota reading is reused (routing decisions follow each other closely).
+pub const CACHE_TTL_SECS: u64 = 45;
+
+#[derive(Default)]
+struct Cache {
+    /// agent name -> (read at, reading)
+    entries: std::collections::HashMap<&'static str, (u64, AgentQuota)>,
+}
+
+impl Cache {
+    /// Quotas of `agents`, re-read through `fetch` only for those whose reading is older than
+    /// the TTL at `at` (seconds).
+    fn get(&mut self, agents: &[AgentKind], at: u64, fetch: &dyn Fn(&[AgentKind]) -> Vec<AgentQuota>) -> Vec<AgentQuota> {
+        let stale: Vec<AgentKind> = agents
+            .iter()
+            .copied()
+            .filter(|&a| self.entries.get(agent_name(a)).is_none_or(|(t, _)| at.saturating_sub(*t) >= CACHE_TTL_SECS))
+            .collect();
+        if !stale.is_empty() {
+            for q in fetch(&stale) {
+                if let Some(name) =
+                    [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity].map(agent_name).into_iter().find(|n| *n == q.agent)
+                {
+                    self.entries.insert(name, (at, q));
+                }
+            }
+        }
+        agents.iter().filter_map(|&a| self.entries.get(agent_name(a)).map(|(_, q)| q.clone())).collect()
+    }
+}
+
+static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+
+/// `gather`, reusing readings younger than `CACHE_TTL_SECS` (for routing decisions).
+pub fn gather_cached(cfg: &Config, agents: &[AgentKind]) -> Vec<AgentQuota> {
+    let Ok(mut g) = CACHE.lock() else { return gather(cfg, agents) };
+    g.get_or_insert_with(Cache::default).get(agents, now(), &|a| gather(cfg, a))
+}
+
+/// Forget the cached readings: an agent just reported fresh rate limits.
+pub fn invalidate() {
+    if let Ok(mut g) = CACHE.lock() {
+        *g = None;
+    }
+}
+
 fn agent_name(a: AgentKind) -> &'static str {
     match a {
         AgentKind::Claude => "claude",
@@ -257,5 +303,27 @@ mod tests {
         assert!(g[0].reset.starts_with("in 1 h 5") || g[0].reset == "in 2 h 00 min", "{}", g[0].reset);
         assert_eq!((g[2].group.as_str(), g[2].window.as_str()), ("Sonnet", "week"));
         assert_eq!(gauges(&qs[2])[0].left, 1.0, "reset passed → full");
+    }
+
+    #[test]
+    fn cache_reuses_readings_for_45_seconds_per_agent() {
+        use std::cell::RefCell;
+        let calls: RefCell<Vec<Vec<AgentKind>>> = RefCell::new(vec![]);
+        let fetch = |a: &[AgentKind]| {
+            calls.borrow_mut().push(a.to_vec());
+            a.iter().map(|k| q(agent_name(*k), vec![("", Window::Week, 0.5, None)])).collect()
+        };
+        let mut c = Cache::default();
+        let both = [AgentKind::Claude, AgentKind::Codex];
+        assert_eq!(c.get(&both, 1000, &fetch).len(), 2);
+        assert_eq!(c.get(&both, 1044, &fetch).len(), 2);
+        assert_eq!(calls.borrow().len(), 1, "still fresh at 44 s");
+        // a new agent is read alone; the others stay cached
+        c.get(&[AgentKind::Claude, AgentKind::Antigravity], 1044, &fetch);
+        assert_eq!(calls.borrow().last().unwrap(), &vec![AgentKind::Antigravity]);
+        // expired: read again
+        c.get(&both, 1045, &fetch);
+        assert_eq!(calls.borrow().last().unwrap(), &vec![AgentKind::Claude, AgentKind::Codex]);
+        assert_eq!(calls.borrow().len(), 3);
     }
 }

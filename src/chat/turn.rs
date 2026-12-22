@@ -132,7 +132,10 @@ impl Chat {
                     let mut session = None;
                     for ev in &events {
                         match ev {
-                            AgentEvent::RateLimits(w) => job.limits = w.clone(),
+                            AgentEvent::RateLimits(w) => {
+                                job.limits = w.clone();
+                                crate::limits::invalidate();
+                            }
                             AgentEvent::Result { ok, detail, .. } => job.result = Some((*ok, detail.clone())),
                             AgentEvent::Session(id) => session = Some(id.clone()),
                             _ => {}

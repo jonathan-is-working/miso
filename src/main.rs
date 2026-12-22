@@ -530,7 +530,7 @@ pub(crate) fn decide_with(
             catalog::add_model(&mut full, &info.clone());
         }
     }
-    let deps = Deps { exe_ok: &exe_ok, gather: &limits::gather, llm: None };
+    let deps = Deps { exe_ok: &exe_ok, gather: &limits::gather_cached, llm: None };
     decide_auto(&full, cwd, prompt, announce, prefer, &deps)
 }
 
