@@ -56,22 +56,6 @@ fn fill<'a>(mut out: Vec<&'a Profile>, extra_pool: &[&'a Profile], n: usize) -> 
     out
 }
 
-/// Critics for a change written by `writer`: healthy, enabled profiles of OTHER agents that may
-/// take the critic role and pass `capable` (verified read-only), the best class first, one per
-/// agent, then a different model of those agents when `n` asks for more than there are agents,
-/// at most `n`. Ties keep the configuration order.
-pub fn pick_critics<'a>(
-    profiles: &'a [Profile],
-    writer: Option<&Profile>,
-    health: &Health,
-    now: u64,
-    n: usize,
-    capable: impl Fn(&Profile) -> bool,
-) -> Vec<&'a Profile> {
-    let pool = critic_pool(profiles, writer, health, now, capable);
-    fill(one_per_family(&pool), &pool, n)
-}
-
 /// Quota left of a profile's agent, as a fraction (None: unknown).
 pub type QuotaLeft<'a> = &'a dyn Fn(&Profile) -> Option<f64>;
 
@@ -164,6 +148,19 @@ mod tests {
     use super::super::health::FailKind;
     use super::super::Class;
     use super::*;
+
+    /// Critics for a change written by `writer`: one per agent first, then more of them, at most `n`.
+    fn pick_critics<'a>(
+        profiles: &'a [Profile],
+        writer: Option<&Profile>,
+        health: &Health,
+        now: u64,
+        n: usize,
+        capable: impl Fn(&Profile) -> bool,
+    ) -> Vec<&'a Profile> {
+        let pool = critic_pool(profiles, writer, health, now, capable);
+        fill(one_per_family(&pool), &pool, n)
+    }
 
     fn p(id: &str, agent: AgentKind, class: Class) -> Profile {
         Profile {

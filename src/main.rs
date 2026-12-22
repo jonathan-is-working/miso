@@ -1,8 +1,6 @@
 mod acp_client;
 mod adapters;
 mod catalog;
-#[allow(dead_code)]
-mod chat;
 mod context;
 mod dashboard;
 #[cfg(test)]
@@ -146,9 +144,6 @@ enum Cmd {
     },
     /// Embedded terminal: route the first request, then open the chosen native TUI (Ctrl-]: menu)
     Embed,
-    /// Internal: MCP server answering Claude's permission prompts through the running `miso`
-    #[command(name = "__approve", hide = true)]
-    Approve { socket: std::path::PathBuf },
     /// Show the configuration the router would pick (quotas + selector), without running an agent
     Route {
         #[arg(required = true, num_args = 1.., trailing_var_arg = true)]
@@ -323,10 +318,6 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         Some(Cmd::Sessions) => serve::ui::run(load_cfg()?, cwd.clone(), &["resume".to_string()]),
-        Some(Cmd::Approve { socket }) => {
-            chat::approve::mcp_server(&socket)?;
-            Ok(ExitCode::SUCCESS)
-        }
         Some(Cmd::Serve { listen }) => {
             let cfg = load_cfg()?;
             let token = serve::new_token();

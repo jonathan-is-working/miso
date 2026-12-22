@@ -31,9 +31,6 @@ pub enum Tier {
 }
 
 impl Tier {
-    /// The fusion tiers in the order `Ctrl-F` cycles through them (then eco).
-    pub const CYCLE: [Tier; 4] = [Tier::Standard, Tier::High, Tier::Max, Tier::Eco];
-
     /// `eco` mode wins; otherwise the configured tier.
     pub fn from_config(cfg: &RoutingConfig) -> Tier {
         if cfg.mode == "eco" {
@@ -51,23 +48,8 @@ impl Tier {
         }
     }
 
-    /// `/eco`: eco goes back to `last` (the last fusion tier), anything else goes to eco.
-    pub fn toggle_eco(self, last: Tier) -> Tier {
-        if self.is_eco() {
-            last.fusion_or_default()
-        } else {
-            Tier::Eco
-        }
-    }
-
     pub fn is_eco(self) -> bool {
         self == Tier::Eco
-    }
-
-    /// The next tier in the cycle standard -> high -> max -> eco -> standard.
-    pub fn next(self) -> Tier {
-        let i = Tier::CYCLE.iter().position(|t| *t == self).unwrap_or(0);
-        Tier::CYCLE[(i + 1) % Tier::CYCLE.len()]
     }
 
     /// Footer label: `eco` or `fusion·high`.
@@ -217,13 +199,6 @@ pub enum Role {
     Revise,
 }
 
-impl Role {
-    /// The role named by its `Display` text (saved conversations).
-    pub fn parse(s: &str) -> Option<Role> {
-        [Role::Main, Role::Judge, Role::Escalate, Role::Critic, Role::Revise].into_iter().find(|r| r.to_string() == s)
-    }
-}
-
 impl fmt::Display for Role {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -242,7 +217,7 @@ mod tests {
 
     #[test]
     fn tier_round_trips_through_text_and_serde() {
-        for t in Tier::CYCLE {
+        for t in [Tier::Standard, Tier::High, Tier::Max, Tier::Eco] {
             assert_eq!(t.to_string().parse::<Tier>().unwrap(), t);
             assert_eq!(serde_json::to_string(&t).unwrap(), format!("\"{t}\""));
         }
@@ -262,20 +237,9 @@ mod tests {
     }
 
     #[test]
-    fn the_cycle_goes_standard_high_max_eco() {
-        let mut t = Tier::Standard;
-        let seen: Vec<Tier> = (0..5)
-            .map(|_| {
-                let cur = t;
-                t = t.next();
-                cur
-            })
-            .collect();
-        assert_eq!(seen, [Tier::Standard, Tier::High, Tier::Max, Tier::Eco, Tier::Standard]);
+    fn tier_labels() {
         assert_eq!(Tier::High.label(), "fusion·high");
         assert_eq!(Tier::Eco.label(), "eco");
-        assert_eq!(Tier::High.toggle_eco(Tier::High), Tier::Eco);
-        assert_eq!(Tier::Eco.toggle_eco(Tier::Max), Tier::Max);
-        assert_eq!(Tier::Eco.toggle_eco(Tier::Eco), Tier::Standard);
+        assert_eq!(Tier::Eco.fusion_or_default(), Tier::Standard);
     }
 }

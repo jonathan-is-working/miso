@@ -7,7 +7,8 @@ use ratatui::style::Color;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Same fields as second-brain's palettes.
+/// Same fields as second-brain's palettes (a few are not read by the dashboard).
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
     pub name: &'static str,
@@ -202,19 +203,6 @@ pub fn hex(h: &str) -> Color {
 
 pub fn bg() -> Color {
     hex(current().bg)
-}
-pub fn panel() -> Color {
-    hex(current().panel)
-}
-/// Secondary hue of the palette (the "theme" colour of second-brain).
-pub fn tone() -> Color {
-    hex(current().theme)
-}
-pub fn concept() -> Color {
-    hex(current().concept)
-}
-pub fn session() -> Color {
-    hex(current().session)
 }
 pub fn sel() -> Color {
     hex(current().sel)

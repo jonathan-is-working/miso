@@ -471,7 +471,10 @@ pub struct Rule {
     pub profile: String,
 }
 
-/// Unified conversation (`miso` without sub-command).
+/// The `[chat]` section. The router reads `permissions`, `strict_permissions`, `sticky` and
+/// `sticky_min_pct`; the other keys belonged to the former built-in chat and are parsed so that
+/// existing configurations keep loading, but they are ignored.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChatConfig {
     /// What the agents may do without asking, since nobody can answer a native

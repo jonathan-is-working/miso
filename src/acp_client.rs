@@ -786,9 +786,5 @@ mod tests {
         assert_eq!(describe(&req("edit")).0, "Edit");
         assert_eq!(describe(&req("delete")).0, "Delete");
         assert_eq!(describe(&req("move")).0, "Move");
-        let rules = vec![crate::chat::approve::rule_for("Edit", &json!({}))];
-        let (tool, input) = describe(&req("delete"));
-        assert!(!crate::chat::approve::covered(&rules, &tool, &input));
-        assert!(crate::chat::approve::covered(&rules, &describe(&req("edit")).0, &input));
     }
 }

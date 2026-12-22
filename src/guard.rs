@@ -29,44 +29,6 @@ pub struct GuardReport {
     pub left: Vec<String>,
 }
 
-impl GuardReport {
-    /// The reviewer's write tools touched the working tree.
-    pub fn wrote(&self) -> bool {
-        !self.reverted.is_empty() || !self.kept.is_empty()
-    }
-
-    /// Anything to tell the user.
-    pub fn noteworthy(&self) -> bool {
-        self.wrote() || !self.left.is_empty()
-    }
-
-    /// The warnings shown to the user (each carries the snapshot id, to recover from).
-    pub fn warnings(&self, agent: &str) -> Vec<String> {
-        let id: String = self.after.chars().take(12).collect();
-        let mut out = vec![];
-        if self.wrote() {
-            let reverted = if self.reverted.is_empty() {
-                "none".to_string()
-            } else {
-                self.reverted.iter().map(|(_, p)| p.as_str()).collect::<Vec<_>>().join(", ")
-            };
-            let mut s = format!("⚠ {agent} modified files during a review; changes reverted: {reverted}");
-            if !self.kept.is_empty() {
-                s.push_str(&format!(" (left as they are, edited since: {})", self.kept.join(", ")));
-            }
-            s.push_str(&format!(" · tree after the review: snapshot {id}"));
-            out.push(s);
-        }
-        if !self.left.is_empty() {
-            out.push(format!(
-                "⚠ changed during the review, not by {agent}'s write tools: left as is: {} · /review revert puts them back · tree after the review: snapshot {id}",
-                self.left.join(", ")
-            ));
-        }
-        out
-    }
-}
-
 /// After a review pass: compare the working tree with `before` (taken when the pass started) and
 /// put back what the reviewer wrote, which is only the paths in `named` (from its own write
 /// tool calls). A named file edited again since the pass ended is kept; anything else that
@@ -84,12 +46,6 @@ pub fn enforce_between(cwd: &Path, before: &str, after: &str, named: &[String]) 
     left.sort();
     let u = snapshot::restore_turn_only(cwd, before, after, false, Some(&named))?;
     Ok(GuardReport { after: after.to_string(), reverted: u.files, kept: u.kept, left })
-}
-
-/// `/review revert`: put back, from `before`, the files `report` left as they were changed.
-pub fn revert_left(cwd: &Path, before: &str, report: &GuardReport) -> Result<snapshot::Undone, String> {
-    let only: std::collections::HashSet<String> = report.left.iter().cloned().collect();
-    snapshot::restore_turn_only(cwd, before, &report.after, false, Some(&only))
 }
 
 /// A path as the repository knows it: relative to the repository root, `.` and `..` resolved.
@@ -247,7 +203,7 @@ mod tests {
         let dir = temp_repo("clean");
         let before = snapshot::take(&dir).unwrap();
         let r = enforce_read_only(&dir, &before, &[]).unwrap();
-        assert!(!r.noteworthy() && r.warnings("claude").is_empty());
+        assert!(r.reverted.is_empty() && r.kept.is_empty() && r.left.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -273,13 +229,6 @@ mod tests {
         rev.sort();
         assert_eq!(rev, names(&["a.txt", "new.txt"]));
         assert!(r.kept.is_empty());
-        let w = r.warnings("codex");
-        assert_eq!(w.len(), 2);
-        assert!(w[0].starts_with("⚠ codex modified files during a review; changes reverted: ") && w[0].contains(&r.after[..12]), "{w:?}");
-        assert!(
-            w[1].contains("not by codex's write tools") && w[1].contains("b.txt, mine.txt") && w[1].contains("/review revert"),
-            "{w:?}"
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -295,7 +244,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
         assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "reviewer + human\n");
         assert_eq!(r.kept, vec!["b.txt".to_string()]);
-        assert!(r.wrote() && r.left.is_empty());
+        assert!(!(r.reverted.is_empty() && r.kept.is_empty()) && r.left.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -306,23 +255,7 @@ mod tests {
         std::fs::write(dir.join("a.txt"), "someone\n").unwrap();
         let r = enforce_read_only(&dir, &before, &[]).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "someone\n");
-        assert!(!r.wrote() && r.noteworthy() && r.left == names(&["a.txt"]));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn review_revert_puts_back_what_was_left_unless_edited_since() {
-        let dir = temp_repo("revert");
-        let before = snapshot::take(&dir).unwrap();
-        std::fs::write(dir.join("a.txt"), "shell write\n").unwrap();
-        std::fs::write(dir.join("b.txt"), "shell write\n").unwrap();
-        let r = enforce_read_only(&dir, &before, &[]).unwrap();
-        assert_eq!(r.left, names(&["a.txt", "b.txt"]));
-        std::fs::write(dir.join("b.txt"), "then the user\n").unwrap();
-        let u = revert_left(&dir, &before, &r).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
-        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "then the user\n");
-        assert_eq!(u.kept, vec!["b.txt".to_string()]);
+        assert!(r.reverted.is_empty() && r.kept.is_empty() && r.left == names(&["a.txt"]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

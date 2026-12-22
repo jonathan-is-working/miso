@@ -292,43 +292,6 @@ pub fn headless_permission_args(kind: AgentKind, level: &str) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
 }
 
-/// Arguments that reopen `session` in the agent's native interactive UI, same model/effort.
-pub fn native_resume_args(p: &Profile, session: &str) -> Vec<String> {
-    let mut a: Vec<String> = vec![];
-    match p.agent {
-        AgentKind::Claude => {
-            if let Some(m) = &p.model {
-                a.extend(["--model".into(), m.clone()]);
-            }
-            if let Some(e) = &p.effort {
-                a.extend(["--effort".into(), e.clone()]);
-            }
-            a.extend(["--resume".into(), session.into()]);
-        }
-        AgentKind::Codex => {
-            a.push("resume".into());
-            if let Some(m) = &p.model {
-                a.extend(["-m".into(), m.clone()]);
-            }
-            if let Some(e) = &p.effort {
-                a.extend(["-c".into(), format!("model_reasoning_effort=\"{e}\"")]);
-            }
-            a.push(session.into());
-        }
-        AgentKind::Antigravity => {
-            if let Some(m) = &p.model {
-                a.push(format!("--model={m}"));
-            }
-            if let Some(e) = &p.effort {
-                a.push(format!("--effort={e}"));
-            }
-            a.push(format!("--conversation={session}"));
-        }
-        AgentKind::Acp => {}
-    }
-    a
-}
-
 /// Shorten a value for a one-line display.
 pub fn short(s: &str, max: usize) -> String {
     let s: String = s.chars().map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }).collect();

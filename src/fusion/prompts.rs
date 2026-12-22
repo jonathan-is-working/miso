@@ -100,15 +100,6 @@ pub fn revise(task: &str, merged_issues: &[Issue]) -> String {
     )
 }
 
-/// The author corrects its text answer after the critics (no file is touched).
-pub fn revise_answer(task: &str, merged_issues: &[Issue]) -> String {
-    format!(
-        "Reviewers reported these issues on your answer. Correct it where they are right; for each one you reject, say why in one line. Answer in text only: do not modify any file. Give the corrected answer in full.\n\nThe question or task:\n{}\n\nIssues:\n{}",
-        task.trim(),
-        issue_list(merged_issues)
-    )
-}
-
 /// A stronger agent takes over a draft. `rejected`: the draft was reverted.
 pub fn escalate(task: &str, diff: &str, issues: &[Issue], rejected: bool) -> String {
     escalate_left(task, diff, issues, rejected, &[])
@@ -134,15 +125,6 @@ pub fn escalate_left(task: &str, diff: &str, issues: &[Issue], rejected: bool, l
         "The draft"
     };
     format!("{intro}\n\nThe task:\n{}\n\nWhat was wrong:\n{problems}\n\n{draft}:\n```diff\n{}\n```", task.trim(), diff.trim_end())
-}
-
-/// A critic of a text answer (no diff).
-pub fn answer_critic(task: &str, answer_text: &str) -> String {
-    format!(
-        "You are reviewing another agent's answer. Do not modify any file.\nLook for factual errors, wrong reasoning, missing cases and risky advice. Read files if needed to check it.\n\nThe question or task:\n{}\n\nThe answer:\n{}\n\n{SCHEMA}",
-        task.trim(),
-        answer_text.trim()
-    )
 }
 
 #[cfg(test)]
@@ -191,13 +173,6 @@ mod tests {
     }
 
     #[test]
-    fn revise_answer_asks_for_text_only() {
-        let p = revise_answer("why?", &[iss(Severity::High, None, None, "wrong claim")]);
-        assert!(p.contains("do not modify any file") && p.contains("corrected answer in full"));
-        assert!(p.contains("- [high] wrong claim") && p.contains("why?"));
-    }
-
-    #[test]
     fn escalate_tells_whether_the_draft_was_reverted() {
         let i = [iss(Severity::Critical, Some("a"), None, "wrong")];
         let p = escalate("t", "diff", &i, true);
@@ -208,12 +183,6 @@ mod tests {
         let p = escalate_left("t", "diff", &i, true, &["gen.rs".into(), "b.txt".into()]);
         assert!(p.contains("partly reverted") && p.contains("gen.rs, b.txt") && !p.contains("the files are as they were"), "{p}");
         assert_eq!(escalate_left("t", "diff", &i, true, &[]), escalate("t", "diff", &i, true));
-    }
-
-    #[test]
-    fn answer_critic_has_the_answer_and_the_schema() {
-        let p = answer_critic("why?", "because");
-        assert!(p.contains("because") && p.contains("why?") && p.ends_with(SCHEMA));
     }
 
     #[test]
