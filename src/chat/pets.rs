@@ -8,7 +8,7 @@
 //!   automatically in kitty;
 //! - **half blocks** (`▀ ▄ █`, 1 × 2 pixels per cell): 16 × 12 pixels, everywhere else.
 //!
-//! `SR_COMPANION_PIXELS=octant|half` forces one. Each resolution has its own base art (below),
+//! `MISO_COMPANION_PIXELS=octant|half` (or the older `MISO_COMPANION_PIXELS`) forces one. Each resolution has its own base art (below),
 //! and each state's frames come from it by a few
 //! deterministic transforms (shift, squash, face, satellites): every frame has the same size.
 //!
@@ -83,9 +83,9 @@ impl Res {
         *RES.get_or_init(Res::probe)
     }
     fn probe() -> Res {
-        match std::env::var("SR_COMPANION_PIXELS").as_deref() {
-            Ok("octant") => return Res::Octant,
-            Ok("half") => return Res::Half,
+        match crate::sessions::env_pref("COMPANION_PIXELS").and_then(|v| v.into_string().ok()).as_deref() {
+            Some("octant") => return Res::Octant,
+            Some("half") => return Res::Half,
             _ => {}
         }
         let kitty = std::env::var_os("KITTY_WINDOW_ID").is_some() || std::env::var("TERM").is_ok_and(|t| t == "xterm-kitty");

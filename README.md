@@ -67,7 +67,7 @@ miso doctor                                         # verify CLIs, models, selec
 miso                                                # start unified chat in any repo
 ```
 
-Configuration lookup order: `--config <file>` → `$SR_CONFIG` → `./miso.toml` → `~/.config/miso/config.toml`. See [`config.example.toml`](config.example.toml) for profiles, permissions, sticky routing, and selector setup (CLI subscription or Anthropic/OpenAI-compatible API).
+Configuration lookup order: `--config <file>` → `$MISO_CONFIG` (the older `$SR_CONFIG` still works) → `./miso.toml` → `~/.config/miso/config.toml`. See [`config.example.toml`](config.example.toml) for profiles, permissions, sticky routing, and selector setup (CLI subscription or Anthropic/OpenAI-compatible API).
 
 Permission levels (`chat.permissions`: `read`, `edits`, `auto`, `all`) are enforced by each CLI, and each CLI supports only some of them (claude: all four; codex and agy: `read`, `edits`, `all`). A level an agent lacks runs as the nearest stricter one it has. If it only has looser ones, it runs as the nearest looser one and Miso warns (chat notice, `miso route`). Set `chat.strict_permissions = true` to stop routing to such an agent instead; `miso route` gives the reason. `miso doctor` prints the agent by level table (native, stricter, looser).
 

@@ -40,7 +40,7 @@ use supervisor::Style;
     long_about = "Miso — picks and supervises claude / codex / agy.\n\nWithout a sub-command: one conversation over the three subscriptions. Every message is routed (request + remaining quotas) to the fitting agent and model; an agent that missed the latest exchanges gets an excerpt of them. `miso embed` instead opens the chosen native CLI in an embedded terminal."
 )]
 struct Cli {
-    /// Configuration file (else $SR_CONFIG, ./miso.toml, ~/.config/miso/config.toml)
+    /// Configuration file (else $MISO_CONFIG (or $SR_CONFIG), ./miso.toml, ~/.config/miso/config.toml)
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     /// Resume a saved conversation (id from `miso sessions`; without a value: the project's most recent)
@@ -207,7 +207,7 @@ fn config_path(explicit: Option<&Path>, project_root: &Path) -> Result<PathBuf, 
     if let Some(p) = explicit {
         return Ok(p.to_path_buf());
     }
-    if let Some(p) = std::env::var_os("SR_CONFIG") {
+    if let Some(p) = sessions::env_pref("CONFIG") {
         return Ok(PathBuf::from(p));
     }
     // ./smart-router.toml: the project's former name

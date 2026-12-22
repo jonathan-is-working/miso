@@ -154,8 +154,13 @@ pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// An environment variable under its `MISO_<name>` name, else under the former `SR_<name>`.
+pub fn env_pref(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(format!("MISO_{name}")).or_else(|| std::env::var_os(format!("SR_{name}")))
+}
+
 pub fn default_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("SR_STATE_DIR") {
+    if let Some(d) = env_pref("STATE_DIR") {
         return PathBuf::from(d);
     }
     state_base().join("miso")
@@ -175,9 +180,9 @@ fn config_base() -> Option<PathBuf> {
 
 /// The project was called Smart Router: its folders (`~/.config/smart-router`,
 /// `~/.local/state/smart-router`) are moved to the `miso` ones once, when those do not exist yet.
-/// Not when the folders are chosen with `SR_STATE_DIR` / `SR_CONFIG` (tests, isolated runs).
+/// Not when the folders are chosen with `MISO_STATE_DIR` / `MISO_CONFIG` (or the older `SR_*`) (tests, isolated runs).
 pub fn migrate_old_dirs() {
-    if std::env::var_os("SR_STATE_DIR").is_some() || std::env::var_os("SR_CONFIG").is_some() {
+    if env_pref("STATE_DIR").is_some() || env_pref("CONFIG").is_some() {
         return;
     }
     let mut pairs = vec![(state_base().join("smart-router"), state_base().join("miso"))];
@@ -362,6 +367,17 @@ mod tests {
     use super::*;
     use crate::registry::tests::SAMPLE;
     use crate::registry::Config;
+
+    #[test]
+    fn miso_env_names_win_over_the_former_sr_ones() {
+        std::env::set_var("SR_ENVPREF_T", "old");
+        assert_eq!(env_pref("ENVPREF_T").unwrap(), "old");
+        std::env::set_var("MISO_ENVPREF_T", "new");
+        assert_eq!(env_pref("ENVPREF_T").unwrap(), "new");
+        std::env::remove_var("MISO_ENVPREF_T");
+        std::env::remove_var("SR_ENVPREF_T");
+        assert!(env_pref("ENVPREF_T").is_none());
+    }
 
     fn tmpdir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("sr-store-{tag}-{}", std::process::id()));

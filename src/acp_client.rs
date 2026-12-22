@@ -549,7 +549,9 @@ mod tests {
         std::process::Command::new("python3").arg("--version").output().ok()?;
         // what the client learns about the agent is kept in the state folder: not the user's
         static STATE: std::sync::Once = std::sync::Once::new();
-        STATE.call_once(|| std::env::set_var("SR_STATE_DIR", std::env::temp_dir().join(format!("miso-test-state-{}", std::process::id()))));
+        STATE.call_once(|| {
+            std::env::set_var("MISO_STATE_DIR", std::env::temp_dir().join(format!("miso-test-state-{}", std::process::id())))
+        });
         let mut c = Command::new("python3");
         c.arg(format!("{}/tests/fake/acp", env!("CARGO_MANIFEST_DIR"))).env("FAKE_MODE", mode).env("FAKE_LOG", log);
         Some(c)

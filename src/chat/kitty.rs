@@ -16,7 +16,7 @@ const ID: u32 = 7_301;
 pub fn cell_px() -> Option<(u32, u32)> {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let ok = *OK.get_or_init(|| {
-        if std::env::var("SR_COMPANION_PIXELS").is_ok_and(|v| v != "kitty") {
+        if crate::sessions::env_pref("COMPANION_PIXELS").is_some_and(|v| v != "kitty") {
             return false;
         }
         let kitty = std::env::var_os("KITTY_WINDOW_ID").is_some() || std::env::var("TERM").is_ok_and(|t| t == "xterm-kitty");
