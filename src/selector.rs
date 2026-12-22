@@ -199,37 +199,68 @@ pub fn select_auto(
     if let Some(d) = resolve_local(cfg, admissible, request, quota_left) {
         return Ok(d);
     }
-    let fallback = |why: String, usage: Option<LlmUsage>| -> Result<Decision, String> {
-        match admissible.iter().find(|p| p.id == cfg.reference) {
-            Some(p) => Ok(Decision {
-                profile: (*p).clone(),
-                reason: why.clone(),
-                source: Source::Fallback(why),
-                selector_usage: usage,
-                selector_called: false,
-                review_worth: false,
-            }),
-            None => Err(format!("{why}; and the reference configuration \"{}\" is not admissible", cfg.reference)),
-        }
-    };
     let Some(llm) = llm else {
-        return fallback("LLM selector not configured or API key missing".into(), None);
+        return fallback_decision(cfg, admissible, "LLM selector not configured or API key missing".into(), None);
     };
     let (system, user) = build_prompt(cfg, admissible, request, project_summary, quota);
+    ask(cfg, admissible, llm, &system, &user)
+}
+
+/// Final choice among the candidates the fusion policy left: no rule, no quota dominance
+/// (the policy did both); one candidate is the answer, otherwise one selector call.
+pub fn select_fusion(
+    cfg: &Config,
+    admissible: &[&Profile],
+    request: &str,
+    project_summary: &str,
+    llm: Option<LlmFn>,
+    quota: &dyn Fn(&Profile) -> Option<String>,
+    fx: &FusionPrompt,
+) -> Result<Decision, String> {
+    if admissible.is_empty() {
+        return Err("no admissible configuration (see `miso profiles`)".into());
+    }
+    if admissible.len() == 1 && cfg.efforts.get(&admissible[0].id).is_none_or(|l| l.len() < 2) {
+        return Ok(local(admissible[0], Source::SingleCandidate, "only configuration left after the capability filter".into()));
+    }
+    let Some(llm) = llm else {
+        return fallback_decision(cfg, admissible, "LLM selector not configured or API key missing".into(), None);
+    };
+    let (system, user) = build_prompt_fusion(cfg, admissible, request, project_summary, quota, fx);
+    ask(cfg, admissible, llm, &system, &user)
+}
+
+fn fallback_decision(cfg: &Config, admissible: &[&Profile], why: String, usage: Option<LlmUsage>) -> Result<Decision, String> {
+    match admissible.iter().find(|p| p.id == cfg.reference) {
+        Some(p) => Ok(Decision {
+            profile: (*p).clone(),
+            reason: why.clone(),
+            source: Source::Fallback(why),
+            selector_usage: usage,
+            selector_called: false,
+            review_worth: false,
+        }),
+        None => Err(format!("{why}; and the reference configuration \"{}\" is not admissible", cfg.reference)),
+    }
+}
+
+/// One selector call and the validation of its answer (reference configuration on failure).
+fn ask(cfg: &Config, admissible: &[&Profile], llm: LlmFn, system: &str, user: &str) -> Result<Decision, String> {
+    let fallback = |why: String, usage: Option<LlmUsage>| fallback_decision(cfg, admissible, why, usage);
     let called = |d: Result<Decision, String>| d.map(|d| Decision { selector_called: true, ..d });
-    let reply = match llm(&system, &user) {
+    let reply = match llm(system, user) {
         Ok(r) => r,
         Err(e) => return called(fallback(format!("selector failed ({e})"), None)),
     };
     called(match parse_reply(&reply.text, admissible) {
-        Ok(Parsed { id, reason, effort, .. }) => {
+        Ok(Parsed { id, reason, effort, review_worth }) => {
             let p = admissible.iter().find(|p| p.id == id).expect("validated id");
             let mut profile = (*p).clone();
             // the selector may tune the reasoning effort among those the model accepts
             if let Some(e) = effort.filter(|e| cfg.efforts.get(&p.id).is_some_and(|l| l.contains(e))) {
                 profile.effort = Some(e);
             }
-            Ok(Decision { profile, source: Source::Llm, reason, selector_usage: reply.usage, selector_called: true, review_worth: false })
+            Ok(Decision { profile, source: Source::Llm, reason, selector_usage: reply.usage, selector_called: true, review_worth })
         }
         Err(why) => fallback(why, reply.usage),
     })
@@ -237,6 +268,20 @@ pub fn select_auto(
 
 fn local(profile: &Profile, source: Source, reason: String) -> Decision {
     Decision { profile: profile.clone(), source, reason, selector_usage: None, selector_called: false, review_worth: false }
+}
+
+/// The first `[[rule]]` whose text appears in the request and whose profile is admissible.
+pub fn resolve_rule(cfg: &Config, admissible: &[&Profile], request: &str) -> Option<Decision> {
+    let lower = request.to_lowercase();
+    for r in &cfg.rules {
+        let Some(hit) = r.contains.iter().find(|c| !c.trim().is_empty() && lower.contains(&c.to_lowercase())) else {
+            continue;
+        };
+        if let Some(p) = admissible.iter().find(|p| p.id == r.profile) {
+            return Some(local(p, Source::Rule, format!("rule: contains \"{}\"", clean(hit, 40))));
+        }
+    }
+    None
 }
 
 /// Deterministic stage between admissibility and the LLM: first matching rule whose profile is
@@ -247,14 +292,8 @@ pub fn resolve_local(
     request: &str,
     quota_left: &dyn Fn(&Profile) -> Option<f64>,
 ) -> Option<Decision> {
-    let lower = request.to_lowercase();
-    for r in &cfg.rules {
-        let Some(hit) = r.contains.iter().find(|c| !c.trim().is_empty() && lower.contains(&c.to_lowercase())) else {
-            continue;
-        };
-        if let Some(p) = admissible.iter().find(|p| p.id == r.profile) {
-            return Some(local(p, Source::Rule, format!("rule: contains \"{}\"", clean(hit, 40))));
-        }
+    if let Some(d) = resolve_rule(cfg, admissible, request) {
+        return Some(d);
     }
     // Quota dominance needs a known quota everywhere: an unknown one could be the better pick.
     let threshold = cfg.avoid_below_pct / 100.0;
@@ -342,7 +381,40 @@ pub fn build_prompt(
     project_summary: &str,
     quota: &dyn Fn(&Profile) -> Option<String>,
 ) -> (String, String) {
-    let system = "You route a software-development request to ONE coding-agent configuration \
+    build_prompt_inner(cfg, admissible, request, project_summary, quota, None)
+}
+
+/// What the fusion prompt adds to the eco one.
+pub struct FusionPrompt<'a> {
+    /// `Signals::line()`.
+    pub signals: String,
+    pub required: crate::fusion::Class,
+    /// Previous exchanges, oldest first (the newest 3 are shown).
+    pub exchanges: &'a [crate::fusion::Exchange],
+}
+
+/// Selector prompt of the fusion tiers: the eco prompt, plus the signals, the class the task
+/// needs, each candidate's class and a summary of the latest exchanges.
+pub fn build_prompt_fusion(
+    cfg: &Config,
+    admissible: &[&Profile],
+    request: &str,
+    project_summary: &str,
+    quota: &dyn Fn(&Profile) -> Option<String>,
+    fx: &FusionPrompt,
+) -> (String, String) {
+    build_prompt_inner(cfg, admissible, request, project_summary, quota, Some(fx))
+}
+
+fn build_prompt_inner(
+    cfg: &Config,
+    admissible: &[&Profile],
+    request: &str,
+    project_summary: &str,
+    quota: &dyn Fn(&Profile) -> Option<String>,
+    fx: Option<&FusionPrompt>,
+) -> (String, String) {
+    let mut system = "You route a software-development request to ONE coding-agent configuration \
 (agent CLI, model, effort). The user has a subscription to each agent, each with its own quota. \
 Goal: get the task done well while spreading usage so no agent runs out. Size the configuration \
 to the request: a greeting, a question or a small edit does not need the strongest model or a \
@@ -357,9 +429,33 @@ Reply with ONE JSON object and nothing else: {\"selected_config_id\": <one liste
 \"reason\": <max 25 words, in English>, \"uncertain\": <true if the listed \
 information is insufficient to prefer an option over the reference>}."
         .to_string();
+    if fx.is_some() {
+        system.push_str(
+            " Fusion mode: every listed candidate already has the capability class the task needs, \
+and quota is a constraint, not the goal: choose the configuration that does the task best, using \
+the signals and the latest exchanges. Add \"review_worth\": <true when the answer would deserve an \
+independent review because it is risky, wide or hard to verify, else false> to the JSON object.",
+        );
+    }
     let mut user = String::new();
     user.push_str("Request:\n");
     user.push_str(&truncate(request, 4000));
+    if let Some(fx) = fx {
+        user.push_str(&format!("\n\nSignals: {}\nRequired class: {}", fx.signals, fx.required));
+        let recent = &fx.exchanges[fx.exchanges.len().saturating_sub(3)..];
+        if !recent.is_empty() {
+            user.push_str("\n\nLatest exchanges (oldest first):\n");
+            for e in recent {
+                let files = if e.files.is_empty() { "none".to_string() } else { e.files.join(", ") };
+                user.push_str(&format!(
+                    "- user: {}\n  reply: {}\n  files touched: {}\n",
+                    clean(&e.user, 300),
+                    clean(&e.reply, 300),
+                    clean(&files, 300)
+                ));
+            }
+        }
+    }
     user.push_str("\n\nProject: ");
     user.push_str(project_summary);
     user.push_str("\n\nCandidates (strengths/notes are declared by the user; cost_tier is an estimate):\n");
@@ -379,6 +475,9 @@ information is insufficient to prefer an option over the reference>}."
         }
         if let Some(l) = cfg.efforts.get(&p.id) {
             user.push_str(&format!("; efforts={}", l.join("|")));
+        }
+        if fx.is_some() {
+            user.push_str(&format!("; class={}", p.class));
         }
         user.push_str(&format!("; cost_tier={}", p.cost_tier.as_deref().unwrap_or("unknown")));
         user.push_str(&format!("; quota_left={}\n", quota(p).unwrap_or_else(|| "unknown".into())));
@@ -701,6 +800,37 @@ model = "m2"
         assert!(parse_reply(&format!("{base},\"review_worth\":true}}"), &cands).unwrap().review_worth);
         assert!(!parse_reply(&format!("{base},\"review_worth\":false}}"), &cands).unwrap().review_worth);
         assert!(parse_reply(&format!("{base},\"review_worth\":\"yes\"}}"), &cands).is_err());
+    }
+
+    #[test]
+    fn fusion_prompt_adds_signals_classes_and_the_last_three_exchanges() {
+        use crate::fusion::{Class, Exchange};
+        let c = cfg();
+        let cands: Vec<&Profile> = c.profiles.iter().collect();
+        let ex = |i: usize| Exchange {
+            user: format!("user{i} {}", "u".repeat(400)),
+            reply: format!("reply{i} {}", "r".repeat(400)),
+            files: vec![format!("src/f{i}.rs")],
+        };
+        let all: Vec<Exchange> = (0..5).map(ex).collect();
+        let fx = FusionPrompt {
+            signals: "kind=bugfix; scope=small; risk=low; continuation=false; paths=0".into(),
+            required: Class::Balanced,
+            exchanges: &all,
+        };
+        let (sys, user) = build_prompt_fusion(&c, &cands, "fix it", "", &|_| None, &fx);
+        assert!(sys.contains("review_worth"));
+        assert!(user.starts_with("Request:\nfix it\n\nSignals: kind=bugfix"));
+        assert!(user.contains("Required class: balanced"));
+        assert!(user.contains("class=balanced") || user.contains("class=fast") || user.contains("class=frontier"));
+        assert!(!user.contains("user1 ") && user.contains("user2 ") && user.contains("user4 "), "only the last three");
+        assert!(user.contains("files touched: src/f4.rs"));
+        // each side is cut at 300 characters
+        let line = user.lines().find(|l| l.contains("user4")).unwrap();
+        assert!(line.chars().count() < 330, "{}", line.chars().count());
+        // the eco prompt is the same text as before, without any of it
+        let (esys, euser) = build_prompt(&c, &cands, "fix it", "", &|_| None);
+        assert!(!esys.contains("review_worth") && !euser.contains("Signals:") && !euser.contains("class="));
     }
 
     #[test]

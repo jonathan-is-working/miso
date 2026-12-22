@@ -292,6 +292,46 @@ another agent only gets an excerpt of the conversation."
     s
 }
 
+/// The latest finished exchanges for the selector of a fusion tier, oldest first: user text,
+/// reply text and the files the tool calls mention (the selector prompt shortens them).
+pub(super) fn routing_exchanges(entries: &[Entry]) -> Vec<crate::fusion::Exchange> {
+    let turns: Vec<&Reply> = entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Turn { reply, .. } if reply.decision.is_some() => Some(reply),
+            _ => None,
+        })
+        .collect();
+    let users: Vec<&String> = entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Turn { user, reply, .. } if reply.decision.is_some() => Some(user),
+            _ => None,
+        })
+        .collect();
+    turns
+        .iter()
+        .zip(users)
+        .rev()
+        .take(3)
+        .rev()
+        .map(|(r, u)| {
+            let mut files: Vec<String> = vec![];
+            for p in &r.parts {
+                if let Part::Tool(t) = p {
+                    for f in crate::fusion::signals::extract_paths(&t.title) {
+                        if !files.contains(&f) {
+                            files.push(f);
+                        }
+                    }
+                }
+            }
+            files.truncate(8);
+            crate::fusion::Exchange { user: (*u).clone(), reply: r.text(), files }
+        })
+        .collect()
+}
+
 // ───────────────────────── rendering ─────────────────────────
 
 #[cfg(test)]
@@ -375,6 +415,19 @@ mod tests {
         let r = routing_request(&es, "do it");
         assert!(r.starts_with("do it\n\n---\nRouting context"));
         assert!(r.contains("- reply (claude-haiku-low): Hi!"));
+    }
+
+    #[test]
+    fn routing_exchanges_keep_the_last_three_with_their_files() {
+        assert!(routing_exchanges(&[]).is_empty());
+        let es: Vec<Entry> = (0..4)
+            .map(|i| turn(&format!("u{i}"), "c", AgentKind::Claude, &format!("r{i}"), &["edit src/a.rs", "edit src/a.rs", "shell: ls"]))
+            .collect();
+        let x = routing_exchanges(&es);
+        assert_eq!(x.iter().map(|e| e.user.as_str()).collect::<Vec<_>>(), ["u1", "u2", "u3"]);
+        assert_eq!((x[2].reply.as_str(), x[2].files.clone()), ("r3", vec!["src/a.rs".to_string()]));
+        // eco keeps its own request text
+        assert!(routing_request(&es, "go").contains("Routing context"));
     }
 
     #[test]

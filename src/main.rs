@@ -7,6 +7,8 @@ mod dashboard;
 #[cfg(test)]
 mod eco_parity;
 mod fusion;
+#[cfg(test)]
+mod fusion_route;
 mod interactive;
 mod limits;
 mod proc;
@@ -427,7 +429,7 @@ pub(crate) fn decide(
     manual: &ManualChoice,
     announce: bool,
 ) -> Result<(Decision, Vec<String>), String> {
-    decide_with(cfg, cwd, prompt, manual, announce, None, fusion::Tier::from_config(&cfg.routing))
+    decide_with(cfg, cwd, prompt, manual, announce, None, fusion::Tier::from_config(&cfg.routing), &fusion::Input::default())
 }
 
 /// The terminal behind stdin is gone (window closed, hung up): a TUI loop must quit.
@@ -541,6 +543,7 @@ pub(crate) struct Deps<'a> {
 /// loses its native memory (the next one only gets an excerpt), so the selector then only
 /// chooses among that agent's models and efforts. `tier` is the routing mode: for now every
 /// tier takes the eco path (the fusion tiers will add review passes around it).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn decide_with(
     cfg: &Config,
     cwd: &Path,
@@ -549,6 +552,7 @@ pub(crate) fn decide_with(
     announce: bool,
     prefer: Option<&Prefer>,
     tier: fusion::Tier,
+    input: &fusion::Input,
 ) -> Result<(Decision, Vec<String>), String> {
     let exe_ok = |k: AgentKind| registry::resolve_exe(cfg.cli.for_agent(k)).is_some();
     if let Some(r) = decide_manual(cfg, manual, &exe_ok) {
@@ -565,7 +569,7 @@ pub(crate) fn decide_with(
         }
     }
     let deps = Deps { exe_ok: &exe_ok, gather: &limits::gather_cached, llm: None };
-    decide_auto(&full, cwd, prompt, announce, prefer, &deps, tier)
+    decide_auto_in(&full, cwd, prompt, announce, prefer, &deps, tier, input)
 }
 
 /// An explicit choice (`--agent`, `--model`, `--profile`…) bypasses the routing.
@@ -577,7 +581,8 @@ fn decide_manual(
     manual.is_set().then(|| selector::resolve_manual(cfg, manual, &exe_ok).map(|d| (d, vec![])))
 }
 
-/// The automatic routing: admissibility, quota exclusion, sticky agent or lock, then selection.
+/// The automatic routing without conversation input.
+#[cfg(test)]
 fn decide_auto(
     full: &Config,
     cwd: &Path,
@@ -585,7 +590,23 @@ fn decide_auto(
     announce: bool,
     prefer: Option<&Prefer>,
     deps: &Deps,
-    _tier: fusion::Tier,
+    tier: fusion::Tier,
+) -> Result<(Decision, Vec<String>), String> {
+    decide_auto_in(full, cwd, prompt, announce, prefer, deps, tier, &fusion::Input::default())
+}
+
+/// The automatic routing: admissibility, quota exclusion, sticky agent or lock, then selection.
+/// Eco keeps its own path untouched; the fusion tiers go through `fusion::policy`.
+#[allow(clippy::too_many_arguments)]
+fn decide_auto_in(
+    full: &Config,
+    cwd: &Path,
+    prompt: &str,
+    announce: bool,
+    prefer: Option<&Prefer>,
+    deps: &Deps,
+    tier: fusion::Tier,
+    input: &fusion::Input,
 ) -> Result<(Decision, Vec<String>), String> {
     let say = |m: &str| {
         if announce {
@@ -597,15 +618,103 @@ fn decide_auto(
     let mut cfg = full.clone();
     let quotas = apply_quota(&mut cfg, &mut candidates, &mut notes, deps, &say);
     let locked = prefer.and_then(|pr| pr.lock.as_ref().map(|m| (pr, m)));
+    let fusion_tier = !tier.is_eco();
     let kept = match (locked, prefer) {
         (Some((pr, model)), _) => apply_lock(&mut cfg, &mut candidates, &mut notes, pr, model),
-        (None, Some(pr)) => apply_sticky(&mut cfg, &mut candidates, &mut notes, pr, &quotas),
-        (None, None) => None,
+        // fusion: only a continuation keeps the exact profile here; the policy handles the rest
+        (None, Some(pr)) if !fusion_tier || pr.keep.is_some() => apply_sticky(&mut cfg, &mut candidates, &mut notes, pr, &quotas),
+        (None, _) => None,
     };
     if let Some(d) = kept {
         return Ok((d, notes));
     }
-    select(&cfg, &candidates, prompt, &ctx.summary(), &quotas, deps, &mut notes, announce, &say)
+    if fusion_tier && locked.is_none() {
+        return route_fusion(&mut cfg, &candidates, prompt, &ctx.summary(), &quotas, deps, notes, announce, &say, tier, prefer, input);
+    }
+    let fx = (fusion_tier).then(|| fusion_ctx(prompt, tier, input));
+    select(&cfg, &candidates, prompt, &ctx.summary(), &quotas, deps, &mut notes, announce, &say, fx.as_ref())
+}
+
+/// Signals and required class of a request, with the conversation input.
+fn fusion_ctx(prompt: &str, tier: fusion::Tier, input: &fusion::Input) -> FusionCtx {
+    let signals = fusion::signals::signals(prompt, input.changed_files);
+    let required = fusion::policy::required_class(&signals, tier);
+    FusionCtx { signals, required, exchanges: input.exchanges.clone() }
+}
+
+/// What the selector call of a fusion tier needs besides the candidates.
+struct FusionCtx {
+    signals: fusion::signals::Signals,
+    required: fusion::Class,
+    exchanges: Vec<fusion::Exchange>,
+}
+
+/// The fusion path: rules, then capability / sticky / cheapest class / soft quota, then the
+/// selector among what is left. Lock and the quota exclusion were applied by the caller.
+#[allow(clippy::too_many_arguments)]
+fn route_fusion(
+    cfg: &mut Config,
+    candidates: &[&registry::Profile],
+    prompt: &str,
+    summary: &str,
+    quotas: &[quotas::AgentQuota],
+    deps: &Deps,
+    mut notes: Vec<String>,
+    announce: bool,
+    say: &dyn Fn(&str),
+    tier: fusion::Tier,
+    prefer: Option<&Prefer>,
+    input: &fusion::Input,
+) -> Result<(Decision, Vec<String>), String> {
+    // a configured rule is an explicit wish: it wins over the class policy
+    if let Some(d) = selector::resolve_rule(cfg, candidates, prompt) {
+        notes.push(format!("tier {tier}: rule applied before the capability policy"));
+        return Ok((d, notes));
+    }
+    let fx = fusion_ctx(prompt, tier, input);
+    let quota_left = |p: &registry::Profile| limits::for_profile(p, quotas).map(|q| q.min_remaining);
+    let holder = prefer.map(|pr| {
+        let mine = candidates.iter().find(|p| p.agent == pr.agent);
+        let left = mine.and_then(|p| quota_left(p));
+        let eligible = mine.is_some() && left.is_none_or(|l| l >= pr.min_left);
+        let left_note = (mine.is_some() && !eligible).then(|| {
+            format!(
+                "left {}: under {:.0} % quota left ({:.0} %), another agent takes over with an excerpt",
+                if pr.agent == AgentKind::Antigravity { "agy".to_string() } else { pr.agent.to_string() },
+                pr.min_left * 100.0,
+                left.unwrap_or(0.0) * 100.0
+            )
+        });
+        fusion::policy::Holder { agent: pr.agent, eligible, left_note }
+    });
+    notes.push(format!("signals: {}", fx.signals.line()));
+    let n = fusion::policy::narrow(candidates, &fx.signals, tier, cfg.avoid_below_pct / 100.0, &quota_left, holder.as_ref());
+    notes.push(format!("required class: {}", n.required));
+    notes.extend(n.notes);
+    let left = n.candidates;
+    if left.is_empty() {
+        return Err("no admissible configuration (see `miso profiles`)".into());
+    }
+    if !left.iter().any(|p| p.id == cfg.reference) {
+        cfg.reference = left[0].id.clone();
+    }
+    let mut out = select(cfg, &left, prompt, summary, quotas, deps, &mut notes, announce, say, Some(&fx))?;
+    if let Some(h) = &holder {
+        if out.0.profile.agent != h.agent {
+            let ctx = match input.holder_ctx {
+                (Some(used), Some(win)) => format!("; {} had used {used} of {win} tokens of context", h.agent),
+                (Some(used), None) => format!("; {} had used {used} tokens of context", h.agent),
+                _ => String::new(),
+            };
+            let chars = input.handoff_chars.map_or(String::new(), |c| format!("~{c} characters of conversation handed over as an excerpt"));
+            let hint = format!(
+                "switch cost: {}{ctx}",
+                if chars.is_empty() { "an excerpt of the conversation is handed over".to_string() } else { chars }
+            );
+            out.1.push(hint);
+        }
+    }
+    Ok(out)
 }
 
 /// Enabled profiles whose CLI is installed (and allowed by the permission settings), with a
@@ -769,6 +878,7 @@ fn select(
     notes: &mut Vec<String>,
     announce: bool,
     say: &dyn Fn(&str),
+    fx: Option<&FusionCtx>,
 ) -> Result<(Decision, Vec<String>), String> {
     let quota_text = |p: &registry::Profile| limits::for_profile(p, quotas).map(|q| q.text);
     let quota_left = |p: &registry::Profile| limits::for_profile(p, quotas).map(|q| q.min_remaining);
@@ -822,7 +932,13 @@ fn select(
     if candidates.len() > 1 && llm.is_some() {
         say("  selecting (1 selector call)…");
     }
-    let d = selector::select_auto(cfg, candidates, prompt, summary, llm, &quota_text, &quota_left)?;
+    let d = match fx {
+        None => selector::select_auto(cfg, candidates, prompt, summary, llm, &quota_text, &quota_left)?,
+        Some(fx) => {
+            let p = selector::FusionPrompt { signals: fx.signals.line(), required: fx.required, exchanges: &fx.exchanges };
+            selector::select_fusion(cfg, candidates, prompt, summary, llm, &quota_text, &p)?
+        }
+    };
     if let Some(s) = used_selector.into_inner() {
         notes.push(format!("selector: {s}"));
     } else if candidates.len() > 1 && sel.as_ref().is_some_and(|s| s.provider == "cli") && chain.is_empty() {

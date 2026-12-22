@@ -1,7 +1,8 @@
 //! Eco parity: with tier `eco` the routing must keep producing exactly the decisions the
 //! router produced before fusion existed. The expected values below are literals recorded
 //! from the routing code at that point (`decide_auto` untouched by the fusion work), so a
-//! change to the eco path shows up as a diff here. Fusion tiers share this path for now.
+//! change to the eco path shows up as a diff here. The fusion tiers have their own tests
+//! (`fusion::policy`, `fusion_route`).
 
 use crate::fusion::Tier;
 use crate::quotas::{AgentQuota, QuotaRow, SourceKind, Window};
@@ -130,16 +131,5 @@ fn eco_decisions_match_the_recorded_ones() {
         let (gid, gsource, greason) = route(&c, prompt, *used, *pref, Tier::Eco);
         assert_eq!((gid.as_str(), gsource.as_str()), (*id, *source), "{prompt:?}: {greason}");
         assert_eq!(greason, *reason, "{prompt:?}");
-    }
-}
-
-#[test]
-fn fusion_tiers_route_like_eco_for_now() {
-    let c = config();
-    for (prompt, used, pref, ..) in TABLE {
-        let eco = route(&c, prompt, *used, *pref, Tier::Eco);
-        for t in [Tier::Standard, Tier::High, Tier::Max] {
-            assert_eq!(route(&c, prompt, *used, *pref, t), eco, "{prompt:?} at {t}");
-        }
     }
 }

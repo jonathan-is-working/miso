@@ -1,8 +1,6 @@
 //! Fusion routing: modes, tiers and the shape of a turn. Pure types, no I/O.
 
-#[allow(dead_code)] // used by the routing in the next commit
 pub mod policy;
-#[allow(dead_code)]
 pub mod signals;
 
 use crate::registry::RoutingConfig;
@@ -122,6 +120,26 @@ impl fmt::Display for Class {
             Class::Frontier => "frontier",
         })
     }
+}
+
+/// One finished exchange of the conversation, as the selector sees it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Exchange {
+    pub user: String,
+    pub reply: String,
+    pub files: Vec<String>,
+}
+
+/// What the chat knows that routing may use in a fusion tier (eco ignores all of it).
+#[derive(Debug, Clone, Default)]
+pub struct Input {
+    pub exchanges: Vec<Exchange>,
+    /// Files changed by the previous turn.
+    pub changed_files: usize,
+    /// Characters of conversation a new agent would be handed as an excerpt.
+    pub handoff_chars: Option<usize>,
+    /// Context window of the holder's session: (used, size) in tokens.
+    pub holder_ctx: (Option<u64>, Option<u64>),
 }
 
 /// How a turn is executed (used by the later passes of the plan).

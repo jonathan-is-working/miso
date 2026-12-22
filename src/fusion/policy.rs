@@ -2,7 +2,8 @@
 //! Pure functions over the candidate list, the signals and the quota readings: no I/O.
 
 use super::signals::{Kind, Risk, Scope, Signals};
-use super::{Class, Tier};
+use super::{Class, Role, Tier};
+use crate::registry::{AgentKind, Profile};
 
 /// The class a request needs at this tier.
 pub fn required_class(s: &Signals, tier: Tier) -> Class {
@@ -23,12 +24,266 @@ pub fn required_class(s: &Signals, tier: Tier) -> Class {
     }
 }
 
+/// The agent holding the conversation.
+#[derive(Debug, Clone)]
+pub struct Holder {
+    pub agent: AgentKind,
+    /// It has enough quota left to keep the conversation.
+    pub eligible: bool,
+    /// Note to show when it is not eligible (why the conversation moves).
+    pub left_note: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct Narrowed<'a> {
+    pub candidates: Vec<&'a Profile>,
+    pub notes: Vec<String>,
+    pub required: Class,
+}
+
+fn name(k: AgentKind) -> String {
+    if k == AgentKind::Antigravity {
+        "agy".into()
+    } else {
+        k.to_string()
+    }
+}
+
+/// Narrow the candidates (already admissible and above `min_remaining_pct`) for a fusion tier:
+/// role, capability (class >= required, else the best class there is), the agent holding the
+/// conversation when it is capable, the cheapest sufficient class, then a soft quota penalty.
+/// What is left goes to the selector (or is the answer when it is a single configuration).
+pub fn narrow<'a>(
+    cands: &[&'a Profile],
+    s: &Signals,
+    tier: Tier,
+    avoid_below: f64,
+    quota_left: &dyn Fn(&Profile) -> Option<f64>,
+    holder: Option<&Holder>,
+) -> Narrowed<'a> {
+    let required = required_class(s, tier);
+    let mut notes = vec![];
+    let mut set: Vec<&'a Profile> = cands.to_vec();
+    if set.is_empty() {
+        return Narrowed { candidates: set, notes, required };
+    }
+    // roles: a profile that lists roles must list `main` (the pass that answers the user)
+    let can_main: Vec<&Profile> = set.iter().copied().filter(|p| p.roles.is_empty() || p.roles.contains(&Role::Main)).collect();
+    if !can_main.is_empty() && can_main.len() < set.len() {
+        notes.push(format!("not main: {} (roles exclude it)", ids(set.iter().copied().filter(|p| !can_main.iter().any(|m| m.id == p.id)))));
+        set = can_main;
+    }
+    // capability
+    let before_capability = set.clone();
+    let sufficient: Vec<&Profile> = set.iter().copied().filter(|p| p.class >= required).collect();
+    if sufficient.is_empty() {
+        let top = set.iter().map(|p| p.class).max().expect("non-empty");
+        notes.push(format!("no {required} profile available, using {top}"));
+        set.retain(|p| p.class == top);
+    } else {
+        set = sufficient;
+    }
+    // the agent holding the conversation, when it can do the task
+    if let Some(h) = holder {
+        let mine: Vec<&Profile> = set.iter().copied().filter(|p| p.agent == h.agent).collect();
+        let had = before_capability.iter().any(|p| p.agent == h.agent);
+        if !h.eligible {
+            notes.extend(h.left_note.clone());
+        } else if !mine.is_empty() {
+            if mine.len() < set.len() {
+                notes.push(format!("stayed on {}: its session holds the conversation", name(h.agent)));
+            }
+            set = mine;
+        } else if had {
+            notes.push(format!("switched: the task needs {required}"));
+        }
+    }
+    // cheapest sufficient class
+    let cheapest = set.iter().map(|p| p.class).min().expect("non-empty");
+    set.retain(|p| p.class == cheapest);
+    // soft quota penalty
+    let thr = avoid_below;
+    let above: Vec<&Profile> = set.iter().copied().filter(|p| quota_left(p).is_none_or(|l| l >= thr)).collect();
+    if !above.is_empty() && above.len() < set.len() {
+        notes.push(format!(
+            "avoided: {} (under {:.0} % quota left)",
+            ids(set.iter().copied().filter(|p| !above.iter().any(|a| a.id == p.id))),
+            thr * 100.0
+        ));
+        set = above;
+    }
+    Narrowed { candidates: set, notes, required }
+}
+
+fn ids<'a>(it: impl Iterator<Item = &'a Profile>) -> String {
+    let v: Vec<&str> = it.map(|p| p.id.as_str()).collect();
+    if v.len() > 3 {
+        format!("{}, {} and {} more", v[0], v[1], v.len() - 2)
+    } else {
+        v.join(", ")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn s(kind: Kind, scope: Scope, risk: Risk) -> Signals {
         Signals { kind, scope, risk, continuation: false, paths: vec![] }
+    }
+
+    use crate::registry::Config;
+
+    /// (id, agent, class) -> a config; the first id is the reference.
+    fn cfg(spec: &[(&str, &str, &str)]) -> Config {
+        let mut t = format!("reference = \"{}\"\n", spec[0].0);
+        for (id, agent, class) in spec {
+            t.push_str(&format!("[[profile]]\nid = \"{id}\"\nagent = \"{agent}\"\nclass = \"{class}\"\n"));
+        }
+        Config::parse(&t).unwrap()
+    }
+
+    fn narrowed(
+        c: &Config,
+        kind: Kind,
+        risk: Risk,
+        tier: Tier,
+        left: &[(&str, f64)],
+        holder: Option<&Holder>,
+    ) -> (Vec<String>, Vec<String>) {
+        let cands: Vec<&Profile> = c.profiles.iter().collect();
+        let q = |p: &Profile| left.iter().find(|(id, _)| *id == p.id).map(|(_, l)| *l);
+        let n = narrow(&cands, &s(kind, Scope::Small, risk), tier, 0.2, &q, holder);
+        (n.candidates.iter().map(|p| p.id.clone()).collect(), n.notes)
+    }
+
+    fn holder(agent: AgentKind) -> Holder {
+        Holder { agent, eligible: true, left_note: None }
+    }
+
+    const MIX: &[(&str, &str, &str)] = &[
+        ("c-top", "claude", "frontier"),
+        ("c-mid", "claude", "balanced"),
+        ("c-low", "claude", "fast"),
+        ("x-mid", "codex", "balanced"),
+        ("x-low", "codex", "fast"),
+    ];
+
+    #[test]
+    fn the_class_filter_keeps_what_is_capable_enough_then_the_cheapest() {
+        let c = cfg(MIX);
+        // balanced needed: c-top, c-mid, x-mid qualify, the cheapest class (balanced) is kept
+        let (ids, _) = narrowed(&c, Kind::Edit, Risk::Low, Tier::Standard, &[], None);
+        assert_eq!(ids, ["c-mid", "x-mid"]);
+        let (ids, _) = narrowed(&c, Kind::Question, Risk::Low, Tier::Standard, &[], None);
+        assert_eq!(ids, ["c-low", "x-low"], "a question is fast work");
+        let (ids, _) = narrowed(&c, Kind::Edit, Risk::High, Tier::Standard, &[], None);
+        assert_eq!(ids, ["c-top"], "risk needs frontier");
+        let (ids, _) = narrowed(&c, Kind::Question, Risk::Low, Tier::High, &[], None);
+        assert_eq!(ids, ["c-mid", "x-mid"], "high never goes below balanced");
+        let (ids, _) = narrowed(&c, Kind::Question, Risk::Low, Tier::Max, &[], None);
+        assert_eq!(ids, ["c-top"], "max is frontier");
+    }
+
+    #[test]
+    fn without_a_capable_profile_the_best_class_available_is_used() {
+        let c = cfg(&[("a", "claude", "fast"), ("b", "codex", "balanced"), ("c", "codex", "fast")]);
+        let (ids, notes) = narrowed(&c, Kind::Edit, Risk::High, Tier::Standard, &[], None);
+        assert_eq!(ids, ["b"]);
+        assert_eq!(notes, ["no frontier profile available, using balanced"]);
+        let c = cfg(&[("a", "claude", "fast")]);
+        let (ids, notes) = narrowed(&c, Kind::Edit, Risk::Low, Tier::Standard, &[], None);
+        assert_eq!((ids, notes), (vec!["a".to_string()], vec!["no balanced profile available, using fast".to_string()]));
+    }
+
+    #[test]
+    fn the_cheapest_sufficient_class_wins_even_when_a_stronger_one_has_more_quota() {
+        let c = cfg(MIX);
+        let (ids, _) = narrowed(&c, Kind::Edit, Risk::Low, Tier::Standard, &[("c-top", 0.9), ("c-mid", 0.5), ("x-mid", 0.5)], None);
+        assert_eq!(ids, ["c-mid", "x-mid"]);
+    }
+
+    #[test]
+    fn quota_is_a_soft_penalty_while_something_else_is_above_the_threshold() {
+        let c = cfg(MIX);
+        let (ids, notes) = narrowed(&c, Kind::Edit, Risk::Low, Tier::Standard, &[("c-mid", 0.1), ("x-mid", 0.6)], None);
+        assert_eq!(ids, ["x-mid"]);
+        assert_eq!(notes, ["avoided: c-mid (under 20 % quota left)"]);
+        // all under the threshold: nothing is dropped
+        let (ids, notes) = narrowed(&c, Kind::Edit, Risk::Low, Tier::Standard, &[("c-mid", 0.1), ("x-mid", 0.05)], None);
+        assert_eq!(ids, ["c-mid", "x-mid"]);
+        assert!(notes.is_empty());
+        // an unknown quota counts as roomy
+        let (ids, _) = narrowed(&c, Kind::Edit, Risk::Low, Tier::Standard, &[("c-mid", 0.1)], None);
+        assert_eq!(ids, ["x-mid"]);
+    }
+
+    #[test]
+    fn the_holder_keeps_the_conversation_when_it_is_capable() {
+        let c = cfg(MIX);
+        let h = holder(AgentKind::Codex);
+        let (ids, notes) = narrowed(&c, Kind::Edit, Risk::Low, Tier::Standard, &[], Some(&h));
+        assert_eq!(ids, ["x-mid"]);
+        assert_eq!(notes, ["stayed on codex: its session holds the conversation"]);
+        // it picks its own cheapest sufficient profile
+        let (ids, _) = narrowed(&c, Kind::Question, Risk::Low, Tier::Standard, &[], Some(&holder(AgentKind::Claude)));
+        assert_eq!(ids, ["c-low"]);
+    }
+
+    #[test]
+    fn the_holder_is_left_when_it_has_no_profile_of_a_sufficient_class() {
+        let c = cfg(MIX);
+        let h = holder(AgentKind::Codex);
+        let (ids, notes) = narrowed(&c, Kind::Edit, Risk::High, Tier::Standard, &[], Some(&h));
+        assert_eq!(ids, ["c-top"]);
+        assert_eq!(notes, ["switched: the task needs frontier"]);
+    }
+
+    #[test]
+    fn a_holder_without_enough_quota_does_not_stick_and_says_why() {
+        let c = cfg(MIX);
+        let h = Holder { agent: AgentKind::Codex, eligible: false, left_note: Some("left codex: low".into()) };
+        let (ids, notes) = narrowed(&c, Kind::Edit, Risk::Low, Tier::Standard, &[], Some(&h));
+        assert_eq!(ids, ["c-mid", "x-mid"]);
+        assert_eq!(notes, ["left codex: low"]);
+    }
+
+    #[test]
+    fn a_holder_with_no_profile_left_is_ignored_quietly() {
+        let c = cfg(&[("c-mid", "claude", "balanced")]);
+        let (ids, notes) = narrowed(&c, Kind::Edit, Risk::Low, Tier::Standard, &[], Some(&holder(AgentKind::Codex)));
+        assert_eq!(ids, ["c-mid"]);
+        assert!(notes.is_empty());
+        // and when it is the only agent there is nothing to announce either
+        let (_, notes) = narrowed(&c, Kind::Edit, Risk::Low, Tier::Standard, &[], Some(&holder(AgentKind::Claude)));
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn the_holder_in_the_best_class_available_keeps_the_conversation() {
+        let c = cfg(&[("c", "claude", "balanced"), ("x", "codex", "fast")]);
+        let (ids, notes) = narrowed(&c, Kind::Edit, Risk::High, Tier::Standard, &[], Some(&holder(AgentKind::Claude)));
+        assert_eq!(ids, ["c"]);
+        assert_eq!(notes, ["no frontier profile available, using balanced"]);
+    }
+
+    #[test]
+    fn roles_exclude_profiles_that_cannot_answer_the_user() {
+        let t = "reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"claude\"\nclass = \"balanced\"\nroles = [\"judge\"]\n\
+                 [[profile]]\nid = \"b\"\nagent = \"codex\"\nclass = \"balanced\"\nroles = [\"main\", \"judge\"]\n";
+        let c = Config::parse(t).unwrap();
+        let (ids, notes) = narrowed(&c, Kind::Edit, Risk::Low, Tier::Standard, &[], None);
+        assert_eq!(ids, ["b"]);
+        assert_eq!(notes, ["not main: a (roles exclude it)"]);
+        let c = Config::parse(&t.replace("\"main\", ", "")).unwrap();
+        let (ids, _) = narrowed(&c, Kind::Edit, Risk::Low, Tier::Standard, &[], None);
+        assert_eq!(ids, ["a", "b"], "when none can be main, none is excluded");
+    }
+
+    #[test]
+    fn an_empty_candidate_list_stays_empty() {
+        let n = narrow(&[], &s(Kind::Edit, Scope::Small, Risk::Low), Tier::Standard, 0.2, &|_| None, None);
+        assert!(n.candidates.is_empty());
     }
 
     #[test]

@@ -1,0 +1,218 @@
+//! Fusion routing through `decide_auto`: rules, the class policy, the sticky agent, the single
+//! candidate that needs no selector call, and what the selector is told.
+
+use crate::fusion::{Exchange, Input, Tier};
+use crate::quotas::{AgentQuota, QuotaRow, SourceKind, Window};
+use crate::registry::{AgentKind, Config};
+use crate::selector::LlmReply;
+use crate::{decide_auto_in, sessions, Deps, Prefer};
+use std::cell::{Cell, RefCell};
+
+fn config() -> Config {
+    Config::parse(
+        "reference = \"claude-top\"\n\
+         [[profile]]\nid = \"claude-top\"\nagent = \"claude\"\nclass = \"frontier\"\n\
+         [[profile]]\nid = \"claude-mid\"\nagent = \"claude\"\nclass = \"balanced\"\n\
+         [[profile]]\nid = \"claude-low\"\nagent = \"claude\"\nclass = \"fast\"\n\
+         [[profile]]\nid = \"codex-mid\"\nagent = \"codex\"\nclass = \"balanced\"\n\
+         [[profile]]\nid = \"codex-low\"\nagent = \"codex\"\nclass = \"fast\"\n\
+         [[rule]]\ncontains = [\"deploy\"]\nprofile = \"codex-low\"\n",
+    )
+    .unwrap()
+}
+
+fn quota(agent: &str, used: f64) -> AgentQuota {
+    AgentQuota {
+        agent: agent.into(),
+        source: SourceKind::CodexJournal,
+        observed_at: sessions::now(),
+        rows: vec![QuotaRow { scope: String::new(), window: Window::Week, used: Some(used), resets_at: None, reset_text: None }],
+        extra: vec![],
+        error: None,
+    }
+}
+
+struct Run {
+    id: String,
+    source: String,
+    notes: Vec<String>,
+    calls: usize,
+    prompt: String,
+    review_worth: bool,
+}
+
+/// Route `prompt`; the stand-in selector answers `answer` (a profile id) and records its prompt.
+fn run(c: &Config, prompt: &str, tier: Tier, used: Option<(f64, f64)>, prefer: Option<Prefer>, input: &Input, answer: &str) -> Run {
+    let qs: Vec<AgentQuota> = used.map(|(a, b)| vec![quota("claude", a), quota("codex", b)]).unwrap_or_default();
+    let exe_ok = |_: AgentKind| true;
+    let gather = move |_: &Config, _: &[AgentKind]| qs.clone();
+    let calls = Cell::new(0);
+    let seen = RefCell::new(String::new());
+    let reply = format!("{{\"selected_config_id\":\"{answer}\",\"reason\":\"ok\",\"uncertain\":false,\"review_worth\":true}}");
+    let llm = |_: &str, user: &str| {
+        calls.set(calls.get() + 1);
+        *seen.borrow_mut() = user.to_string();
+        Ok(LlmReply { text: reply.clone(), usage: None })
+    };
+    let deps = Deps { exe_ok: &exe_ok, gather: &gather, llm: Some(&llm) };
+    let (d, notes) = decide_auto_in(c, &std::env::temp_dir(), prompt, false, prefer.as_ref(), &deps, tier, input).unwrap();
+    Run {
+        id: d.profile.id,
+        source: format!("{:?}", d.source).split('(').next().unwrap().to_string(),
+        notes,
+        calls: calls.get(),
+        prompt: seen.into_inner(),
+        review_worth: d.review_worth,
+    }
+}
+
+fn stick(c: &Config, agent: AgentKind, keep: Option<&str>) -> Option<Prefer> {
+    let keep = keep.map(|id| c.profiles.iter().find(|p| p.id == id).unwrap().clone());
+    Some(Prefer { agent, keep, min_left: 0.1, lock: None })
+}
+
+fn has(r: &Run, needle: &str) -> bool {
+    r.notes.iter().any(|n| n.contains(needle))
+}
+
+#[test]
+fn quota_dominance_is_replaced_by_the_soft_penalty_in_fusion_tiers() {
+    let c = Config::parse(
+        "reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"claude\"\nclass = \"balanced\"\n\
+         [[profile]]\nid = \"b\"\nagent = \"codex\"\nclass = \"balanced\"\n",
+    )
+    .unwrap();
+    let eco = run(&c, "change the colour", Tier::Eco, Some((0.9, 0.1)), None, &Input::default(), "a");
+    assert_eq!((eco.id.as_str(), eco.source.as_str(), eco.calls), ("b", "Quota", 0));
+    let std = run(&c, "change the colour", Tier::Standard, Some((0.9, 0.1)), None, &Input::default(), "a");
+    assert_eq!((std.id.as_str(), std.source.as_str(), std.calls), ("b", "SingleCandidate", 0));
+    assert!(std.notes.iter().any(|n| n.starts_with("avoided: a")));
+    // both under the threshold: no dominance, no penalty, the selector decides
+    let both = run(&c, "change the colour", Tier::Standard, Some((0.9, 0.9)), None, &Input::default(), "a");
+    assert_eq!((both.id.as_str(), both.source.as_str(), both.calls), ("a", "Llm", 1));
+}
+
+#[test]
+fn the_soft_quota_penalty_leaves_a_single_candidate_and_no_selector_call() {
+    let c = config();
+    let r = run(&c, "change the colour of the button", Tier::Standard, Some((0.9, 0.1)), None, &Input::default(), "claude-mid");
+    assert_eq!((r.id.as_str(), r.source.as_str(), r.calls), ("codex-mid", "SingleCandidate", 0));
+    assert!(has(&r, "avoided: claude-mid"), "{:?}", r.notes);
+}
+
+#[test]
+fn a_rule_still_wins_whatever_the_class() {
+    let c = config();
+    for t in [Tier::Standard, Tier::High, Tier::Max] {
+        let r = run(&c, "deploy the auth service", t, Some((0.1, 0.1)), None, &Input::default(), "claude-top");
+        assert_eq!((r.id.as_str(), r.source.as_str(), r.calls), ("codex-low", "Rule", 0), "{t}");
+    }
+}
+
+#[test]
+fn a_single_frontier_profile_needs_no_selector_call() {
+    let c = config();
+    let r = run(&c, "fix the auth middleware", Tier::Standard, Some((0.1, 0.1)), None, &Input::default(), "codex-mid");
+    assert_eq!((r.id.as_str(), r.source.as_str(), r.calls), ("claude-top", "SingleCandidate", 0));
+    assert!(has(&r, "required class: frontier"));
+    assert!(has(&r, "signals: kind=bugfix; scope=small; risk=high"));
+}
+
+#[test]
+fn several_candidates_go_to_the_selector_with_signals_classes_and_exchanges() {
+    let c = config();
+    let input = Input {
+        exchanges: vec![Exchange {
+            user: "make the parser faster".into(),
+            reply: "done, 12 % faster".into(),
+            files: vec!["src/parser.rs".into()],
+        }],
+        ..Input::default()
+    };
+    let r = run(&c, "change the colour of the button", Tier::Standard, Some((0.1, 0.1)), None, &input, "claude-mid");
+    assert_eq!((r.id.as_str(), r.source.as_str(), r.calls), ("claude-mid", "Llm", 1));
+    assert!(r.review_worth, "review_worth reaches the decision");
+    assert!(r.prompt.contains("Signals: kind=edit; scope=small; risk=low"), "{}", r.prompt);
+    assert!(r.prompt.contains("Required class: balanced"));
+    assert!(r.prompt.contains("id=codex-mid") && r.prompt.contains("class=balanced"));
+    assert!(!r.prompt.contains("id=claude-low"), "fast profiles are below the required class");
+    assert!(r.prompt.contains("user: make the parser faster") && r.prompt.contains("files touched: src/parser.rs"));
+}
+
+#[test]
+fn eco_never_sets_review_worth_nor_adds_fusion_text() {
+    let c = config();
+    let r = run(&c, "change the colour of the button", Tier::Eco, Some((0.1, 0.1)), None, &Input::default(), "claude-mid");
+    assert!(!r.prompt.contains("Signals:") && !r.prompt.contains("class="));
+    assert!(r.notes.iter().all(|n| !n.starts_with("signals")));
+}
+
+#[test]
+fn the_sticky_agent_keeps_the_conversation_when_capable() {
+    let c = config();
+    let r = run(
+        &c,
+        "change the colour of the button",
+        Tier::Standard,
+        Some((0.1, 0.1)),
+        stick(&c, AgentKind::Codex, None),
+        &Input::default(),
+        "claude-mid",
+    );
+    assert_eq!((r.id.as_str(), r.source.as_str(), r.calls), ("codex-mid", "SingleCandidate", 0));
+    assert!(has(&r, "stayed on codex"));
+    assert!(!has(&r, "switch cost"));
+}
+
+#[test]
+fn the_agent_is_switched_with_its_cost_when_it_cannot_do_the_task() {
+    let c = config();
+    let input = Input { handoff_chars: Some(4200), holder_ctx: (Some(1000), Some(200_000)), ..Input::default() };
+    let r = run(&c, "fix the auth middleware", Tier::Standard, Some((0.1, 0.1)), stick(&c, AgentKind::Codex, None), &input, "claude-top");
+    assert_eq!(r.id, "claude-top");
+    assert!(has(&r, "switched: the task needs frontier"), "{:?}", r.notes);
+    assert!(
+        has(&r, "switch cost: ~4200 characters of conversation handed over as an excerpt; codex had used 1000 of 200000 tokens"),
+        "{:?}",
+        r.notes
+    );
+}
+
+#[test]
+fn a_continuation_keeps_the_exact_profile() {
+    let c = config();
+    let r =
+        run(&c, "ok", Tier::Standard, Some((0.1, 0.1)), stick(&c, AgentKind::Codex, Some("codex-low")), &Input::default(), "claude-top");
+    assert_eq!((r.id.as_str(), r.source.as_str(), r.calls), ("codex-low", "Continue", 0));
+}
+
+#[test]
+fn max_asks_for_frontier_and_high_never_goes_below_balanced() {
+    let c = config();
+    let r = run(&c, "what does this function do?", Tier::Max, Some((0.1, 0.1)), None, &Input::default(), "codex-mid");
+    assert_eq!((r.id.as_str(), r.source.as_str()), ("claude-top", "SingleCandidate"));
+    let r = run(&c, "what does this function do?", Tier::High, Some((0.1, 0.1)), None, &Input::default(), "codex-mid");
+    assert_eq!((r.id.as_str(), r.calls), ("codex-mid", 1));
+    assert!(r.prompt.contains("Required class: balanced"));
+    let r = run(&c, "what does this function do?", Tier::Standard, Some((0.1, 0.1)), None, &Input::default(), "codex-low");
+    assert!(r.prompt.contains("Required class: fast") && r.prompt.contains("id=claude-low") && !r.prompt.contains("id=claude-mid"));
+}
+
+#[test]
+fn the_unavailable_class_falls_back_to_the_best_available_with_a_note() {
+    let c = Config::parse("reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"claude\"\nclass = \"fast\"\n[[profile]]\nid = \"b\"\nagent = \"codex\"\nclass = \"fast\"\n")
+        .unwrap();
+    let r = run(&c, "fix the auth middleware", Tier::Standard, Some((0.1, 0.1)), None, &Input::default(), "b");
+    assert!(has(&r, "no frontier profile available, using fast"));
+    assert_eq!((r.id.as_str(), r.calls), ("b", 1));
+}
+
+#[test]
+fn the_quota_floor_still_excludes_before_the_class_policy() {
+    let c = config();
+    // claude is out (99 % used): the frontier profile is excluded, codex-mid is the best left
+    let r = run(&c, "fix the auth middleware", Tier::Standard, Some((0.99, 0.1)), None, &Input::default(), "codex-mid");
+    assert!(has(&r, "excluded:"));
+    assert!(has(&r, "no frontier profile available, using balanced"));
+    assert_eq!(r.id, "codex-mid");
+}

@@ -116,7 +116,10 @@ impl Chat {
         if !only.is_empty() && cfg.profiles.iter().any(|p| p.enabled && only.contains(&p.agent)) {
             restrict(&mut cfg, &only);
         }
-        let mut request = routing_request(&self.entries, &shown);
+        let fusion_tier = !self.tier.is_eco();
+        // eco: the selector reads the routing context inside the request text, as always;
+        // fusion: the exchanges travel separately, so the signals are read from the message alone
+        let mut request = if fusion_tier { shown.clone() } else { routing_request(&self.entries, &shown) };
         if let Some(s) = &skill {
             request.push_str(&format!("\n(skill \"{}\": {})", s.name, s.description));
         }
@@ -163,10 +166,26 @@ impl Chat {
         self.gen += 1;
         let gen = self.gen;
         let (cwd, tx, tier) = (self.cwd(env), self.tx.clone(), self.tier);
+        let mut input = crate::fusion::Input::default();
+        let mut prev_snap = None;
+        if fusion_tier {
+            // the entry just pushed is this message: the exchanges are the ones before it
+            let before = &self.entries[..self.entries.len() - 1];
+            input.exchanges = routing_exchanges(before);
+            input.handoff_chars = Some(handoff(before, env.cfg.chat.context_chars).0.chars().count());
+            input.holder_ctx = self.holder().and_then(|(a, ..)| self.sessions[a as usize].as_ref()).map_or((None, None), |s| s.ctx);
+            prev_snap = before.iter().rev().find_map(|e| match e {
+                Entry::Turn { reply, .. } if !reply.aside => Some(reply.snap.clone()),
+                _ => None,
+            });
+        }
         std::thread::spawn(move || {
             // the snapshot for /undo is taken while the selector thinks
             let snap = if snap { snapshot::take(&cwd).ok() } else { None };
-            let r = crate::decide_with(&cfg, &cwd, &request, &manual, false, prefer.as_ref(), tier);
+            if let Some(Some(s)) = &prev_snap {
+                input.changed_files = snapshot::changed(&cwd, s).map_or(0, |c| c.len());
+            }
+            let r = crate::decide_with(&cfg, &cwd, &request, &manual, false, prefer.as_ref(), tier, &input);
             let _ = tx.send(Msg::Routed(gen, r, snap));
         });
         self.phase = Phase::Routing { gen, entry };
