@@ -9,6 +9,7 @@ mod eco_parity;
 mod fusion;
 #[cfg(test)]
 mod fusion_route;
+mod guard;
 mod headless;
 mod interactive;
 mod limits;

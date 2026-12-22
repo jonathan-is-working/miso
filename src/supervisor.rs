@@ -189,6 +189,7 @@ pub fn execute(
     }
     drop(tx);
 
+    let mut tool_ids: Vec<(String, usize)> = vec![];
     let mut stderr_tail: VecDeque<String> = VecDeque::new();
     let mut at_line_start = true;
     let mut last_text: Option<String> = None;
@@ -259,14 +260,19 @@ pub fn execute(
                             newline(&mut at_line_start);
                             say!(show, "{}", st.yellow(&format!("  ! {w}")));
                         }
-                        Event::ToolCall { title, input, .. } => {
+                        Event::ToolCall { id, title, input } => {
                             out.tools_seen = true;
+                            tool_ids.push((id.clone(), out.tools.len()));
                             out.tools.push((title.clone(), input));
                             newline(&mut at_line_start);
                             say!(show, "{}", st.dim(&format!("  ▸ {title}")));
                         }
-                        Event::ToolResult { ok: false, output, .. } => {
+                        Event::ToolResult { ok: false, id, output } => {
                             out.tools_seen = true;
+                            // a call the stream says failed (a denied write) wrote nothing: it names no file
+                            if let Some(i) = tool_ids.iter().find(|(t, _)| *t == id).map(|(_, i)| *i) {
+                                out.tools[i].0.clear();
+                            }
                             newline(&mut at_line_start);
                             let first = output.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed");
                             say!(show, "{}", st.yellow(&format!("    └ {}", crate::adapters::short(first, 200))));
@@ -361,6 +367,7 @@ pub fn execute(
     if last_text.is_none() && !delta_buf.trim().is_empty() {
         last_text = Some(delta_buf);
     }
+    out.tools.retain(|(t, _)| !t.is_empty());
     out.summary = last_text.as_ref().map(|t| crate::adapters::short(t.trim(), 300));
     out.final_text = last_text.map(|t| t.trim().to_string());
 

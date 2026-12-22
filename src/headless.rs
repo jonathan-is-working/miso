@@ -16,12 +16,13 @@ use crate::fusion::orchestrator::{Launch, Limits, Orchestrator, PassOutcome, Ros
 use crate::fusion::policy::{self, ChangeStats};
 use crate::fusion::verdict::{self, Issue, Parsed};
 use crate::fusion::{prompts, roles, signals, Pattern, Role, Tier};
+use crate::guard::{self, GuardReport};
 use crate::registry::{AgentKind, Config, Profile};
 use crate::selector::{Decision, Source};
 use crate::sessions::{self, DecisionRecord, RunRecord, Status, Store, Usage};
 use crate::supervisor::{self, Show};
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -495,125 +496,16 @@ pub fn plan_json(main: &Profile, team: &Team) -> PlanJson {
     }
 }
 
-// ───── the read-only guard
+// ───── the read-only guard (shared with the chat: `guard`)
 
-/// Repository-relative form of a path a tool call names.
-fn repo_relative(root: &Path, cwd: &Path, p: &str) -> Option<String> {
-    let canon = |x: &Path| std::fs::canonicalize(x).unwrap_or_else(|_| x.to_path_buf());
-    let (root_c, cwd_c) = (canon(root), canon(cwd));
-    let raw = Path::new(p.trim());
-    let abs = if raw.is_absolute() { raw.to_path_buf() } else { cwd_c.join(raw) };
-    let mut parts: Vec<std::ffi::OsString> = vec![];
-    for c in abs.components() {
-        match c {
-            std::path::Component::ParentDir => {
-                parts.pop();
-            }
-            std::path::Component::CurDir => {}
-            other => parts.push(other.as_os_str().to_os_string()),
-        }
-    }
-    let norm: PathBuf = parts.iter().collect();
-    let rel = norm.strip_prefix(&root_c).or_else(|_| norm.strip_prefix(root)).ok()?;
-    let s = rel.to_string_lossy().to_string();
-    (!s.is_empty()).then_some(s)
-}
-
-/// Raw paths a tool call says it writes (claude and codex: in the input; codex exec: `files:
-/// <path> (<kind>), ...`; agy: the first argument of the tool; ACP: `locations`).
-fn tool_paths(title: &str, input: &serde_json::Value) -> Vec<String> {
-    let name = title.split(' ').next().unwrap_or("");
-    let strings = |v: &serde_json::Value| -> Vec<String> {
-        match v {
-            serde_json::Value::String(s) => vec![s.clone()],
-            serde_json::Value::Array(a) => {
-                a.iter().filter_map(|x| x.as_str().map(String::from).or_else(|| x["path"].as_str().map(String::from))).collect()
-            }
-            _ => vec![],
-        }
-    };
-    let from_input = |keys: &[&str]| keys.iter().flat_map(|k| strings(&input[*k])).collect::<Vec<_>>();
-    let locations = |input: &serde_json::Value| -> Vec<String> {
-        input["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str().map(String::from)).collect()
-    };
-    match name {
-        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => {
-            let mut v = from_input(&["file_path", "notebook_path", "path", "paths"]);
-            if input["kind"].as_str().is_some_and(|k| matches!(k, "edit" | "delete" | "move")) {
-                v.extend(locations(input));
-            }
-            v
-        }
-        "write_to_file"
-        | "replace_file_content"
-        | "multi_replace_file_content"
-        | "write_file"
-        | "edit_file"
-        | "create_file"
-        | "delete_file" => title.split_once(' ').map(|(_, a)| vec![a.trim().to_string()]).unwrap_or_default(),
-        "files:" => {
-            let body = title.trim_start_matches("files:").trim();
-            let mut items: Vec<&str> = body.split(", ").collect();
-            // a title cut by `short` ends in an ellipsis: its last item may be partial
-            if body.ends_with('…') {
-                items.pop();
-            }
-            items.iter().map(|i| i.rsplit_once(" (").map_or(*i, |(p, _)| p).trim().to_string()).filter(|p| !p.is_empty()).collect()
-        }
-        _ => {
-            let by_kind = input["kind"].as_str().is_some_and(|k| matches!(k, "edit" | "delete" | "move"));
-            let low = title.to_ascii_lowercase();
-            let by_title = ["write", "edit", "delete", "move", "create", "patch", "rename"].iter().any(|w| low.contains(w));
-            if by_kind {
-                locations(input)
-            } else if by_title && input.is_object() {
-                let mut v = from_input(&["file_path", "path"]);
-                v.extend(locations(input));
-                v
-            } else {
-                vec![]
-            }
-        }
-    }
-}
-
-fn written_paths(tools: &[(String, serde_json::Value)], root: &Path, cwd: &Path) -> Vec<String> {
-    let mut out: Vec<String> = tools.iter().flat_map(|(t, i)| tool_paths(t, i)).filter_map(|p| repo_relative(root, cwd, &p)).collect();
-    out.sort();
-    out.dedup();
-    out
-}
-
-/// What the guard found after a review pass.
-#[derive(Debug, Default, PartialEq)]
-pub struct Guarded {
-    /// The snapshot taken when the pass ended: the tree as it was.
-    pub after: String,
-    pub reverted: Vec<String>,
-    pub kept: Vec<String>,
-    pub left: Vec<String>,
-}
-
-/// After a read-only pass: put back, from `before`, the files the pass's own write tools named;
-/// whatever else changed meanwhile is left as it is and reported.
-pub fn guard(cwd: &Path, before: &str, tools: &[(String, serde_json::Value)]) -> Result<Guarded, String> {
-    let root = snapshot::root(cwd).ok_or("not a git repository")?;
-    let named: std::collections::HashSet<String> = written_paths(tools, &root, cwd).into_iter().collect();
-    let after = snapshot::take(cwd)?;
-    let mut left: Vec<String> =
-        snapshot::files_between(cwd, before, &after)?.into_iter().map(|(_, p)| p).filter(|p| !named.contains(p)).collect();
-    left.sort();
-    let u = snapshot::restore_turn_only(cwd, before, &after, false, Some(&named))?;
-    Ok(Guarded { after, reverted: u.files.into_iter().map(|(_, p)| p).collect(), kept: u.kept, left })
-}
-
-fn guard_notes(who: &str, g: &Guarded) -> Vec<String> {
+fn guard_notes(who: &str, g: &GuardReport) -> Vec<String> {
     let mut out = vec![];
+    let reverted: Vec<&str> = g.reverted.iter().map(|(_, p)| p.as_str()).collect();
     let id: String = g.after.chars().take(12).collect();
     if !g.reverted.is_empty() || !g.kept.is_empty() {
         let mut s = format!(
             "⚠ {who} modified files during a review; changes reverted: {}",
-            if g.reverted.is_empty() { "none".to_string() } else { g.reverted.join(", ") }
+            if reverted.is_empty() { "none".to_string() } else { reverted.join(", ") }
         );
         if !g.kept.is_empty() {
             s.push_str(&format!(" (left as they are, edited since: {})", g.kept.join(", ")));
@@ -692,7 +584,7 @@ impl CliRunner<'_> {
         r.model = out.model.clone();
         r.blockers = out.blockers.clone();
         if let Some(b) = before {
-            match guard(self.cwd, &b, &out.tools) {
+            match guard::guard_check(self.cwd, &b, &out.tools) {
                 Ok(g) => {
                     r.wrote_in_review = !g.reverted.is_empty() || !g.kept.is_empty();
                     r.notes = guard_notes(&spec.profile.id, &g);
@@ -766,6 +658,7 @@ mod tests {
     use super::*;
     use crate::fusion::verdict::Severity;
     use std::collections::VecDeque;
+    use std::path::PathBuf;
     use std::process::Command;
     use std::sync::Mutex;
 
@@ -1150,12 +1043,12 @@ mod tests {
             ("Edit".to_string(), serde_json::json!({"file_path": dir.join("a.txt").display().to_string()})),
             ("Write".to_string(), serde_json::json!({"file_path": "new.txt"})),
         ];
-        let g = guard(&dir, &before, &tools).unwrap();
+        let g = guard::guard_check(&dir, &before, &tools).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
         assert!(!dir.join("new.txt").exists());
         assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "user edit\n", "not named: left as it is");
         assert_eq!(g.left, vec!["b.txt".to_string()]);
-        let mut rev = g.reverted.clone();
+        let mut rev: Vec<String> = g.reverted.iter().map(|(_, p)| p.clone()).collect();
         rev.sort();
         assert_eq!(rev, vec!["a.txt".to_string(), "new.txt".to_string()]);
         let notes = guard_notes("codex-mid", &g);
