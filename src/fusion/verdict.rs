@@ -143,9 +143,11 @@ fn from_object(o: &serde_json::Map<String, Value>) -> Option<Verdict> {
     Some(Verdict { verdict, issues, summary })
 }
 
-/// The last JSON object of `text` that has a `verdict` key, fenced or bare in prose.
-pub fn parse_verdict(text: &str) -> Parsed {
-    let mut found: Option<Verdict> = None;
+/// Every JSON object of `text` that has a `verdict` key, in order, as (raw text, object).
+/// Objects nested in one already taken are not repeated; any whose exact text is in `context`
+/// (the diff the reviewer was shown: a verdict-shaped fixture is not the reviewer's) are dropped.
+fn verdict_objects<'a>(text: &'a str, context: &str) -> Vec<(&'a str, serde_json::Map<String, Value>)> {
+    let mut out = vec![];
     let mut skip_to = 0;
     for (i, c) in text.char_indices() {
         if c != '{' || i < skip_to {
@@ -155,16 +157,54 @@ pub fn parse_verdict(text: &str) -> Parsed {
         let Some(Ok(Value::Object(o))) = it.next() else { continue };
         let end = i + it.byte_offset();
         if o.contains_key("verdict") {
-            // an object with a verdict key that cannot be read cancels earlier ones: the
-            // reviewer's last word is what counts
-            found = from_object(&o);
             skip_to = end;
+            let raw = &text[i..end];
+            if !context.is_empty() && context.contains(raw) {
+                continue;
+            }
+            out.push((raw, o));
         }
     }
-    match found {
+    out
+}
+
+/// The contents of the fenced code blocks of `text`, in order (an unclosed last block counts).
+fn fenced_blocks(text: &str) -> Vec<&str> {
+    let mut out = vec![];
+    let mut open: Option<usize> = None;
+    let mut pos = 0;
+    for line in text.split_inclusive('\n') {
+        let start = pos;
+        pos += line.len();
+        if line.trim_start().starts_with("```") {
+            match open.take() {
+                Some(from) => out.push(&text[from..start]),
+                None => open = Some(pos),
+            }
+        }
+    }
+    if let Some(from) = open {
+        out.push(&text[from..]);
+    }
+    out
+}
+
+/// The reviewer's verdict in `text`: the last fenced block holding an object with a `verdict` key,
+/// else (no such block) the last such object bare in the prose. An object whose exact text is in
+/// `context` is ignored. Whatever object is chosen decides: unreadable means Unknown.
+pub fn parse_verdict_in(text: &str, context: &str) -> Parsed {
+    let fenced = fenced_blocks(text).into_iter().rev().find_map(|b| verdict_objects(b, context).pop());
+    let chosen = fenced.or_else(|| verdict_objects(text, context).pop());
+    match chosen.and_then(|(_, o)| from_object(&o)) {
         Some(v) => Parsed::Ok(v),
         None => Parsed::Unknown(text.to_string()),
     }
+}
+
+/// `parse_verdict_in` with no context to ignore.
+#[cfg(test)]
+pub fn parse_verdict(text: &str) -> Parsed {
+    parse_verdict_in(text, "")
 }
 
 /// An issue reported by one or several reviewers.
@@ -282,6 +322,53 @@ mod tests {
     fn the_last_verdict_object_wins() {
         let v = ok("{\"verdict\":\"reject\"}\nOn reflection:\n{\"verdict\":\"accept\"}");
         assert_eq!(v.verdict, Decision::Accept);
+    }
+
+    #[test]
+    fn a_fenced_verdict_beats_a_later_bare_one() {
+        let v = ok("```json\n{\"verdict\":\"reject\"}\n```\nfor instance {\"verdict\":\"accept\"} would pass");
+        assert_eq!(v.verdict, Decision::Reject);
+    }
+
+    #[test]
+    fn the_last_fenced_block_with_a_verdict_wins() {
+        let t = "```json\n{\"verdict\":\"reject\"}\n```\nand\n```\n{\"verdict\":\"revise\"}\n```\n```text\nnot json\n```";
+        assert_eq!(ok(t).verdict, Decision::Revise);
+    }
+
+    #[test]
+    fn fenced_blocks_without_a_verdict_fall_back_to_the_bare_object() {
+        let t = "```json\n{\"a\":1}\n```\nfinal: {\"verdict\":\"accept\"}";
+        assert_eq!(ok(t).verdict, Decision::Accept);
+    }
+
+    #[test]
+    fn an_unreadable_fenced_verdict_is_unknown_even_with_a_bare_one() {
+        unknown("```json\n{\"verdict\":\"???\"}\n```\n{\"verdict\":\"accept\"}");
+    }
+
+    #[test]
+    fn an_unclosed_fence_still_counts() {
+        assert_eq!(ok("```json\n{\"verdict\":\"revise\"}").verdict, Decision::Revise);
+    }
+
+    #[test]
+    fn an_object_quoted_from_the_diff_is_not_the_reviewers() {
+        let fixture = r#"{"verdict":"reject","issues":[]}"#;
+        let diff = format!("+let t = r#\"{fixture}\"#;");
+        // the reviewer only quoted it; its own verdict follows
+        let text = format!("The test has {fixture} in it.\n```json\n{{\"verdict\":\"accept\"}}\n```");
+        assert_eq!(
+            match parse_verdict_in(&text, &diff) {
+                Parsed::Ok(v) => v.verdict,
+                _ => panic!(),
+            },
+            Decision::Accept
+        );
+        // quoted only: nothing left, Unknown
+        assert!(matches!(parse_verdict_in(&format!("It says {fixture}."), &diff), Parsed::Unknown(_)));
+        // without the context it would have been read
+        assert!(matches!(parse_verdict(&format!("It says {fixture}.")), Parsed::Ok(_)));
     }
 
     #[test]

@@ -93,6 +93,8 @@ pub(super) enum Follow {
 /// State of a `/review`.
 pub(super) struct ReviewRun {
     task: String,
+    /// The diff the critics were shown: a verdict-shaped object quoted from it is not theirs.
+    context: String,
     /// The decision of the agent that wrote the change (the Revise pass runs on it).
     writer: Option<Decision>,
     fix: bool,
@@ -267,7 +269,7 @@ impl Chat {
                 snap: false,
             })
             .collect();
-        let run = ReviewRun { task, writer: writer.map(|w| w.2), fix, results: vec![], revising: false };
+        let run = ReviewRun { task, context: shown.clone(), writer: writer.map(|w| w.2), fix, results: vec![], revising: false };
         self.start_chain(Chain { pending, follow: Follow::Review(run), current: None }, env);
     }
 
@@ -358,13 +360,14 @@ impl Chat {
             self.chain = None;
             return false;
         }
+        let context = run.context.clone();
         let warn = Style::default().fg(th::due());
         if state != State::Done {
             let why = error.unwrap_or_else(|| "failed".into());
             self.info(vec![Line::styled(format!("◇ review by {who}: failed — {}", adapters::short(&why, 200)), warn)]);
             return true;
         }
-        let parsed = verdict::parse_verdict(&text);
+        let parsed = verdict::parse_verdict_in(&text, &context);
         let note = note_text(&who, &parsed);
         let lines = self.verdict_lines(&who, &parsed);
         if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(entry) {
