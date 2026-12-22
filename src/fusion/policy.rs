@@ -169,9 +169,42 @@ pub fn choose_pattern(
     }
 }
 
+/// An answer shorter than this (in characters) is not worth a critique.
+pub const MIN_ANSWER_CHARS: usize = 200;
+
+/// Whether a turn that wrote nothing (a text answer) is criticised: only at the `Max` tier, only
+/// when the question carries a high risk, and only for an answer with some substance. Always a
+/// critique (critics read the answer, the main corrects it in text): there is no draft to judge.
+pub fn choose_answer_review(tier: Tier, s: &Signals, answer_chars: usize) -> (Pattern, String) {
+    if tier != Tier::Max {
+        return (Pattern::Single, format!("{tier}: no review of a text answer"));
+    }
+    if s.risk != Risk::High {
+        return (Pattern::Single, "nothing written, not a high-risk question: no review".into());
+    }
+    if answer_chars < MIN_ANSWER_CHARS {
+        return (Pattern::Single, format!("answer of {answer_chars} character(s) (under {MIN_ANSWER_CHARS}): no review"));
+    }
+    (Pattern::Critique, "max: a high-risk answer is read by critics, the main corrects it in text".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_answer_is_criticised_only_at_max_for_a_high_risk_question() {
+        let long = MIN_ANSWER_CHARS;
+        let hi = s(Kind::Explain, Scope::Small, Risk::High);
+        let lo = s(Kind::Explain, Scope::Small, Risk::Low);
+        assert_eq!(choose_answer_review(Tier::Max, &hi, long).0, Pattern::Critique);
+        assert_eq!(choose_answer_review(Tier::High, &hi, long).0, Pattern::Single);
+        assert_eq!(choose_answer_review(Tier::Standard, &hi, long).0, Pattern::Single);
+        assert_eq!(choose_answer_review(Tier::Max, &lo, long).0, Pattern::Single);
+        let (p, why) = choose_answer_review(Tier::Max, &hi, long - 1);
+        assert_eq!(p, Pattern::Single);
+        assert!(why.contains("no review"));
+    }
 
     fn s(kind: Kind, scope: Scope, risk: Risk) -> Signals {
         Signals { kind, scope, risk, continuation: false, paths: vec![] }

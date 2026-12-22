@@ -32,6 +32,18 @@ pub(super) struct FusionPlan {
     /// Snapshot at the end of the main pass (the draft is `start..end`).
     pub end: String,
     pub roster: FusionRoster,
+    /// The turn wrote nothing and its text answer is the thing criticised (tier Max).
+    pub answer: Option<String>,
+}
+
+/// A finished turn that may be reviewed.
+pub(super) struct Candidate {
+    pub user: String,
+    pub decision: Decision,
+    pub start: String,
+    pub slot: Option<snapshot::EndSlot>,
+    /// What the agent answered (text), for the critique of an answer.
+    pub answer: String,
 }
 
 /// State of a reviewed turn while its passes run.
@@ -54,6 +66,9 @@ pub(super) struct FusionRun {
     pub check_failed: bool,
     /// The entry of the main pass (the draft).
     main_entry: usize,
+    /// A critique of the text answer (nothing was written): the critics read it, the main
+    /// corrects it in text, read-only.
+    answer: Option<String>,
     /// The rejected draft was put back (`/redo` restores it).
     pub(super) draft_put_back: bool,
     /// Critics of a fan-out whose outcome the orchestrator has yet to be told (0: none running
@@ -97,6 +112,7 @@ pub fn plan_turn(
     cwd: &Path,
     tier: Tier,
     user: &str,
+    answer: &str,
     decision: &Decision,
     start: &str,
     slot: Option<snapshot::EndSlot>,
@@ -110,8 +126,13 @@ pub fn plan_turn(
     let changed = ChangeStats { files, lines: count_lines(&diff) };
     let sig = signals::signals(user, 0);
     let main = &decision.profile;
-    let (mut pattern, mut reason) =
-        policy::choose_pattern(tier, &sig, main.class, changed, decision.review_worth, cfg.routing.review_min_lines);
+    // a turn that wrote nothing is a text answer: criticised only at tier Max, when it is risky
+    let text_answer = changed.lines == 0 && changed.files == 0;
+    let (mut pattern, mut reason) = if text_answer {
+        policy::choose_answer_review(tier, &sig, answer.trim().chars().count())
+    } else {
+        policy::choose_pattern(tier, &sig, main.class, changed, decision.review_worth, cfg.routing.review_min_lines)
+    };
     // the judge nearly always accepted this kind of turn: no review (the samples age out, so it comes back)
     if let (true, Some(why)) = (pattern != Pattern::Single, learned.and_then(|l| l.skip_review(&sig.kind.to_string(), main.class))) {
         (pattern, reason) = (Pattern::Single, why);
@@ -139,7 +160,8 @@ pub fn plan_turn(
             }
         }
     }
-    Ok(FusionPlan { pattern, reason, diff, stat, end, roster })
+    let answer = (text_answer && pattern != Pattern::Single).then(|| answer.trim().to_string());
+    Ok(FusionPlan { pattern, reason, diff, stat, end, roster, answer })
 }
 
 fn remarks_text(r: &[verdict::MergedIssue]) -> Vec<String> {
@@ -157,7 +179,7 @@ fn remarks_text(r: &[verdict::MergedIssue]) -> Vec<String> {
 
 impl Chat {
     /// A main turn just ended: is it one to review? (tier, wrote, finished, not a pass of a chain)
-    pub(super) fn fusion_candidate(&self, entry: usize) -> Option<(String, Decision, String, Option<snapshot::EndSlot>)> {
+    pub(super) fn fusion_candidate(&self, entry: usize) -> Option<Candidate> {
         if !matches!(self.tier, Tier::High | Tier::Max) || self.chain.is_some() {
             return None;
         }
@@ -165,12 +187,18 @@ impl Chat {
         if reply.state != State::Done || reply.read_only || reply.aside || reply.chain_id.is_some() || reply.superseded {
             return None;
         }
-        Some((user.clone(), reply.decision.clone()?, reply.snap.clone()?, reply.end_slot.clone()))
+        Some(Candidate {
+            user: user.clone(),
+            decision: reply.decision.clone()?,
+            start: reply.snap.clone()?,
+            slot: reply.end_slot.clone(),
+            answer: reply.text(),
+        })
     }
 
     /// Count the change and choose the reviewers off the UI thread; `Msg::FusionPlanned` answers.
-    pub(super) fn start_fusion_plan(&mut self, entry: usize, job: (String, Decision, String, Option<snapshot::EndSlot>), env: &Env) {
-        let (user, decision, start, slot) = job;
+    pub(super) fn start_fusion_plan(&mut self, entry: usize, job: Candidate, env: &Env) {
+        let Candidate { user, decision, start, slot, answer } = job;
         self.gen += 1;
         let gen = self.gen;
         self.phase = Phase::Guard { gen };
@@ -178,7 +206,7 @@ impl Chat {
         let learned = self.learned_now(env);
         let (cfg, cwd, tier, tx) = (env.cfg.clone(), self.cwd(env), self.tier, self.tx.clone());
         std::thread::spawn(move || {
-            let r = plan_turn(&cfg, &cwd, tier, &user, &decision, &start, slot, learned.as_ref());
+            let r = plan_turn(&cfg, &cwd, tier, &user, &answer, &decision, &start, slot, learned.as_ref());
             let _ = tx.send(Msg::FusionPlanned(gen, entry, Box::new(r)));
         });
     }
@@ -241,6 +269,7 @@ impl Chat {
             main_entry: entry,
             draft_put_back: false,
             fan_left: 0,
+            answer: plan.answer,
         };
         self.info(vec![Line::styled(format!("  ◆ {note}"), dim_)]);
         self.chain = Some(Chain { id: Some(id), pending: VecDeque::new(), follow: Follow::Fusion(Box::new(run)), current: None });
@@ -413,22 +442,36 @@ impl Chat {
             Launch::Critic(i) => {
                 run.role = Role::Critic;
                 let p = run.roster.critics.get(i)?.clone();
-                Some(reviewer(&p, Role::Critic, "critic", prompts::critic(&run.task, &run.shown, run.truncated, &run.stat)))
+                let prompt = match &run.answer {
+                    Some(a) => prompts::answer_critic(&run.task, a),
+                    None => prompts::critic(&run.task, &run.shown, run.truncated, &run.stat),
+                };
+                Some(reviewer(&p, Role::Critic, "critic", prompt))
             }
             Launch::Revise { issues } => {
                 run.role = Role::Revise;
                 let decision = run.main.clone();
+                // an answer is corrected in text: read-only, resumed, nothing to undo
+                let text = run.answer.is_some();
+                let main_profile = decision.profile.clone();
                 Some(PassPlan {
                     label: format!("◆ revise {}", decision.profile.id),
                     role: Role::Revise,
-                    prompt: prompts::revise(&run.task, &issues),
+                    prompt: if text { prompts::revise_answer(&run.task, &issues) } else { prompts::revise(&run.task, &issues) },
                     decision,
-                    read_only: false,
-                    permissions: self.permissions.clone(),
+                    read_only: text,
+                    permissions: if !text {
+                        self.permissions.clone()
+                    } else if adapters::review_capable(&env.cfg, &main_profile) {
+                        // the strictest read-only mode of the agent ("read" only means its own settings)
+                        adapters::REVIEW.to_string()
+                    } else {
+                        "read".to_string()
+                    },
                     aside: false,
                     guard: false,
                     resume_session: true,
-                    snap: true,
+                    snap: !text,
                     handed: 0,
                     parallel: false,
                 })
@@ -536,7 +579,7 @@ mod tests {
         // the error must be the missing end snapshot, not a git one
         let dir = std::env::temp_dir().join(format!("miso-fusion-noend-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let r = plan_turn(&cfg, &dir, Tier::High, "fix it", &decision, "abc", None, None);
+        let r = plan_turn(&cfg, &dir, Tier::High, "fix it", "", &decision, "abc", None, None);
         assert_eq!(r.err().as_deref(), Some("no end-of-turn snapshot"));
         let _ = std::fs::remove_dir_all(&dir);
     }

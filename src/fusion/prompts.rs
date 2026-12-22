@@ -1,7 +1,5 @@
 //! Prompts of the review roles (judge, critic, revise, escalate), as plain strings.
 
-#![allow(dead_code)] // judge, escalate and answer_critic wait for lots F and G
-
 use super::verdict::Issue;
 
 /// The reply every reviewer ends with.
@@ -102,6 +100,15 @@ pub fn revise(task: &str, merged_issues: &[Issue]) -> String {
     )
 }
 
+/// The author corrects its text answer after the critics (no file is touched).
+pub fn revise_answer(task: &str, merged_issues: &[Issue]) -> String {
+    format!(
+        "Reviewers reported these issues on your answer. Correct it where they are right; for each one you reject, say why in one line. Answer in text only: do not modify any file. Give the corrected answer in full.\n\nThe question or task:\n{}\n\nIssues:\n{}",
+        task.trim(),
+        issue_list(merged_issues)
+    )
+}
+
 /// A stronger agent takes over a draft. `rejected`: the draft was reverted.
 pub fn escalate(task: &str, diff: &str, issues: &[Issue], rejected: bool) -> String {
     let intro = if rejected {
@@ -166,6 +173,13 @@ mod tests {
         let p = revise("do x", &[iss(Severity::High, Some("a.rs"), Some(7), "bad"), iss(Severity::Low, None, None, "meh")]);
         assert!(p.contains("Fix the valid ones") && p.contains("say why in one line"));
         assert!(p.contains("- [high] a.rs:7 bad") && p.contains("- [low] meh"));
+    }
+
+    #[test]
+    fn revise_answer_asks_for_text_only() {
+        let p = revise_answer("why?", &[iss(Severity::High, None, None, "wrong claim")]);
+        assert!(p.contains("do not modify any file") && p.contains("corrected answer in full"));
+        assert!(p.contains("- [high] wrong claim") && p.contains("why?"));
     }
 
     #[test]
