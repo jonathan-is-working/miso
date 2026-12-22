@@ -470,7 +470,7 @@ pub fn plan_review(
     let mut team = Team::default();
     let (mut fallback, mut skipped_reviewers) = (None, vec![]);
     if pattern != Pattern::Single {
-        let staff = crate::fusion::staffing::staff_for(cfg, main, pattern, tier);
+        let staff = crate::fusion::staffing::staff_for(cfg, main, pattern, tier, learned);
         (skipped_reviewers, fallback) = (staff.skipped.clone(), staff.fallback.clone());
         (pattern, reason) = staff.resolve(pattern, reason);
         team = Team { judge: staff.judge, escalate: staff.escalate, critics: staff.critics };

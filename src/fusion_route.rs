@@ -256,3 +256,68 @@ fn the_class_decision_names_its_rule_in_the_notes_and_on_the_decision() {
     let eco = run(&c, "change the colour of the button", Tier::Eco, Some((0.1, 0.1)), None, &Input::default(), "claude-mid");
     assert!(!has(&eco, "rule "), "{:?}", eco.notes);
 }
+
+/// `n` finished runs of `id` (`bad` of them failed), as the history of the last days.
+fn runs_of(c: &Config, id: &str, n: usize, bad: usize) -> Vec<crate::sessions::Task> {
+    use crate::fusion::stats::tests::task;
+    (0..n)
+        .map(|i| {
+            let st = if i < bad { crate::sessions::Status::Failed } else { crate::sessions::Status::Finished };
+            let mut t = task(0, "main", st, None, 0.1, 1);
+            t.id = format!("{id}-{i}");
+            t.profile = c.profiles.iter().find(|p| p.id == id).unwrap().clone();
+            t
+        })
+        .collect()
+}
+
+fn lessons(c: &Config, hist: &[(&str, usize, usize)]) -> Learned {
+    let tasks: Vec<_> = hist.iter().flat_map(|(id, n, bad)| runs_of(c, id, *n, *bad)).collect();
+    crate::fusion::learn::learned(&tasks, crate::fusion::stats::tests::NOW, 30)
+}
+
+#[test]
+fn a_class_is_ordered_by_quality_and_quota_and_the_rank_is_explained() {
+    let c = config();
+    let cm = ("claude-mid", 10, 2); // quality 0.8
+    let xm = ("codex-mid", 10, 0); // quality 1.0
+    let l = lessons(&c, &[cm, xm]);
+    let r = run_learned(&c, "change the colour of the button", Tier::Standard, None, None, &Input::default(), "claude-mid", Some(&l));
+    let rank = r.notes.iter().find(|n| n.starts_with("rank: ")).expect("a rank note");
+    assert_eq!(rank, "rank: codex-mid 1.00 > claude-mid 0.80", "{:?}", r.notes);
+    // the better profile is nearly out of quota: the other one goes first and the quota is named
+    let r = run_learned(
+        &c,
+        "change the colour of the button",
+        Tier::Standard,
+        Some((0.1, 0.65)),
+        None,
+        &Input::default(),
+        "claude-mid",
+        Some(&l),
+    );
+    let rank = r.notes.iter().find(|n| n.starts_with("rank: ")).expect("a rank note");
+    assert_eq!(rank, "rank: claude-mid 0.72 > codex-mid 0.35 (quota 35%)", "{:?}", r.notes);
+    // no history, no rank
+    let r = run_learned(
+        &c,
+        "change the colour of the button",
+        Tier::Standard,
+        None,
+        None,
+        &Input::default(),
+        "claude-mid",
+        Some(&Learned::default()),
+    );
+    assert!(!has(&r, "rank:"), "{:?}", r.notes);
+}
+
+#[test]
+fn eco_ignores_the_quota_aware_score() {
+    let c = config();
+    let l = lessons(&c, &[("claude-mid", 10, 4), ("codex-mid", 10, 0)]);
+    let eco =
+        run_learned(&c, "change the colour of the button", Tier::Eco, Some((0.1, 0.65)), None, &Input::default(), "claude-mid", Some(&l));
+    let plain = run(&c, "change the colour of the button", Tier::Eco, Some((0.1, 0.65)), None, &Input::default(), "claude-mid");
+    assert_eq!((eco.id, eco.notes), (plain.id, plain.notes));
+}

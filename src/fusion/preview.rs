@@ -63,8 +63,14 @@ fn plan_text_inner(pattern: Pattern, p: &Picked) -> String {
 
 /// The reviewers the chat would pick for `main` under `pattern`: same rules as the turn itself
 /// (health, cached quotas, read-only capability). Reads `health.json` and the quota cache.
-pub fn pick_roster(cfg: &crate::registry::Config, main: &crate::registry::Profile, pattern: Pattern, tier: Tier) -> Picked {
-    let s = super::staffing::staff_for(cfg, main, pattern, tier);
+pub fn pick_roster(
+    cfg: &crate::registry::Config,
+    main: &crate::registry::Profile,
+    pattern: Pattern,
+    tier: Tier,
+    learned: Option<&super::learn::Learned>,
+) -> Picked {
+    let s = super::staffing::staff_for(cfg, main, pattern, tier, learned);
     let id = |p: &Option<crate::registry::Profile>| p.as_ref().map(|p| p.id.clone());
     Picked {
         judge: id(&s.judge),

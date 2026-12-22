@@ -4,6 +4,7 @@
 //! and `miso route`, so they say the same thing.
 
 use super::health::Health;
+use super::learn::Learned;
 use super::roles::{self, family, QuotaLeft};
 use super::{Class, Pattern, Role, Tier};
 use crate::registry::{AgentKind, Config, Profile};
@@ -43,6 +44,8 @@ pub struct Env<'a> {
     /// Hard floor: a reviewer under it is never used.
     pub floor: f64,
     pub capable: &'a dyn Fn(&Profile) -> bool,
+    /// Breaks ties between equal candidates (best first); None keeps the configuration order.
+    pub score: Option<&'a dyn Fn(&Profile) -> f64>,
 }
 
 /// A family as shown in a note: `codex`, `agy`, or the ACP agent's name.
@@ -88,7 +91,11 @@ pub fn staff(env: &Env, main: &Profile, pattern: Pattern, critics: usize) -> Sta
         return out;
     }
     // hard filters: a profile whose agent is under the quota floor is not a reviewer
-    let pool: Vec<Profile> = env.profiles.iter().filter(|p| (env.left)(p).is_none_or(|l| l >= env.floor)).cloned().collect();
+    let mut pool: Vec<Profile> = env.profiles.iter().filter(|p| (env.left)(p).is_none_or(|l| l >= env.floor)).cloned().collect();
+    // the picks below sort stably by their own keys: ordering the pool first makes the score break their ties
+    if let Some(score) = env.score {
+        pool.sort_by(|a, b| score(b).total_cmp(&score(a)));
+    }
     let other = |p: &&Profile| p.enabled && family(main) != family(p);
     // who could serve at all, to count what health and quota took away
     let role_ok = |p: &Profile, r: Role| p.roles.is_empty() || p.roles.contains(&r);
@@ -150,7 +157,7 @@ pub fn staff(env: &Env, main: &Profile, pattern: Pattern, critics: usize) -> Sta
 }
 
 /// `staff` with the machine's health file and cached quotas.
-pub fn staff_for(cfg: &Config, main: &Profile, pattern: Pattern, tier: Tier) -> Staff {
+pub fn staff_for(cfg: &Config, main: &Profile, pattern: Pattern, tier: Tier, learned: Option<&Learned>) -> Staff {
     if pattern == Pattern::Single {
         return Staff::default();
     }
@@ -161,6 +168,7 @@ pub fn staff_for(cfg: &Config, main: &Profile, pattern: Pattern, tier: Tier) -> 
     let left = |p: &Profile| crate::limits::for_profile(p, &quotas).map(|q| q.min_remaining);
     let health = Health::load_default();
     let capable = |p: &Profile| crate::adapters::review_capable(cfg, p);
+    let score = |p: &Profile| learned.map_or(0.0, |l| l.score(p, left(p)));
     let env = Env {
         profiles: &cfg.profiles,
         health: &health,
@@ -169,6 +177,7 @@ pub fn staff_for(cfg: &Config, main: &Profile, pattern: Pattern, tier: Tier) -> 
         avoid_below: cfg.avoid_below_pct / 100.0,
         floor: cfg.min_remaining_pct / 100.0,
         capable: &capable,
+        score: learned.map(|_| &score as &dyn Fn(&Profile) -> f64),
     };
     staff(&env, main, pattern, cfg.routing.critics_for(tier))
 }
@@ -194,7 +203,7 @@ mod tests {
         let m = c.profiles.iter().find(|p| p.id == main).unwrap();
         let l = |p: &Profile| left.iter().find(|(id, _)| *id == p.id).map(|(_, l)| *l);
         let cap = |_: &Profile| true;
-        let env = Env { profiles: &c.profiles, health: h, now: 20, left: &l, avoid_below: 0.2, floor: 0.03, capable: &cap };
+        let env = Env { profiles: &c.profiles, health: h, now: 20, left: &l, avoid_below: 0.2, floor: 0.03, capable: &cap, score: None };
         staff(&env, m, pattern, n)
     }
 
@@ -252,7 +261,7 @@ mod tests {
         let cap = |_: &Profile| false;
         let l = |_: &Profile| None;
         let h = Health::default();
-        let env = Env { profiles: &c.profiles, health: &h, now: 0, left: &l, avoid_below: 0.2, floor: 0.03, capable: &cap };
+        let env = Env { profiles: &c.profiles, health: &h, now: 0, left: &l, avoid_below: 0.2, floor: 0.03, capable: &cap, score: None };
         assert_eq!(staff(&env, m, Pattern::Critique, 2).fallback.as_deref(), Some("no critic candidate can run read-only"));
     }
 
@@ -261,5 +270,24 @@ mod tests {
         let c = cfg();
         let s = run(&c, "c-top", Pattern::Single, &Health::default(), &[], 2);
         assert!(s.fallback.is_none() && s.critics.is_empty());
+    }
+
+    #[test]
+    fn the_score_breaks_ties_between_equal_reviewers_only() {
+        let c = cfg();
+        let m = c.profiles.iter().find(|p| p.id == "c-mid").unwrap();
+        let (l, cap, h) = (|_: &Profile| None, |_: &Profile| true, Health::default());
+        let favour_g = |p: &Profile| if p.id == "g-mid" { 1.0 } else { 0.5 };
+        let mut env =
+            Env { profiles: &c.profiles, health: &h, now: 0, left: &l, avoid_below: 0.2, floor: 0.03, capable: &cap, score: None };
+        // same class, same quota: the configuration order decides without a score
+        assert_eq!(staff(&env, m, Pattern::Cascade, 2).judge.unwrap().id, "x-mid");
+        env.score = Some(&favour_g);
+        assert_eq!(staff(&env, m, Pattern::Cascade, 2).judge.unwrap().id, "g-mid");
+        // a worse class still loses whatever the score
+        let low = |p: &Profile| if p.id == "c-top" { 9.0 } else { 0.0 };
+        env.score = Some(&low);
+        let c2 = staff(&env, &c.profiles[0], Pattern::Critique, 1);
+        assert_eq!(c2.critics.len(), 1);
     }
 }

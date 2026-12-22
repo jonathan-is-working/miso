@@ -5,6 +5,11 @@
 //!   more than 90 % of the turns; the samples age out of the window, so the review comes back
 //!   by itself when no new evidence arrives;
 //! - a profile that failed or was undone in more than 30 % of its runs is ranked after the others.
+//!
+//! A third lesson orders the profiles of one class: a score that weighs quality (how often the
+//! user kept the result), the quota left on the profile's agent and how many tokens the profile
+//! uses compared with its class. A profile that wins on quality while draining a subscription
+//! must not win: quota is a cost. Fusion tiers only; eco never reads it.
 
 use super::stats::{is_reviewer, window};
 use super::Class;
@@ -24,6 +29,34 @@ pub const PENALTY_ABOVE_PCT: usize = 30;
 pub struct Learned {
     judged: BTreeMap<String, (usize, usize)>,
     runs: BTreeMap<String, (usize, usize)>,
+    /// Per profile id: what the score reads.
+    usage: BTreeMap<String, Usage>,
+    /// Median tokens per run of all the runs of a class.
+    class_tokens: BTreeMap<Class, u64>,
+}
+
+/// What the window says about one profile.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Usage {
+    runs: usize,
+    /// Runs that failed, looked wrong, or whose turn was undone or overridden.
+    bad: usize,
+    tokens: Vec<u64>,
+}
+
+/// Runs a profile needs before its quality counts.
+pub const MIN_QUALITY_RUNS: usize = 5;
+/// The quality of a profile with too few runs.
+pub const NEUTRAL_QUALITY: f64 = 0.8;
+/// The quota factor never goes under this: a nearly empty agent is still better than none.
+pub const MIN_QUOTA_FACTOR: f64 = 0.2;
+
+fn median(mut v: Vec<u64>) -> Option<u64> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_unstable();
+    Some(v[v.len() / 2])
 }
 
 fn key(kind: &str, class: Class) -> String {
@@ -59,6 +92,65 @@ impl Learned {
 }
 
 impl Learned {
+    /// 1 - (failed + suspect + undone + overridden) / runs over the window; neutral under
+    /// `MIN_QUALITY_RUNS` runs.
+    pub fn quality(&self, profile_id: &str) -> f64 {
+        match self.usage.get(profile_id) {
+            Some(u) if u.runs >= MIN_QUALITY_RUNS => 1.0 - (u.bad.min(u.runs) as f64 / u.runs as f64),
+            _ => NEUTRAL_QUALITY,
+        }
+    }
+
+    /// Tokens per run of the profile over those of its class, kept within 0.5..2.0; 1 when
+    /// either is unknown.
+    pub fn usage_factor(&self, p: &Profile) -> f64 {
+        let own = self.usage.get(&p.id).and_then(|u| median(u.tokens.clone()));
+        match (own, self.class_tokens.get(&p.class)) {
+            (Some(o), Some(c)) if o > 0 && *c > 0 => (o as f64 / *c as f64).clamp(0.5, 2.0),
+            _ => 1.0,
+        }
+    }
+
+    /// quality x quota factor / usage factor. `left`: the quota left on the profile's agent
+    /// (0..1, None when unknown, which counts as plenty).
+    pub fn score(&self, p: &Profile, left: Option<f64>) -> f64 {
+        self.quality(&p.id) * left.unwrap_or(1.0).clamp(MIN_QUOTA_FACTOR, 1.0) / self.usage_factor(p)
+    }
+
+    /// The candidates of each class, best score first (stable: equal scores keep their order,
+    /// classes keep the order they first appear in), and a note naming the scores when they
+    /// differ.
+    pub fn order<'a>(&self, cands: Vec<&'a Profile>, left: &dyn Fn(&Profile) -> Option<f64>) -> (Vec<&'a Profile>, Option<String>) {
+        if cands.len() < 2 {
+            return (cands, None);
+        }
+        let mut classes: Vec<Class> = vec![];
+        for p in &cands {
+            if !classes.contains(&p.class) {
+                classes.push(p.class);
+            }
+        }
+        let mut out: Vec<&Profile> = vec![];
+        for c in classes {
+            let mut g: Vec<&Profile> = cands.iter().copied().filter(|p| p.class == c).collect();
+            g.sort_by(|a, b| self.score(b, left(b)).total_cmp(&self.score(a, left(a))));
+            out.extend(g);
+        }
+        let scores: Vec<f64> = out.iter().map(|p| (self.score(p, left(p)) * 100.0).round()).collect();
+        if scores.windows(2).all(|w| w[0] == w[1]) {
+            return (out, None);
+        }
+        let parts: Vec<String> = out
+            .iter()
+            .map(|p| {
+                let l = left(p).filter(|l| *l < 0.5).map(|l| format!(" (quota {:.0}%)", l * 100.0)).unwrap_or_default();
+                format!("{} {:.2}{l}", p.id, self.score(p, left(p)))
+            })
+            .collect();
+        let note = format!("rank: {}", parts.join(" > "));
+        (out, Some(note))
+    }
+
     /// The candidates with the failing profiles dropped (when a non-failing one of the same class
     /// is left) or moved after the others, and a note for each. Order is otherwise kept.
     pub fn rank<'a>(&self, cands: Vec<&'a Profile>) -> (Vec<&'a Profile>, Vec<String>) {
@@ -90,6 +182,7 @@ impl Learned {
 pub fn learned(tasks: &[Task], now: u64, window_days: u64) -> Learned {
     let tasks = window(tasks, now, window_days, None);
     let mut out = Learned::default();
+    let mut by_class: BTreeMap<Class, Vec<u64>> = BTreeMap::new();
     for t in &tasks {
         for r in t.runs.iter().filter(|r| r.status != Status::Interrupted) {
             let e = out.runs.entry(t.profile.id.clone()).or_default();
@@ -97,8 +190,19 @@ pub fn learned(tasks: &[Task], now: u64, window_days: u64) -> Learned {
             if matches!(r.status, Status::Failed | Status::Suspect) || t.undone {
                 e.0 += 1;
             }
+            let u = out.usage.entry(t.profile.id.clone()).or_default();
+            u.runs += 1;
+            if matches!(r.status, Status::Failed | Status::Suspect) || t.undone || t.overridden {
+                u.bad += 1;
+            }
+            if r.usage.input_tokens.is_some() || r.usage.output_tokens.is_some() {
+                let n = r.usage.input_tokens.unwrap_or(0) + r.usage.output_tokens.unwrap_or(0);
+                u.tokens.push(n);
+                by_class.entry(t.profile.class).or_default().push(n);
+            }
         }
     }
+    out.class_tokens = by_class.into_iter().filter_map(|(c, v)| median(v).map(|m| (c, m))).collect();
     // judge verdicts, read against the main of the same chain
     let mains: BTreeMap<&str, &Task> = tasks
         .iter()
@@ -222,5 +326,95 @@ mod tests {
         assert!(learned(&t, NOW, 30).penalty(&id).unwrap().contains("40%"));
         // below the sample floor
         assert!(learned(&t[..8], NOW, 30).penalty(&id).is_none());
+    }
+
+    // ───── the quota-aware score
+
+    use crate::registry::Config;
+
+    fn two() -> Config {
+        Config::parse(
+            "reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"claude\"\nclass = \"balanced\"\n\
+             [[profile]]\nid = \"b\"\nagent = \"codex\"\nclass = \"balanced\"\n\
+             [[profile]]\nid = \"c\"\nagent = \"codex\"\nclass = \"frontier\"\n",
+        )
+        .unwrap()
+    }
+
+    /// `n` runs of profile `p` of `cfg`, `bad` of them failed, each using `tokens`.
+    fn history(cfg: &Config, p: usize, n: usize, bad: usize, tokens: u64) -> Vec<Task> {
+        (0..n)
+            .map(|i| {
+                let mut t = task(0, "main", if i < bad { Status::Failed } else { Status::Finished }, None, 0.1, 1);
+                t.id = format!("{}-{i}", cfg.profiles[p].id);
+                t.profile = cfg.profiles[p].clone();
+                t.runs[0].usage.input_tokens = Some(tokens);
+                t
+            })
+            .collect()
+    }
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn quality_counts_failures_undos_and_overrides_and_is_neutral_under_five_runs() {
+        let c = two();
+        let mut h = history(&c, 0, 10, 2, 100);
+        h[2].undone = true;
+        h[3].overridden = true;
+        let l = learned(&h, NOW, 30);
+        assert!(near(l.quality("a"), 0.6), "{}", l.quality("a"));
+        assert!(near(learned(&history(&c, 0, 4, 4, 100), NOW, 30).quality("a"), NEUTRAL_QUALITY), "four runs say nothing");
+        assert!(near(l.quality("nobody"), NEUTRAL_QUALITY));
+    }
+
+    #[test]
+    fn the_score_weighs_quota_and_usage() {
+        let c = two();
+        let mut h = history(&c, 0, 10, 0, 100); // a: perfect, 100 tokens
+        h.extend(history(&c, 1, 10, 0, 300)); // b: perfect, 300 tokens
+        let l = learned(&h, NOW, 30);
+        let (a, b) = (&c.profiles[0], &c.profiles[1]);
+        // the class median is 200 (a balanced mix of 100 and 300 -> 300 as the upper median)
+        assert!(l.usage_factor(a) < 1.0 && l.usage_factor(b) >= 1.0, "{} {}", l.usage_factor(a), l.usage_factor(b));
+        assert!(l.score(a, None) > l.score(b, None));
+        // a quota of 35 % costs 35 %; under 20 % the factor stops falling
+        assert!(near(l.score(a, Some(0.35)) / l.score(a, None), 0.35));
+        assert!(near(l.score(a, Some(0.01)) / l.score(a, None), MIN_QUOTA_FACTOR));
+        // unknown usage is neutral
+        assert!(near(l.usage_factor(&c.profiles[2]), 1.0));
+    }
+
+    #[test]
+    fn order_ranks_a_class_by_score_keeps_ties_and_names_the_scores() {
+        let c = two();
+        let ps: Vec<&Profile> = c.profiles.iter().take(2).collect();
+        let mut h = history(&c, 0, 10, 4, 100); // a: quality 0.6
+        h.extend(history(&c, 1, 10, 1, 100)); // b: quality 0.9
+        let l = learned(&h, NOW, 30);
+        let none = |_: &Profile| None;
+        let (out, note) = l.order(ps.clone(), &none);
+        assert_eq!(out.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+        assert_eq!(note.as_deref(), Some("rank: b 0.90 > a 0.60"));
+        // b's agent is nearly empty: a wins and the quota is named
+        let left = |p: &Profile| (p.id == "b").then_some(0.35);
+        let (out, note) = l.order(ps.clone(), &left);
+        assert_eq!(out[0].id, "a");
+        assert_eq!(note.as_deref(), Some("rank: a 0.60 > b 0.32 (quota 35%)"));
+        // no history: nothing moves and nothing is said
+        let (out, note) = Learned::default().order(ps, &none);
+        assert_eq!(out.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert!(note.is_none());
+    }
+
+    #[test]
+    fn order_never_mixes_classes() {
+        let c = two();
+        let ps = vec![&c.profiles[2], &c.profiles[0], &c.profiles[1]];
+        let h = history(&c, 2, 10, 9, 100);
+        let (out, _) = learned(&h, NOW, 30).order(ps, &|_| None);
+        assert_eq!(out.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["c", "a", "b"]);
     }
 }

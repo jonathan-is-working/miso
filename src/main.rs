@@ -373,7 +373,8 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             let tier = fusion::Tier::from_config(&cfg.routing);
             println!("  Tier: {}", tier.label());
             let signals = fusion::signals::signals(&prompt, 0);
-            let pick = |p: fusion::Pattern| fusion::preview::pick_roster(&cfg, &decision.profile, p, tier);
+            let learned = (cfg.routing.learn && !tier.is_eco()).then(load_learned).flatten();
+            let pick = |p: fusion::Pattern| fusion::preview::pick_roster(&cfg, &decision.profile, p, tier, learned.as_ref());
             let (required, required_rule) = fusion::policy::class_in(&cfg.table, &signals, tier);
             let plan = fusion::preview::Input {
                 tier,
@@ -796,7 +797,13 @@ fn route_fusion(
     notes.push(format!("required class: {} (rule {})", n.required, n.required_rule));
     notes.extend(n.notes);
     let (left, learn_notes) = match deps.learned {
-        Some(l) => l.rank(n.candidates),
+        Some(l) => {
+            let (ranked, mut notes) = l.rank(n.candidates);
+            // within a class, the profile with the best quality for the quota it costs first
+            let (ordered, rank) = l.order(ranked, &quota_left);
+            notes.extend(rank);
+            (ordered, notes)
+        }
         None => (n.candidates, vec![]),
     };
     notes.extend(learn_notes);

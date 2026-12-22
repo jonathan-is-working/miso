@@ -351,7 +351,7 @@ pub fn plan_turn(
     let mut fallback = None;
     let mut skipped_reviewers = vec![];
     if pattern != Pattern::Single {
-        let staff = crate::fusion::staffing::staff_for(cfg, main, pattern, tier);
+        let staff = crate::fusion::staffing::staff_for(cfg, main, pattern, tier, learned);
         (skipped_reviewers, fallback) = (staff.skipped.clone(), staff.fallback.clone());
         (pattern, reason) = staff.resolve(pattern, reason);
         roster = FusionRoster { judge: staff.judge, escalate: staff.escalate, critics: staff.critics };
