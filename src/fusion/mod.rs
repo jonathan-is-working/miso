@@ -6,6 +6,7 @@ pub mod health;
 pub mod learn;
 pub mod orchestrator;
 pub mod policy;
+pub mod preview;
 pub mod prompts;
 pub mod roles;
 pub mod signals;

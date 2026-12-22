@@ -365,7 +365,22 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             let cfg = load_cfg()?;
             let (decision, _) = decide(&cfg, &cwd, &prompt, &ManualChoice::default(), true)?;
             print_decision(&st, &decision, supervisor::Show::Stdout);
-            println!("  Tier: {}", fusion::Tier::from_config(&cfg.routing).label());
+            let tier = fusion::Tier::from_config(&cfg.routing);
+            println!("  Tier: {}", tier.label());
+            let signals = fusion::signals::signals(&prompt, 0);
+            let pick = |p: fusion::Pattern| fusion::preview::pick_roster(&cfg, &decision.profile, p);
+            let plan = fusion::preview::Input {
+                tier,
+                required: fusion::policy::required_class(&signals, tier),
+                signals: &signals,
+                main_id: &decision.profile.id,
+                main_class: decision.profile.class,
+                min_lines: cfg.routing.review_min_lines,
+                pick: &pick,
+            };
+            for l in fusion::preview::lines(&plan) {
+                println!("{}", st.dim(&l));
+            }
             print_cooldowns(&st, &fusion::health::Health::load_default());
             if let Some(w) = adapters::profile_permission_warning(&cfg, &decision.profile, &cfg.chat.permissions) {
                 println!("  {}", st.yellow(&format!("Permissions: {w}")));
