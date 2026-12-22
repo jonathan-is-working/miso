@@ -372,9 +372,31 @@ fn truncate(s: &str, max: usize) -> String {
 /// Ask one installed agent CLI (its own login, no API key) in print mode: no tools, no
 /// saved session, neutral cwd (temp dir), prompt on stdin when the CLI supports it.
 pub fn call_cli(exe: &std::path::Path, a: &SelectorAgent, timeout_secs: u64, system: &str, user: &str) -> Result<LlmReply, String> {
+    let (mut cmd, stdin_text) = build_cli_command(exe, a, system, user)?;
+    cmd.current_dir(std::env::temp_dir());
+    let o = crate::proc::run_with_timeout(&mut cmd, stdin_text.as_deref(), Duration::from_secs(timeout_secs))
+        .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
+    if o.timed_out {
+        return Err(format!("timed out after {timeout_secs} s"));
+    }
+    if !o.success() {
+        let why = clean(o.stderr.lines().last().unwrap_or(""), 120);
+        return Err(if why.is_empty() { format!("exit code {}", o.code()) } else { format!("exit code {}: {why}", o.code()) });
+    }
+    let out = o.stdout;
+    parse_cli_reply(a.agent, &out)
+}
+
+/// The command to run for a selector call, and the text to write on its stdin.
+fn build_cli_command(
+    exe: &std::path::Path,
+    a: &SelectorAgent,
+    system: &str,
+    user: &str,
+) -> Result<(std::process::Command, Option<String>), String> {
     use std::process::Command;
     let mut cmd = Command::new(exe);
-    let mut stdin_text = None;
+    let stdin_text;
     match a.agent {
         AgentKind::Claude => {
             cmd.args(["-p", "--output-format", "json", "--tools", "", "--no-session-persistence", "--strict-mcp-config"]);
@@ -388,8 +410,9 @@ pub fn call_cli(exe: &std::path::Path, a: &SelectorAgent, timeout_secs: u64, sys
             stdin_text = Some(user.to_string());
         }
         AgentKind::Antigravity => {
-            cmd.arg(format!("--print={system}\n\n{user}"));
-            cmd.args(["--output-format", "json", "--disable-slash-commands"]);
+            // the prompt goes on stdin (one NDJSON message): no argv size limit, not visible in `ps`
+            cmd.args(["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"]);
+            stdin_text = Some(format!("{}\n", serde_json::json!({"event": "user", "message": {"content": format!("{system}\n\n{user}")}})));
             if let Some(m) = &a.model {
                 cmd.arg(format!("--model={m}"));
             }
@@ -410,18 +433,7 @@ pub fn call_cli(exe: &std::path::Path, a: &SelectorAgent, timeout_secs: u64, sys
         }
         AgentKind::Acp => return Err("an ACP agent cannot be the selector".into()),
     }
-    cmd.current_dir(std::env::temp_dir());
-    let o = crate::proc::run_with_timeout(&mut cmd, stdin_text.as_deref(), Duration::from_secs(timeout_secs))
-        .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
-    if o.timed_out {
-        return Err(format!("timed out after {timeout_secs} s"));
-    }
-    if !o.success() {
-        let why = clean(o.stderr.lines().last().unwrap_or(""), 120);
-        return Err(if why.is_empty() { format!("exit code {}", o.code()) } else { format!("exit code {}: {why}", o.code()) });
-    }
-    let out = o.stdout;
-    parse_cli_reply(a.agent, &out)
+    Ok((cmd, stdin_text))
 }
 
 /// Extract the answer and token usage from a CLI's print-mode output. Cost is not
@@ -442,7 +454,17 @@ pub fn parse_cli_reply(agent: AgentKind, out: &str) -> Result<LlmReply, String> 
             Ok(LlmReply { text: v["result"].as_str().unwrap_or_default().to_string(), usage: usage(input, u["output_tokens"].as_u64()) })
         }
         AgentKind::Antigravity => {
-            let v: serde_json::Value = serde_json::from_str(out.trim()).map_err(|_| "sortie d'agy illisible".to_string())?;
+            // `--output-format json` gives one object; `stream-json` gives lines, the last event being `result`
+            let whole = serde_json::from_str::<serde_json::Value>(out.trim()).ok().filter(|v| v["event"].is_null());
+            let v = whole
+                .or_else(|| {
+                    out.lines()
+                        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                        .filter(|v| v["event"] == "result")
+                        .map(|v| v["result"].clone())
+                        .next_back()
+                })
+                .ok_or_else(|| "sortie d'agy illisible".to_string())?;
             if v["status"].as_str().is_some_and(|s| s != "SUCCESS") {
                 return Err(format!("agy: status {}", clean(v["status"].as_str().unwrap_or("?"), 40)));
             }
@@ -584,6 +606,28 @@ mod tests {
         assert!(e.unwrap_err().contains("disabled"));
         let e = resolve_manual(&c, &ManualChoice { profile: Some("codex-fast".into()), ..Default::default() }, &|k| k != AgentKind::Codex);
         assert!(e.unwrap_err().contains("not found"));
+    }
+
+    #[test]
+    fn agy_selector_prompt_goes_on_stdin_not_in_argv() {
+        let a = SelectorAgent { agent: AgentKind::Antigravity, model: Some("m".into()), effort: None };
+        let (cmd, stdin) = build_cli_command(std::path::Path::new("agy"), &a, "SYS", "USER PROMPT").unwrap();
+        let args: Vec<String> = cmd.get_args().map(|x| x.to_string_lossy().into_owned()).collect();
+        assert!(args.iter().all(|x| !x.contains("USER PROMPT") && !x.contains("SYS")), "{args:?}");
+        assert!(args.contains(&"--input-format".to_string()) && args.contains(&"--model=m".to_string()));
+        let line: serde_json::Value = serde_json::from_str(stdin.unwrap().trim()).unwrap();
+        assert_eq!(line["event"], "user");
+        assert!(line["message"]["content"].as_str().unwrap().contains("USER PROMPT"));
+    }
+
+    #[test]
+    fn agy_stream_json_result_is_parsed() {
+        let out = "{\"event\":\"init\",\"init\":{}}\n{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"PONG\",\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}}\n";
+        let r = parse_cli_reply(AgentKind::Antigravity, out).unwrap();
+        assert_eq!(r.text, "PONG");
+        assert_eq!(r.usage.unwrap().input_tokens, 5);
+        let bad = "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"response\":\"\"}}";
+        assert!(parse_cli_reply(AgentKind::Antigravity, bad).is_err());
     }
 
     #[test]
