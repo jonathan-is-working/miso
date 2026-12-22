@@ -1,6 +1,6 @@
 # Plan d'implémentation : Miso Fusion
 
-> Statut : proposition, 2026-12-22. Sources : audit du code (routage, chat, interfaces), doc GitHub « About Copilot Fusion », changelog de Copilot CLI.
+> Statut : proposition, 2026-12-22. Sources : audit du code (routage, chat, interfaces), documentation publique d'un routeur multi-modèles de référence, changelog d'un CLI de référence.
 
 ## 0. Objectif
 
@@ -10,11 +10,11 @@
    - un **pattern** : `single`, `cascade` ou `critique` ;
    - des **rôles** : main, judge, critics, escalate et revise, répartis sur des profils.
 
-### Ce que Miso fait mieux que Copilot Fusion
+### Ce que Miso fait mieux que le routeur de référence
 
-| Copilot Fusion | Miso Fusion |
+| Routeur de référence | Miso Fusion |
 |---|---|
-| Une diversité de familles limitée au catalogue GitHub | Trois vrais harnesses et trois familles (Claude, GPT/Codex, Gemini/agy) : la critique est réellement croisée |
+| Une diversité de familles limitée au catalogue d'un seul fournisseur | Trois vrais harnesses et trois familles (Claude, GPT/Codex, Gemini/agy) : la critique est réellement croisée |
 | « Un brouillon rejeté qui a modifié des fichiers n'est pas annulé » | Chaque passe est encadrée par des snapshots git : un brouillon rejeté est **annulé** (`restore_turn`) |
 | Les juges sont « read-only » par convention | Le read-only est **vérifié** : snapshot avant et après chaque passe de revue, et si un relecteur écrit, ses modifications sont annulées et signalées |
 | Une sélection apprise globalement, opaque | Un **apprentissage local**, par projet, sur tes propres résultats (taux d'acceptation des juges, `/undo`, changements d'agent manuels), affiché dans `miso stats` |

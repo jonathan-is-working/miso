@@ -2,11 +2,11 @@
 
 Des idées notées pour plus tard, ni planifiées ni décidées. Avant d'en implémenter une, vérifier avec `miso stats` qu'elle répond à un vrai besoin.
 
-## PRIORITÉ : reproduire Copilot Fusion (article GitHub du 2026-12-07)
+## PRIORITÉ : reproduire le routeur multi-modèles de référence (article du 2026-12-07)
 
-Objectif : reproduire dans Miso le fonctionnement de Copilot Fusion. Sources :
-- l'article « Copilot Fusion: #1 among coding agents at one-third the cost » (blog.github.com) ;
-- la doc docs.github.com/en/copilot/concepts/models/copilot-fusion.
+Objectif : reproduire dans Miso le fonctionnement du routeur de référence. Sources :
+- un article de blog sur ce routeur (« #1 among coding agents at one-third the cost ») ;
+- sa documentation publique.
 
 ### P1. Table de décision versionnée en fichier de données
 - Ce que fait Fusion : dans un niveau d'effort, le routeur note les besoins du tour, puis parcourt une table de décision ordonnée pour choisir le plan. La table est un fichier de données versionné, validé au démarrage (dimensions de capacité, seuils, patterns, modèles). Chaque décision porte le nom de la règle qui l'a produite. Au niveau Max, plus de 150 plans sont possibles.

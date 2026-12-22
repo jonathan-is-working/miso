@@ -1,4 +1,4 @@
-//! `miso` without a sub-command: an inline CLI (like claude / codex / copilot) holding one
+//! `miso` without a sub-command: an inline CLI (like claude / codex) holding one
 //! conversation over the three subscriptions.
 //!
 //! Every message is routed on its own (same selector and quota filter as `miso run`) and
