@@ -7,11 +7,10 @@
 //! with a fake one. `CliRunner` is the real one (the supervisor, the read-only guard, `tasks.json`).
 //!
 //! The read-only guard (`guard`, `written_paths`, `tool_paths`) is a small copy of the chat's
-//! (`chat::review`), which is not reachable from here: a reviewer's write tool calls name the
+//! (`the chat review`), which is not reachable from here: a reviewer's write tool calls name the
 //! files to put back, anything else that changed meanwhile is left as it is and reported.
 
 use crate::adapters;
-use crate::chat::snapshot;
 use crate::fusion::orchestrator::{Launch, Limits, Orchestrator, PassOutcome, Roster, Step};
 use crate::fusion::policy::{self, ChangeStats};
 use crate::fusion::verdict::{self, Issue, Parsed};
@@ -20,6 +19,7 @@ use crate::guard::{self, GuardReport};
 use crate::registry::{AgentKind, Config, Profile};
 use crate::selector::{Decision, Source};
 use crate::sessions::{self, DecisionRecord, RunRecord, Status, Store, Usage};
+use crate::snapshot;
 use crate::supervisor::{self, Show};
 use serde::Serialize;
 use std::path::Path;

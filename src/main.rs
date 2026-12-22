@@ -19,6 +19,7 @@ mod registry;
 mod selector;
 mod serve;
 mod sessions;
+mod snapshot;
 mod supervisor;
 mod theme;
 
@@ -1240,10 +1241,10 @@ fn run_task(
     let (decision, _) = decide(cfg, cwd, prompt, manual, true)?;
     print_decision(st, &decision, show);
     // the tree before the run: what it wrote is read from here
-    let in_git = chat::snapshot::root(cwd).is_some();
+    let in_git = snapshot::root(cwd).is_some();
     let mut notes: Vec<String> = vec![];
     let mut snap_err: Option<String> = None;
-    let start_snap = if (reviewing || outp.json) && in_git { chat::snapshot::take(cwd).map_err(|e| snap_err = Some(e)).ok() } else { None };
+    let start_snap = if (reviewing || outp.json) && in_git { snapshot::take(cwd).map_err(|e| snap_err = Some(e)).ok() } else { None };
     if outp.json && start_snap.is_none() {
         notes.push(match &snap_err {
             Some(e) => format!("no snapshot of the tree ({e}): changed_files is empty"),
@@ -1322,8 +1323,8 @@ fn run_task(
     }
     passes.extend(std::mem::take(&mut driven.passes));
     let changed_files = match &start_snap {
-        Some(start) => chat::snapshot::take(cwd)
-            .and_then(|end| chat::snapshot::files_between(cwd, start, &end))
+        Some(start) => snapshot::take(cwd)
+            .and_then(|end| snapshot::files_between(cwd, start, &end))
             .map(|f| f.into_iter().map(|(_, p)| p).collect())
             .unwrap_or_default(),
         None => vec![],
@@ -1380,7 +1381,7 @@ fn review_run(
         notes: vec![format!("review skipped: {why}")],
     };
     // the end of the main run, taken now (nothing else wrote since: the run is over)
-    let end = match chat::snapshot::take(cwd) {
+    let end = match snapshot::take(cwd) {
         Ok(e) => e,
         Err(e) => return skipped(format!("no snapshot of the result ({e})")),
     };
@@ -1442,7 +1443,7 @@ fn review_run(
     let driven = headless::drive(plan.pattern, &plan.team, &decision.profile, &ctx, &runner);
     // a rejected draft was put back: say where it is and how to get it back, whatever happened since
     let draft = driven.restored.then(|| {
-        let files: Vec<String> = chat::snapshot::files_between(cwd, start, &runner.draft_end)
+        let files: Vec<String> = snapshot::files_between(cwd, start, &runner.draft_end)
             .map(|f| f.into_iter().filter(|(s, _)| *s != 'D').map(|(_, p)| p).collect())
             .unwrap_or_default();
         headless::DraftSnapshot { start: start.to_string(), end: runner.draft_end.clone(), files }

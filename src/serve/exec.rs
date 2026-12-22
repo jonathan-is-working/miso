@@ -2,9 +2,9 @@
 //! process group and hand every `Event` to a callback (the translator).
 
 use crate::adapters::{self, Adapter, Event, Launch};
-use crate::chat::snapshot;
 use crate::registry::{AgentKind, Config, Profile};
 use crate::selector::{Decision, ManualChoice, Source};
+use crate::snapshot;
 use crate::{fusion, serve::translate};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;

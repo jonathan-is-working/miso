@@ -38,7 +38,7 @@ mod prompt;
 mod render;
 mod review;
 mod session;
-pub(crate) mod snapshot;
+pub(crate) use crate::snapshot;
 mod state;
 pub mod store;
 mod turn;

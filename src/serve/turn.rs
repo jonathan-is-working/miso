@@ -5,7 +5,6 @@
 use super::translate::Translator;
 use super::{debug_log, exec, lock, Shared};
 use crate::adapters::{self, Event};
-use crate::chat::snapshot;
 use crate::fusion::orchestrator::Limits;
 use crate::fusion::{self, Pattern, Tier};
 use crate::guard;
@@ -13,6 +12,7 @@ use crate::headless::{self, PassJson, PassResult, PassSpec, RecordCtx, Runner};
 use crate::registry::{AgentKind, Config, Profile};
 use crate::selector::Decision;
 use crate::sessions::{self, DecisionRecord, RunRecord, Status, Store, Usage};
+use crate::snapshot;
 use serde_json::Value;
 use std::path::Path;
 use std::sync::{Arc, Mutex};

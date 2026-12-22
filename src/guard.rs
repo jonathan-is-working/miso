@@ -5,7 +5,7 @@
 //! The tool calls handed in are the ones the stream did not report as failed: a denied write
 //! wrote nothing and names no file.
 
-use crate::chat::snapshot;
+use crate::snapshot;
 use std::path::{Path, PathBuf};
 
 /// What the guard found after a review pass.
