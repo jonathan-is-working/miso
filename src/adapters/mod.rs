@@ -185,6 +185,21 @@ pub fn profile_permission_warning(cfg: &Config, p: &Profile, level: &str) -> Opt
     }
 }
 
+/// The permission level of review passes: stricter than `read` where `read` is only a promise
+/// (claude runs plan mode, codex its read-only sandbox, agy plan mode). Miso also checks the
+/// working tree afterwards (`chat::review::enforce_read_only`).
+pub const REVIEW: &str = "review";
+
+/// Whether the profile can run a verified read-only review pass: the CLI agents always can; an
+/// ACP agent only when its `[[acp]]` entry maps `read` to a session mode.
+#[allow(dead_code)] // used by /review (E5)
+pub fn review_capable(cfg: &Config, p: &Profile) -> bool {
+    match p.agent {
+        AgentKind::Acp => p.acp.as_deref().and_then(|n| cfg.acp_agent(n)).is_some_and(|a| a.modes.contains_key("read")),
+        _ => true,
+    }
+}
+
 /// Permission levels, from the strictest to the loosest.
 pub const LEVELS: [&str; 4] = ["read", "edits", "auto", "all"];
 
@@ -246,6 +261,16 @@ pub fn permission_warning(kind: AgentKind, level: &str) -> Option<String> {
 /// A level the agent lacks runs as the nearest stricter one, else as the nearest looser one
 /// (`permission_warning` tells the user).
 pub fn headless_permission_args(kind: AgentKind, level: &str) -> Vec<String> {
+    if level == REVIEW {
+        // the strictest read-only mode of each agent (claude's `read` only means "your settings")
+        let v: &[&str] = match kind {
+            AgentKind::Claude => &["--permission-mode", "plan"],
+            AgentKind::Codex => &["-c", "sandbox_mode=\"read-only\""],
+            AgentKind::Antigravity => &["--mode=plan"],
+            AgentKind::Acp => &[],
+        };
+        return v.iter().map(|s| s.to_string()).collect();
+    }
     let level = match permission_fit(kind, level) {
         Fit::Native => level,
         Fit::Stricter(l) | Fit::Looser(l) => l,

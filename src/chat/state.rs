@@ -96,6 +96,11 @@ pub(super) struct Reply {
     /// This failed attempt was retried on another agent (a later entry holds the new attempt):
     /// the next agent is not handed it. Not saved.
     pub(super) superseded: bool,
+    /// A review pass: its text (the verdict JSON) is not shown as it streams, the formatted
+    /// verdict is. Not saved.
+    pub(super) review: bool,
+    /// The pass wrote files although it was read-only: they were put back. Not saved.
+    pub(super) wrote: bool,
 }
 
 impl Reply {
@@ -132,6 +137,8 @@ impl Reply {
             display: None,
             read_only: false,
             superseded: false,
+            review: false,
+            wrote: false,
         }
     }
     pub(super) fn text(&self) -> String {
@@ -238,6 +245,8 @@ pub(super) struct Job {
     /// Last line received from the agent (stdout or stderr), for the stall warning.
     pub(super) last_event: Instant,
     pub(super) stall_warned: bool,
+    /// Review pass: snapshot of the tree before it, to check that it wrote nothing.
+    pub(super) guard: Option<String>,
 }
 
 /// Silence after which a running agent is flagged (a warning only: nothing is stopped), and the

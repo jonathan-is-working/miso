@@ -15,6 +15,12 @@ pub(super) struct PassSpec {
     pub resume: Option<String>,
     /// Exchanges of the conversation handed over as an excerpt (shown in the reply).
     pub handed: usize,
+    /// A side pass: fresh session (`resume` must be None), never the holder, never resumed,
+    /// kept out of the conversation handed to other agents.
+    pub aside: bool,
+    /// Verified read-only (a review): the tree is snapshotted before the pass and checked after
+    /// it, whatever the agent was told; what it wrote is put back.
+    pub guard: bool,
 }
 
 impl Chat {
@@ -275,16 +281,36 @@ impl Chat {
             self.dirs_untold[kind as usize] = false;
         }
         self.undo_note = false;
-        let spec = PassSpec { entry, decision: d, prompt, images, read_only, permissions, resume: sess.map(|s| s.0), handed };
+        let spec =
+            PassSpec { entry, decision: d, prompt, images, read_only, permissions, resume: sess.map(|s| s.0), handed, aside, guard: false };
         self.launch_pass(spec, env);
     }
 
     /// Launch one agent pass for `spec.entry` (headless): the part of `start` that does not
     /// depend on the conversation, reusable for any pass (main, review, aside).
     pub(super) fn launch_pass(&mut self, spec: PassSpec, env: &Env) {
-        let PassSpec { entry, decision: d, prompt, images, read_only, permissions, resume, handed } = spec;
+        let PassSpec { entry, decision: d, prompt, images, read_only, permissions, resume, handed, aside, guard } = spec;
+        debug_assert!(!aside || resume.is_none(), "an aside pass never resumes a session");
         let mut prompt = prompt;
         let kind = d.profile.agent;
+        // a verified read-only pass: the tree as it is before the agent starts
+        let guard_snap = if guard {
+            match snapshot::take(&self.cwd(env)) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    if let Some(rep) = self.reply_mut(entry) {
+                        rep.aside = aside;
+                        rep.review = true;
+                        rep.error = Some(format!("review not started: cannot snapshot the files to check it stays read-only ({e})"));
+                        rep.end(State::Failed);
+                    }
+                    self.sync(entry);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         // images: codex and claude get the pictures, the others their paths
         let caps = adapters::for_profile(&env.cfg, &d.profile).capabilities();
         let acp = kind == AgentKind::Acp;
@@ -326,7 +352,7 @@ impl Chat {
         }
         // Claude's permission prompts come to miso (approval panel) instead of being denied
         let asked = ((caps.live_approvals && !caps.app_server && (self.approve_sock.is_some() || acp)) || app)
-            && !matches!(permissions.as_str(), "read" | "all");
+            && !matches!(permissions.as_str(), "read" | "all" | adapters::REVIEW);
         if asked && !acp {
             if let Some(sock) = &self.approve_sock {
                 profile.extra_args.extend(approve::claude_args(sock));
@@ -364,6 +390,8 @@ impl Chat {
         let mut acp_ctl = None;
         let spawned = if acp {
             let (tx, tx2, tx3, gen) = (self.tx.clone(), self.tx.clone(), self.tx.clone(), self.gen);
+            // an ACP review pass runs in the agent's `read` mode
+            let permissions = if permissions == adapters::REVIEW { "read".to_string() } else { permissions.clone() };
             let level_mode = adapters::acp_level_mode(&env.cfg, &d.profile, &permissions);
             crate::acp_client::spawn(
                 cmd,
@@ -376,7 +404,7 @@ impl Chat {
                     mode: profile.mode.clone(),
                     level_mode,
                     resume: resume.clone(),
-                    permissions: permissions.clone(),
+                    permissions,
                 },
                 crate::acp_client::Hooks {
                     out: Box::new(move |l| {
@@ -419,6 +447,8 @@ impl Chat {
         };
         let rep = self.reply_mut(entry).expect("turn");
         rep.handed = handed;
+        rep.aside = aside;
+        rep.review = guard;
         rep.asked = asked;
         rep.session = resume;
         rep.started = Instant::now();
@@ -474,6 +504,7 @@ impl Chat {
             acp_ctl,
             last_event: Instant::now(),
             stall_warned: false,
+            guard: guard_snap,
         }));
     }
 
@@ -630,7 +661,19 @@ impl Chat {
         let kind = job.kind;
         let tx = self.tx.clone();
         let work_cwd = self.cwd(env);
+        // a review pass must not leave anything behind: what it wrote is put back, now, before
+        // anything else runs on the tree
+        let guard_warning = job.guard.as_deref().map(|before| match super::review::enforce_read_only(&work_cwd, before) {
+            Ok(r) => (r.wrote(), r.warning(companion::short(kind))),
+            Err(e) => (false, Some(format!("⚠ could not check that {} left the files alone ({e})", companion::short(kind)))),
+        });
         let Some(rep) = self.reply_mut(entry) else { return };
+        if let Some((wrote, warning)) = guard_warning {
+            rep.wrote = wrote;
+            if let Some(w) = warning {
+                rep.parts.push(Part::Warn(w));
+            }
+        }
         rep.error = error.clone();
         rep.stderr = job.stderr.iter().rev().take(4).rev().cloned().collect();
         rep.streaming = false;

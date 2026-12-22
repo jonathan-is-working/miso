@@ -32,6 +32,7 @@ mod panels;
 mod pets;
 mod prompt;
 mod render;
+mod review;
 mod session;
 mod snapshot;
 mod state;
@@ -534,6 +535,17 @@ mod tests {
         assert_eq!(char_cursor(&s, 3), (2, 1));
         assert_eq!(truncate_w("abcdef", 4), "abc…");
         assert_eq!(adapters::headless_permission_args(AgentKind::Antigravity, "read"), ["--mode=plan"]);
+    }
+
+    #[test]
+    fn the_review_level_is_the_strictest_read_only_mode_of_each_agent() {
+        let r = adapters::REVIEW;
+        assert_eq!(adapters::headless_permission_args(AgentKind::Claude, r), ["--permission-mode", "plan"]);
+        assert!(adapters::headless_permission_args(AgentKind::Claude, "read").is_empty(), "claude's plain read is only your settings");
+        assert_eq!(adapters::headless_permission_args(AgentKind::Codex, r), ["-c", "sandbox_mode=\"read-only\""]);
+        assert_eq!(adapters::headless_permission_args(AgentKind::Antigravity, r), ["--mode=plan"]);
+        assert!(adapters::headless_permission_args(AgentKind::Acp, r).is_empty());
+        assert_eq!(codex_app::policy(r), ("read-only", "never"));
     }
 
     #[test]

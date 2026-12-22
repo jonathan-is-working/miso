@@ -86,7 +86,7 @@ fn input_items(text: &str, images: &[std::path::PathBuf]) -> Value {
 /// required by policy".) A `forbidden` rule stays forbidden.
 pub fn policy(level: &str) -> (&'static str, &'static str) {
     match level {
-        "read" => ("read-only", "never"),
+        "read" | crate::adapters::REVIEW => ("read-only", "never"),
         "all" => ("danger-full-access", "on-request"),
         _ => ("workspace-write", "on-request"),
     }
