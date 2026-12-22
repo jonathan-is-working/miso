@@ -99,6 +99,9 @@ pub(super) struct Reply {
     /// A review pass: its text (the verdict JSON) is not shown as it streams, the formatted
     /// verdict is. Not saved.
     pub(super) review: bool,
+    /// One line about a finished review ("review by claude: revise, 2 issues"): the only part
+    /// of it later agents are handed (saved).
+    pub(super) review_note: Option<String>,
     /// The pass wrote files although it was read-only: they were put back. Not saved.
     pub(super) wrote: bool,
 }
@@ -138,6 +141,7 @@ impl Reply {
             read_only: false,
             superseded: false,
             review: false,
+            review_note: None,
             wrote: false,
         }
     }

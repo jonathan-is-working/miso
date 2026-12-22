@@ -617,6 +617,7 @@ mod tests {
                 snap_v2: false,
                 undone: false,
                 aside: false,
+                review_note: None,
                 display: None,
             }],
             sessions: vec![],

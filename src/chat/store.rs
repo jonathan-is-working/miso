@@ -54,6 +54,9 @@ pub enum SavedEntry {
         undone: bool,
         #[serde(default)]
         aside: bool,
+        /// one line about a finished review, handed to later agents instead of its text
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        review_note: Option<String>,
         /// the message as typed (large pastes as markers), when it differs from `user`
         #[serde(default, skip_serializing_if = "Option::is_none")]
         display: Option<String>,
@@ -251,6 +254,7 @@ mod tests {
                     snap_v2: false,
                     undone: false,
                     aside: false,
+                    review_note: None,
                     display: None,
                 },
             ],

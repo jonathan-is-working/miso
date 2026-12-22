@@ -34,6 +34,7 @@ impl Chat {
                     snap_v2: reply.snap_v2,
                     undone: reply.undone,
                     aside: reply.aside,
+                    review_note: reply.review_note.clone(),
                     display: reply.display.clone(),
                 }),
                 _ => None,
@@ -163,6 +164,7 @@ impl Chat {
                     snap_v2,
                     undone,
                     aside,
+                    review_note,
                     display,
                 } => {
                     let mut r = Reply::new();
@@ -185,6 +187,7 @@ impl Chat {
                     r.snap_v2 = *snap_v2 || any_end_snap;
                     r.undone = *undone;
                     r.aside = *aside;
+                    r.review_note = review_note.clone();
                     r.display = display.clone();
                     let skill = skill.as_ref().map(|n| {
                         self.skills.iter().find(|s| &s.name == n).cloned().unwrap_or(Skill {

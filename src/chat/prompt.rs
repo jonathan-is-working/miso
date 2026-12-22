@@ -85,7 +85,14 @@ pub(super) fn handoff(entries: &[Entry], budget: usize) -> (String, usize) {
                 ));
             }
             Entry::Turn { user, skill, reply } => {
-                if matches!(reply.state, State::Routing | State::Running) || reply.aside || reply.superseded {
+                if matches!(reply.state, State::Routing | State::Running) || reply.superseded {
+                    continue;
+                }
+                if reply.aside {
+                    // a side pass stays out of the conversation; a finished review leaves a line
+                    if let Some(n) = &reply.review_note {
+                        blocks.push(format!("### Review\n{n}\n"));
+                    }
                     continue;
                 }
                 let who = reply.decision.as_ref().map(|d| format!("{} ({})", d.profile.id, d.profile.label())).unwrap_or("no agent".into());
@@ -375,6 +382,22 @@ mod tests {
         }
         r.end(State::Done);
         Entry::Turn { user: user.into(), skill: None, reply: r }
+    }
+
+    #[test]
+    fn a_side_pass_is_not_handed_over_except_a_review_note() {
+        let mut ask = turn("side question", "c", AgentKind::Claude, "SECRET ANSWER", &[]);
+        let mut review = turn("/review", "x", AgentKind::Codex, "{\"verdict\":\"revise\"} LONG TEXT", &[]);
+        if let (Entry::Turn { reply: a, .. }, Entry::Turn { reply: r, .. }) = (&mut ask, &mut review) {
+            a.aside = true;
+            r.aside = true;
+            r.review_note = Some("review by codex: revise, 2 issues".into());
+        }
+        let es = vec![turn("do it", "c", AgentKind::Claude, "Done.", &[]), ask, review];
+        let (x, n) = handoff(&es, 10_000);
+        assert_eq!(n, 2);
+        assert!(!x.contains("SECRET ANSWER") && !x.contains("LONG TEXT"), "{x}");
+        assert!(x.contains("### Review\nreview by codex: revise, 2 issues"), "{x}");
     }
 
     #[test]
