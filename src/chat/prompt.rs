@@ -322,6 +322,7 @@ mod tests {
             reason: "r".into(),
             selector_usage: None,
             selector_called: true,
+            review_worth: false,
         }
     }
 

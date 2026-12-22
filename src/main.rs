@@ -753,6 +753,7 @@ fn continuation(k: &registry::Profile) -> Decision {
         reason: "continuation of the previous message".into(),
         selector_usage: None,
         selector_called: false,
+        review_worth: false,
     }
 }
 

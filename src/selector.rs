@@ -56,6 +56,9 @@ pub struct Decision {
     pub selector_usage: Option<LlmUsage>,
     /// Whether the small LLM was actually called (even if its answer was rejected).
     pub selector_called: bool,
+    /// The selector found the answer worth a review pass (fusion tiers only; eco never sets it).
+    #[serde(default)]
+    pub review_worth: bool,
 }
 
 #[derive(Debug, Default)]
@@ -162,6 +165,7 @@ pub fn resolve_manual(cfg: &Config, choice: &ManualChoice, exe_available: &dyn F
         reason: "explicitly requested configuration".into(),
         selector_usage: None,
         selector_called: false,
+        review_worth: false,
     })
 }
 
@@ -189,6 +193,7 @@ pub fn select_auto(
             reason: "only admissible configuration".into(),
             selector_usage: None,
             selector_called: false,
+            review_worth: false,
         });
     }
     if let Some(d) = resolve_local(cfg, admissible, request, quota_left) {
@@ -202,6 +207,7 @@ pub fn select_auto(
                 source: Source::Fallback(why),
                 selector_usage: usage,
                 selector_called: false,
+                review_worth: false,
             }),
             None => Err(format!("{why}; and the reference configuration \"{}\" is not admissible", cfg.reference)),
         }
@@ -216,21 +222,21 @@ pub fn select_auto(
         Err(e) => return called(fallback(format!("selector failed ({e})"), None)),
     };
     called(match parse_reply(&reply.text, admissible) {
-        Ok((id, reason, effort)) => {
+        Ok(Parsed { id, reason, effort, .. }) => {
             let p = admissible.iter().find(|p| p.id == id).expect("validated id");
             let mut profile = (*p).clone();
             // the selector may tune the reasoning effort among those the model accepts
             if let Some(e) = effort.filter(|e| cfg.efforts.get(&p.id).is_some_and(|l| l.contains(e))) {
                 profile.effort = Some(e);
             }
-            Ok(Decision { profile, source: Source::Llm, reason, selector_usage: reply.usage, selector_called: true })
+            Ok(Decision { profile, source: Source::Llm, reason, selector_usage: reply.usage, selector_called: true, review_worth: false })
         }
         Err(why) => fallback(why, reply.usage),
     })
 }
 
 fn local(profile: &Profile, source: Source, reason: String) -> Decision {
-    Decision { profile: profile.clone(), source, reason, selector_usage: None, selector_called: false }
+    Decision { profile: profile.clone(), source, reason, selector_usage: None, selector_called: false, review_worth: false }
 }
 
 /// Deterministic stage between admissibility and the LLM: first matching rule whose profile is
@@ -279,10 +285,22 @@ struct SelectorOutput {
     reason: String,
     #[serde(default)]
     uncertain: bool,
+    /// Fusion tiers: the answer is worth a review pass.
+    #[serde(default)]
+    review_worth: bool,
+}
+
+/// A validated selector reply.
+#[derive(Debug, PartialEq)]
+pub struct Parsed {
+    pub id: String,
+    pub reason: String,
+    pub effort: Option<String>,
+    pub review_worth: bool,
 }
 
 /// Validate the selector's JSON. Err(explanation) → caller falls back.
-pub fn parse_reply(text: &str, admissible: &[&Profile]) -> Result<(String, String, Option<String>), String> {
+pub fn parse_reply(text: &str, admissible: &[&Profile]) -> Result<Parsed, String> {
     let start = text.find('{');
     let end = text.rfind('}');
     let json = match (start, end) {
@@ -298,7 +316,12 @@ pub fn parse_reply(text: &str, admissible: &[&Profile]) -> Result<(String, Strin
     }
     let reason = clean(&out.reason, 240);
     let effort = out.effort.map(|e| clean(&e, 20).to_lowercase()).filter(|e| !e.is_empty());
-    Ok((out.selected_config_id, if reason.is_empty() { "(no reason given)".into() } else { reason }, effort))
+    Ok(Parsed {
+        id: out.selected_config_id,
+        reason: if reason.is_empty() { "(no reason given)".into() } else { reason },
+        effort,
+        review_worth: out.review_worth,
+    })
 }
 
 /// Strip control characters and truncate text coming from the LLM before display.
@@ -666,6 +689,18 @@ model = "m2"
         c2.profiles.push(Profile { id: "a-def".into(), model: None, mode: None, ..c.profiles[1].clone() });
         let p = resolve_manual(&c2, &ManualChoice { agent: Some("acp:x".into()), ..Default::default() }, &all).unwrap().profile;
         assert_eq!(p.id, "a-def");
+    }
+
+    #[test]
+    fn review_worth_is_optional_and_defaults_to_false() {
+        let c = cfg();
+        let cands: Vec<&Profile> = c.profiles.iter().collect();
+        let id = &cands[0].id;
+        let base = format!("{{\"selected_config_id\":\"{id}\",\"reason\":\"r\",\"uncertain\":false");
+        assert!(!parse_reply(&format!("{base}}}"), &cands).unwrap().review_worth);
+        assert!(parse_reply(&format!("{base},\"review_worth\":true}}"), &cands).unwrap().review_worth);
+        assert!(!parse_reply(&format!("{base},\"review_worth\":false}}"), &cands).unwrap().review_worth);
+        assert!(parse_reply(&format!("{base},\"review_worth\":\"yes\"}}"), &cands).is_err());
     }
 
     #[test]
