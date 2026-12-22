@@ -363,7 +363,11 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
         Some(Cmd::Route { prompt }) => {
             let prompt = read_prompt(prompt)?;
             let cfg = load_cfg()?;
-            let (decision, _) = decide(&cfg, &cwd, &prompt, &ManualChoice::default(), true)?;
+            // the notes are printed here, minus the signals and the required class: the plan block below says them
+            let (decision, notes) = decide(&cfg, &cwd, &prompt, &ManualChoice::default(), false)?;
+            for n in notes.iter().filter(|n| !n.starts_with("signals:") && !n.starts_with("required class:")) {
+                eprintln!("{}", st.dim(&format!("  {n}")));
+            }
             print_decision(&st, &decision, supervisor::Show::Stdout);
             let tier = fusion::Tier::from_config(&cfg.routing);
             println!("  Tier: {}", tier.label());
