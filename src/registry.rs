@@ -277,6 +277,9 @@ pub struct Config {
     pub rules: Vec<Rule>,
     #[serde(default)]
     pub chat: ChatConfig,
+    /// `[routing]`: eco / fusion mode and the review tiers.
+    #[serde(default)]
+    pub routing: RoutingConfig,
     /// Reasoning efforts each profile's model accepts (filled from the native catalogue,
     /// not read from the file). Used by the selector to pick an effort.
     #[serde(skip)]
@@ -293,6 +296,63 @@ fn d_min_remaining() -> f64 {
 
 fn d_avoid_below() -> f64 {
     20.0
+}
+
+/// `[routing]`: `eco` keeps the quota-saving routing (one pass, cheapest capable
+/// configuration); `fusion` adds review passes according to `tier`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct RoutingConfig {
+    /// "fusion" | "eco"
+    pub mode: String,
+    /// "standard" | "high" | "max" (ignored in eco)
+    pub tier: String,
+    /// Written lines from which a review is considered.
+    pub review_min_lines: usize,
+    /// Review rounds at most per turn.
+    pub review_rounds: usize,
+    /// Absolute guard: passes per turn.
+    pub max_passes: usize,
+    /// Characters of diff handed to the reviewers.
+    pub review_diff_chars: usize,
+    /// Number of critics (other model families than the main).
+    pub critics: usize,
+    pub parallel_critics: bool,
+    /// Adaptive gating from the local statistics.
+    pub learn: bool,
+}
+
+impl Default for RoutingConfig {
+    fn default() -> Self {
+        RoutingConfig {
+            mode: "fusion".into(),
+            tier: "standard".into(),
+            review_min_lines: 20,
+            review_rounds: 1,
+            max_passes: 4,
+            review_diff_chars: 20000,
+            critics: 2,
+            parallel_critics: true,
+            learn: true,
+        }
+    }
+}
+
+impl RoutingConfig {
+    fn validate(&self) -> Result<(), String> {
+        if !matches!(self.mode.as_str(), "fusion" | "eco") {
+            return Err(format!("[routing] mode \"{}\": expected fusion | eco", self.mode));
+        }
+        if !matches!(self.tier.as_str(), "standard" | "high" | "max") {
+            return Err(format!("[routing] tier \"{}\": expected standard | high | max", self.tier));
+        }
+        for (name, v) in [("review_rounds", self.review_rounds), ("max_passes", self.max_passes), ("critics", self.critics)] {
+            if v == 0 {
+                return Err(format!("[routing] {name}: must be at least 1"));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// `[[rule]]`: a request containing any of `contains` (case-insensitive) goes to `profile`.
@@ -440,6 +500,7 @@ impl Config {
     }
 
     fn validate(&self) -> Result<(), String> {
+        self.routing.validate()?;
         if self.profiles.is_empty() {
             return Err("no [[profile]] defined".into());
         }
@@ -662,6 +723,22 @@ enabled = false
         assert!(a.admissible.iter().all(|p| p.agent != AgentKind::Claude));
         // with the real declarations no agent is looser, so nothing is lost
         assert!(filter_admissible(&c, &exe).excluded.iter().all(|(p, _)| !p.enabled));
+    }
+
+    #[test]
+    fn routing_defaults_and_validation() {
+        let c = Config::parse(SAMPLE).unwrap();
+        assert_eq!(c.routing, RoutingConfig::default());
+        assert_eq!((c.routing.mode.as_str(), c.routing.tier.as_str()), ("fusion", "standard"));
+        let eco = format!("{SAMPLE}\n[routing]\nmode = \"eco\"\nmax_passes = 2\n");
+        let c = Config::parse(&eco).unwrap();
+        assert_eq!((c.routing.mode.as_str(), c.routing.max_passes, c.routing.critics), ("eco", 2, 2));
+        let bad = format!("{SAMPLE}\n[routing]\nmode = \"turbo\"\n");
+        assert!(Config::parse(&bad).unwrap_err().contains("mode \"turbo\""));
+        let bad = format!("{SAMPLE}\n[routing]\ntier = \"ultra\"\n");
+        assert!(Config::parse(&bad).unwrap_err().contains("tier \"ultra\""));
+        let bad = format!("{SAMPLE}\n[routing]\nmax_passes = 0\n");
+        assert!(Config::parse(&bad).unwrap_err().contains("max_passes"));
     }
 
     #[test]

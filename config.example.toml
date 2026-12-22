@@ -26,6 +26,21 @@ avoid_below_pct = 20
 # contains = ["review", "relis"]
 # profile = "codex-high"
 
+# Routing mode. "eco" is the quota-saving routing: one pass, the cheapest capable
+# configuration. "fusion" (default) is meant to add review passes by tier; for now it routes
+# like eco. Override per run with --eco / --tier <standard|high|max|eco>, per session with
+# /eco, /tier or Ctrl-F.
+# [routing]
+# mode = "fusion"            # "fusion" | "eco"
+# tier = "standard"          # standard | high | max (ignored in eco)
+# review_min_lines = 20      # written lines from which a review is considered
+# review_rounds = 1          # review rounds at most per turn
+# max_passes = 4             # absolute guard: passes per turn
+# review_diff_chars = 20000  # diff characters handed to the reviewers
+# critics = 2                # critics from other model families than the main
+# parallel_critics = true
+# learn = true               # adaptive gating from the local statistics
+
 # Unified conversation (`miso`): agents run headless, nobody can answer their approval
 # prompts. This level says what they may do on their own:
 #   "read"  : read-only (claude: your settings; codex read-only; agy --mode=plan)
