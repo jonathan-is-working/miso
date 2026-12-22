@@ -30,6 +30,11 @@ pub struct Outcome {
     pub failure: Option<crate::fusion::failure::Failure>,
     /// The agent called a tool: it may have touched files.
     pub tools_seen: bool,
+    /// The agent's last message, whole (`summary` is a cut of it).
+    pub final_text: Option<String>,
+    /// The tool calls made, `(title, input)`: what a read-only guard reads to know which files an
+    /// agent says it wrote.
+    pub tools: Vec<(String, serde_json::Value)>,
 }
 
 pub struct Style {
@@ -64,6 +69,26 @@ impl Style {
     }
 }
 
+/// Where the agent's stream is shown: the terminal's stdout (the default), stderr (stdout is
+/// kept for a machine-readable result) or nowhere (a reviewer's verdict is read, not shown).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Show {
+    Stdout,
+    #[allow(dead_code)] // wired by J2
+    Stderr,
+    Silent,
+}
+
+macro_rules! say {
+    ($show:expr, $($a:tt)*) => {
+        match $show {
+            Show::Stdout => println!($($a)*),
+            Show::Stderr => eprintln!($($a)*),
+            Show::Silent => {}
+        }
+    };
+}
+
 enum Line {
     Out(String),
     Err(String),
@@ -71,6 +96,7 @@ enum Line {
 
 const GRACE: Duration = Duration::from_secs(5);
 
+/// Run the agent and supervise it; its stream is shown where `show` says.
 #[allow(clippy::too_many_arguments)]
 pub fn execute(
     adapter: &dyn Adapter,
@@ -81,6 +107,7 @@ pub fn execute(
     on_session: &mut dyn FnMut(&str),
     on_running: &mut dyn FnMut(),
     acp: Option<crate::acp_client::Params>,
+    show: Show,
 ) -> Outcome {
     let st = Style::detect();
     let start = Instant::now();
@@ -98,6 +125,8 @@ pub fn execute(
         limits: vec![],
         failure: None,
         tools_seen: false,
+        final_text: None,
+        tools: vec![],
     };
 
     let mut cmd = adapter.command(launch);
@@ -169,7 +198,7 @@ pub fn execute(
 
     let newline = |at: &mut bool| {
         if !*at {
-            println!();
+            say!(show,);
             *at = true;
         }
     };
@@ -182,10 +211,10 @@ pub fn execute(
                     let is_json = line.trim_start().starts_with('{');
                     if !is_json && !line.trim().is_empty() {
                         newline(&mut at_line_start);
-                        println!("{line}");
+                        say!(show, "{line}");
                     } else if verbose && is_json {
                         newline(&mut at_line_start);
-                        println!("{}", st.dim(&crate::adapters::short(&line, 200)));
+                        say!(show, "{}", st.dim(&crate::adapters::short(&line, 200)));
                     }
                 }
                 for ev in events {
@@ -203,46 +232,54 @@ pub fn execute(
                         }
                         Event::Text(t) => {
                             newline(&mut at_line_start);
-                            println!("{}", t.trim_end());
+                            say!(show, "{}", t.trim_end());
                             last_text = Some(t);
                         }
                         Event::TextDelta(d) => {
-                            print!("{d}");
-                            let _ = std::io::stdout().flush();
+                            match show {
+                                Show::Stdout => {
+                                    print!("{d}");
+                                    let _ = std::io::stdout().flush();
+                                }
+                                Show::Stderr => eprint!("{d}"),
+                                Show::Silent => {}
+                            }
                             at_line_start = d.ends_with('\n');
                             delta_buf.push_str(&d);
                         }
                         Event::Tool(t) => {
                             out.tools_seen = true;
+                            out.tools.push((t.clone(), serde_json::Value::Null));
                             newline(&mut at_line_start);
-                            println!("{}", st.dim(&format!("  ▸ {t}")));
+                            say!(show, "{}", st.dim(&format!("  ▸ {t}")));
                         }
                         Event::Warning(w) => {
                             newline(&mut at_line_start);
-                            println!("{}", st.yellow(&format!("  ! {w}")));
+                            say!(show, "{}", st.yellow(&format!("  ! {w}")));
                         }
-                        Event::ToolCall { title, .. } => {
+                        Event::ToolCall { title, input, .. } => {
                             out.tools_seen = true;
+                            out.tools.push((title.clone(), input));
                             newline(&mut at_line_start);
-                            println!("{}", st.dim(&format!("  ▸ {title}")));
+                            say!(show, "{}", st.dim(&format!("  ▸ {title}")));
                         }
                         Event::ToolResult { ok: false, output, .. } => {
                             out.tools_seen = true;
                             newline(&mut at_line_start);
                             let first = output.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed");
-                            println!("{}", st.yellow(&format!("    └ {}", crate::adapters::short(first, 200))));
+                            say!(show, "{}", st.yellow(&format!("    └ {}", crate::adapters::short(first, 200))));
                         }
                         Event::ToolResult { .. } => out.tools_seen = true,
                         Event::Plan(_) | Event::Context { .. } => {}
                         Event::Denials(n) => {
                             newline(&mut at_line_start);
                             let b = format!("{n} permission request(s) denied in headless mode");
-                            println!("{}", st.yellow(&format!("  ✗ {b}")));
+                            say!(show, "{}", st.yellow(&format!("  ✗ {b}")));
                             out.blockers.push(b);
                         }
                         Event::Blocked(b) => {
                             newline(&mut at_line_start);
-                            println!("{}", st.yellow(&format!("  ✗ {b}")));
+                            say!(show, "{}", st.yellow(&format!("  ✗ {b}")));
                             out.blockers.push(b);
                         }
                         Event::Usage { input_tokens, output_tokens, cost_usd } => {
@@ -320,7 +357,8 @@ pub fn execute(
     if last_text.is_none() && !delta_buf.trim().is_empty() {
         last_text = Some(delta_buf);
     }
-    out.summary = last_text.map(|t| crate::adapters::short(t.trim(), 300));
+    out.summary = last_text.as_ref().map(|t| crate::adapters::short(t.trim(), 300));
+    out.final_text = last_text.map(|t| t.trim().to_string());
 
     let stderr_hint = || {
         let tail: Vec<_> = stderr_tail.iter().rev().take(5).rev().cloned().collect();

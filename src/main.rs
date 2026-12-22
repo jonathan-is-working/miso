@@ -9,6 +9,7 @@ mod eco_parity;
 mod fusion;
 #[cfg(test)]
 mod fusion_route;
+mod headless;
 mod interactive;
 mod limits;
 mod proc;
@@ -327,57 +328,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             let prompt = read_prompt(prompt)?;
             let cfg = load_cfg()?;
             let manual = ManualChoice { profile, agent, model, effort };
-            let (decision, _) = decide(&cfg, &cwd, &prompt, &manual, true)?;
-            print_decision(&st, &decision);
-            let mut store = open_store()?;
-            let rec = DecisionRecord {
-                source: decision.source.clone(),
-                reason: decision.reason.clone(),
-                selector_usage: decision.selector_usage.clone(),
-                selector_called: decision.selector_called,
-            };
-            let task_id = store.create_task(&project, decision.profile.clone(), rec);
-            if let Some(t) = store.task_mut(&task_id) {
-                t.tier = Some(fusion::Tier::from_config(&cfg.routing).to_string());
-                t.pattern = Some("single".into());
-                t.kind = Some(fusion::signals::signals(&prompt, 0).kind.to_string());
-            }
-            store.save()?;
-            let (code, out) = launch(&cfg, store, &task_id, &prompt, None, verbose, &cwd)?;
-            // one automatic failover, only when the agent cannot have touched anything
-            let again = out.as_ref().and_then(|o| failover_run(o, manual.is_set()));
-            match again {
-                Some((failed, why)) => {
-                    let input = fusion::Input { exclude: vec![failed], ..Default::default() };
-                    let tier = fusion::Tier::from_config(&cfg.routing);
-                    match decide_with(&cfg, &cwd, &prompt, &manual, true, None, tier, &input) {
-                        Err(e) => {
-                            println!("{}", st.yellow(&format!("  ↻ {why}: no other agent to retry on ({e})")));
-                            Ok(code)
-                        }
-                        Ok((decision, _)) => {
-                            println!("{}", st.yellow(&format!("  ↻ {why}: retrying on {}", decision.profile.label())));
-                            print_decision(&st, &decision);
-                            let mut store = open_store()?;
-                            let rec = DecisionRecord {
-                                source: decision.source.clone(),
-                                reason: decision.reason.clone(),
-                                selector_usage: decision.selector_usage.clone(),
-                                selector_called: decision.selector_called,
-                            };
-                            let task_id = store.create_task(&project, decision.profile.clone(), rec);
-                            if let Some(t) = store.task_mut(&task_id) {
-                                t.tier = Some(tier.to_string());
-                                t.pattern = Some("single".into());
-                                t.kind = Some(fusion::signals::signals(&prompt, 0).kind.to_string());
-                            }
-                            store.save()?;
-                            launch(&cfg, store, &task_id, &prompt, None, verbose, &cwd).map(|r| r.0)
-                        }
-                    }
-                }
-                None => Ok(code),
-            }
+            run_task(&cfg, &cwd, &project, &st, &prompt, &manual, verbose, &open_store)
         }
         Some(Cmd::Continue { verbose, prompt }) => {
             let prompt = read_prompt(prompt)?;
@@ -396,13 +347,13 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
                 task.profile.label(),
                 st.dim(&format!("[{} · session {session} · no selector call]", task.profile.id))
             );
-            launch(&cfg, store, &task.id, &prompt, Some(session), verbose, &cwd).map(|r| r.0)
+            launch(&cfg, store, &task.id, &prompt, Some(session), verbose, &cwd, supervisor::Show::Stdout).map(|r| r.0)
         }
         Some(Cmd::Route { prompt }) => {
             let prompt = read_prompt(prompt)?;
             let cfg = load_cfg()?;
             let (decision, _) = decide(&cfg, &cwd, &prompt, &ManualChoice::default(), true)?;
-            print_decision(&st, &decision);
+            print_decision(&st, &decision, supervisor::Show::Stdout);
             println!("  Tier: {}", fusion::Tier::from_config(&cfg.routing).label());
             print_cooldowns(&st, &fusion::health::Health::load_default());
             if let Some(w) = adapters::profile_permission_warning(&cfg, &decision.profile, &cfg.chat.permissions) {
@@ -1141,18 +1092,212 @@ fn select(
     Ok((d, std::mem::take(notes)))
 }
 
-fn print_decision(st: &Style, d: &Decision) {
-    println!("{} {}  {}", st.bold("▶ Configuration:"), d.profile.label(), st.dim(&format!("[{}]", d.profile.id)));
-    println!("  Reason: {}", d.reason);
+fn print_decision(st: &Style, d: &Decision, show: supervisor::Show) {
+    emit(show, format!("{} {}  {}", st.bold("▶ Configuration:"), d.profile.label(), st.dim(&format!("[{}]", d.profile.id))));
+    emit(show, format!("  Reason: {}", d.reason));
     let src = d.source.describe();
-    println!("  Source: {}", if matches!(d.source, Source::Fallback(_)) { st.yellow(&src) } else { src });
+    emit(show, format!("  Source: {}", if matches!(d.source, Source::Fallback(_)) { st.yellow(&src) } else { src }));
     if let Some(u) = &d.selector_usage {
-        println!(
-            "  Selector: {} tokens in / {} out, {}",
-            u.input_tokens,
-            u.output_tokens,
-            u.cost_usd.map(|c| format!("{c:.5} USD")).unwrap_or("cost unknown".into())
+        emit(
+            show,
+            format!(
+                "  Selector: {} tokens in / {} out, {}",
+                u.input_tokens,
+                u.output_tokens,
+                u.cost_usd.map(|c| format!("{c:.5} USD")).unwrap_or("cost unknown".into())
+            ),
         );
+    }
+}
+
+/// `miso run`: route, run the agent (one automatic failover when it cannot have touched
+/// anything), then, at the fusion tiers high and max, review what it wrote.
+#[allow(clippy::too_many_arguments)]
+fn run_task(
+    cfg: &Config,
+    cwd: &Path,
+    project: &str,
+    st: &Style,
+    prompt: &str,
+    manual: &ManualChoice,
+    verbose: bool,
+    open_store: &dyn Fn() -> Result<Store, String>,
+) -> Result<ExitCode, String> {
+    use supervisor::Show;
+    let show = Show::Stdout;
+    let tier = fusion::Tier::from_config(&cfg.routing);
+    let reviewing = matches!(tier, fusion::Tier::High | fusion::Tier::Max);
+    let (decision, _) = decide(cfg, cwd, prompt, manual, true)?;
+    print_decision(st, &decision, show);
+    // the tree before the run: what it wrote is read from here
+    let in_git = chat::snapshot::root(cwd).is_some();
+    let start_snap = (reviewing && in_git).then(|| chat::snapshot::take(cwd).ok()).flatten();
+    let new_task = |decision: &Decision| -> Result<String, String> {
+        let mut store = open_store()?;
+        let rec = DecisionRecord {
+            source: decision.source.clone(),
+            reason: decision.reason.clone(),
+            selector_usage: decision.selector_usage.clone(),
+            selector_called: decision.selector_called,
+        };
+        let task_id = store.create_task(project, decision.profile.clone(), rec);
+        if let Some(t) = store.task_mut(&task_id) {
+            t.tier = Some(tier.to_string());
+            t.pattern = Some("single".into());
+            t.kind = Some(fusion::signals::signals(prompt, 0).kind.to_string());
+        }
+        store.save()?;
+        Ok(task_id)
+    };
+    let mut task_id = new_task(&decision)?;
+    let mut decision = decision;
+    let store = open_store()?;
+    let (code, out) = launch(cfg, store, &task_id, prompt, None, verbose, cwd, show)?;
+    let mut out = out.ok_or("the run left no outcome")?;
+    let mut code = code;
+    // one automatic failover, only when the agent cannot have touched anything
+    if let Some((failed, why)) = failover_run(&out, manual.is_set()) {
+        let input = fusion::Input { exclude: vec![failed], ..Default::default() };
+        match decide_with(cfg, cwd, prompt, manual, true, None, tier, &input) {
+            Err(e) => {
+                emit(show, st.yellow(&format!("  ↻ {why}: no other agent to retry on ({e})")));
+            }
+            Ok((again, _)) => {
+                emit(show, st.yellow(&format!("  ↻ {why}: retrying on {}", again.profile.label())));
+                print_decision(st, &again, show);
+                task_id = new_task(&again)?;
+                decision = again;
+                let store = open_store()?;
+                let (c, o) = launch(cfg, store, &task_id, prompt, None, verbose, cwd, show)?;
+                code = c;
+                out = o.ok_or("the run left no outcome")?;
+            }
+        }
+    }
+    if reviewing && matches!(out.status, Status::Finished | Status::Suspect) {
+        match start_snap {
+            Some(start) => {
+                if let Some(c) = review_run(cfg, cwd, project, tier, prompt, &decision, &task_id, &out, &start, verbose, show) {
+                    code = c;
+                }
+            }
+            None => eprintln!("{}", st.dim("  ◆ review skipped: not a git repository, nothing to read the change from")),
+        }
+    }
+    Ok(code)
+}
+
+/// The review of a run that finished at a fusion tier: read the change, choose the reviewers,
+/// drive the passes. The exit code when it differs from the main run's.
+#[allow(clippy::too_many_arguments)]
+fn review_run(
+    cfg: &Config,
+    cwd: &Path,
+    project: &str,
+    tier: fusion::Tier,
+    prompt: &str,
+    decision: &Decision,
+    task_id: &str,
+    out: &supervisor::Outcome,
+    start: &str,
+    verbose: bool,
+    show: supervisor::Show,
+) -> Option<ExitCode> {
+    let dim = |s: &str| eprintln!("{}", Style::detect().dim(s));
+    // the end of the main run, taken now (nothing else wrote since: the run is over)
+    let end = match chat::snapshot::take(cwd) {
+        Ok(e) => e,
+        Err(e) => {
+            dim(&format!("  ◆ review skipped: no snapshot of the result ({e})"));
+            return None;
+        }
+    };
+    let learned = if cfg.routing.learn { load_learned() } else { None };
+    let plan = match headless::plan_review(cfg, cwd, tier, prompt, decision, start, &end, learned.as_ref()) {
+        Ok(p) => p,
+        Err(e) => {
+            dim(&format!("  ◆ review skipped: {}", adapters::short(&e, 200)));
+            return None;
+        }
+    };
+    let roles_text = match plan.pattern {
+        fusion::Pattern::Cascade => format!(
+            " · judge {}, escalate {}",
+            plan.team.judge.as_ref().map_or("none", |p| p.id.as_str()),
+            plan.team.escalate.as_ref().map_or("none", |p| p.id.as_str())
+        ),
+        fusion::Pattern::Critique => {
+            format!(" · critics {}", plan.team.critics.iter().map(|p| p.id.as_str()).collect::<Vec<_>>().join(", "))
+        }
+        fusion::Pattern::Single => String::new(),
+    };
+    dim(&format!("  ◆ {} · {} — {}{roles_text}", tier.label(), plan.pattern, plan.reason));
+    if plan.pattern == fusion::Pattern::Single {
+        return None;
+    }
+    let chain_id = chat::store::new_id();
+    let (pattern, cid) = (plan.pattern.to_string(), chain_id.clone());
+    Store::annotate(&sessions::default_dir(), task_id, |t| {
+        t.pattern = Some(pattern);
+        t.chain_id = Some(cid);
+    });
+    let runner = headless::CliRunner {
+        cfg,
+        cwd,
+        project,
+        tier,
+        pattern: plan.pattern,
+        chain_id,
+        kind: fusion::signals::signals(prompt, 0).kind.to_string(),
+        draft_start: start.to_string(),
+        draft_end: end,
+        show,
+        verbose,
+        interrupted: interrupt_flag(),
+    };
+    let ctx = headless::Ctx {
+        task: prompt,
+        diff: &plan.diff,
+        stat: &plan.stat,
+        diff_chars: cfg.routing.review_diff_chars,
+        limits: fusion::orchestrator::Limits { max_passes: cfg.routing.max_passes, review_rounds: cfg.routing.review_rounds },
+        parallel_critics: cfg.routing.parallel_critics,
+        main_session: out.session.clone(),
+    };
+    let driven = headless::drive(plan.pattern, &plan.team, &decision.profile, &ctx, &runner);
+    for n in &driven.notes {
+        dim(&format!("  ◆ {n}"));
+    }
+    if driven.interrupted {
+        return Some(ExitCode::from(130));
+    }
+    None
+}
+
+/// The process-wide Ctrl-C flag (one handler: a failover or a review pass launches more runs).
+fn interrupt_flag() -> Arc<AtomicBool> {
+    static INTERRUPTED: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();
+    INTERRUPTED
+        .get_or_init(|| {
+            let flag = Arc::new(AtomicBool::new(false));
+            let f = flag.clone();
+            let _ = ctrlc::set_handler(move || {
+                if f.swap(true, Ordering::SeqCst) {
+                    // second Ctrl-C: leave immediately
+                    std::process::exit(130);
+                }
+            });
+            flag
+        })
+        .clone()
+}
+
+/// One line where `show` says (stdout, stderr or nowhere).
+fn emit(show: supervisor::Show, line: impl std::fmt::Display) {
+    match show {
+        supervisor::Show::Stdout => println!("{line}"),
+        supervisor::Show::Stderr => eprintln!("{line}"),
+        supervisor::Show::Silent => {}
     }
 }
 
@@ -1165,23 +1310,11 @@ fn launch(
     resume: Option<String>,
     verbose: bool,
     cwd: &Path,
+    show: supervisor::Show,
 ) -> Result<(ExitCode, Option<supervisor::Outcome>), String> {
     let st = Style::detect();
     // one handler for the process (a failover launches a second run): its flag is reset here
-    static INTERRUPTED: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();
-    let interrupted = INTERRUPTED
-        .get_or_init(|| {
-            let flag = Arc::new(AtomicBool::new(false));
-            let f = flag.clone();
-            let _ = ctrlc::set_handler(move || {
-                if f.swap(true, Ordering::SeqCst) {
-                    // second Ctrl-C: leave immediately
-                    std::process::exit(130);
-                }
-            });
-            flag
-        })
-        .clone();
+    let interrupted = interrupt_flag();
     interrupted.store(false, Ordering::SeqCst);
     let store = RefCell::new(store);
     let profile = store.borrow_mut().task_mut(task_id).ok_or("task not found")?.profile.clone();
@@ -1190,7 +1323,7 @@ fn launch(
     let acp = (profile.agent == AgentKind::Acp).then(|| {
         let level = cfg.chat.permissions.clone();
         if level == "all" {
-            println!("{}", st.dim("  (permissions = all: this ACP agent's permission requests are approved)"));
+            emit(show, st.dim("  (permissions = all: this ACP agent's permission requests are approved)"));
         }
         acp_client::Params {
             name: profile.acp.clone().unwrap_or_default(),
@@ -1227,8 +1360,8 @@ fn launch(
         }
         let _ = s.save();
     };
-    println!("{}", st.dim(&format!("── {} started ({kind}) ──", profile.agent_name())));
-    let out = supervisor::execute(adapter.as_ref(), &launch, cwd, verbose, &interrupted, &mut on_session, &mut on_running, acp);
+    emit(show, st.dim(&format!("── {} started ({kind}) ──", profile.agent_name())));
+    let out = supervisor::execute(adapter.as_ref(), &launch, cwd, verbose, &interrupted, &mut on_session, &mut on_running, acp, show);
 
     let mut s = store.into_inner();
     let t = s.task_mut(task_id).ok_or("task not found")?;
@@ -1261,27 +1394,30 @@ fn launch(
         out.exit_code.map(|c| c.to_string()).unwrap_or("—".into()),
         out.duration_ms as f64 / 1000.0
     );
-    println!(
-        "{}",
+    emit(
+        show,
         match out.status {
             Status::Finished => st.green(&head),
             Status::Interrupted | Status::Suspect => st.yellow(&head),
             _ => st.red(&head),
-        }
+        },
     );
-    println!("   {}", st.dim("End of the process only: this does not certify that the task was done correctly."));
+    emit(show, format!("   {}", st.dim("End of the process only: this does not certify that the task was done correctly.")));
     if let Some(e) = &out.error {
-        println!("   {}", st.yellow(&format!("Detail: {e}")));
+        emit(show, format!("   {}", st.yellow(&format!("Detail: {e}"))));
     }
-    println!("   Usage: {}", out.usage.describe());
+    emit(show, format!("   Usage: {}", out.usage.describe()));
     match &session {
         Some(id) => {
-            println!("   Session: {id}  →  miso continue \"…\"");
+            emit(show, format!("   Session: {id}  →  miso continue \"…\""));
             if !out.blockers.is_empty() || out.status == Status::Interrupted {
-                println!("   {}", st.yellow(&format!("Interactive follow-up possible: {}", adapter.interactive_resume_hint(&exe, id))));
+                emit(
+                    show,
+                    format!("   {}", st.yellow(&format!("Interactive follow-up possible: {}", adapter.interactive_resume_hint(&exe, id)))),
+                );
             }
         }
-        None => println!("   Session: no native session received — `miso continue` will not be possible"),
+        None => emit(show, "   Session: no native session received — `miso continue` will not be possible"),
     }
     let code = match out.status {
         Status::Finished | Status::Suspect => ExitCode::SUCCESS,
@@ -1678,6 +1814,8 @@ mod decide_tests {
             limits: vec![],
             failure: Some(Failure { kind, reset_at: None, detail: String::new() }),
             tools_seen: tools,
+            final_text: None,
+            tools: vec![],
         };
         assert_eq!(failover_run(&out(FailKind::RateLimit, false), false).map(|r| r.0), Some(AgentKind::Codex));
         assert!(failover_run(&out(FailKind::Crash, false), false).is_some());

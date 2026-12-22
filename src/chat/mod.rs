@@ -36,7 +36,7 @@ mod prompt;
 mod render;
 mod review;
 mod session;
-mod snapshot;
+pub(crate) mod snapshot;
 mod state;
 pub mod store;
 mod turn;
