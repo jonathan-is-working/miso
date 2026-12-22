@@ -467,7 +467,7 @@ pub(super) struct Chat {
     pub(super) term_h: u16,
     /// Ctrl-R: reverse search in the history.
     pub(super) search: Option<Search>,
-    /// Prompt commands (`.sr/commands`, `~/.config/miso/commands`, `~/.codex/prompts`).
+    /// Prompt commands (`.miso/commands`, `.sr/commands`, `~/.config/miso/commands`, `~/.codex/prompts`).
     pub(super) commands: Vec<extras::PromptCommand>,
     /// How the next message is routed and run (`/review`, `/ask`).
     pub(super) oneshot: Option<OneShot>,

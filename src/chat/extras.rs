@@ -1,5 +1,5 @@
 //! Small features of the conversation that do not depend on its state: the input history kept
-//! across runs, prompt commands (`.sr/commands/*.md`), Markdown export, desktop notifications,
+//! across runs, prompt commands (`.miso/commands/*.md`, formerly `.sr/commands`), Markdown export, desktop notifications,
 //! pasted images and trusted folders.
 
 use serde::{Deserialize, Serialize};
@@ -90,12 +90,12 @@ impl PromptCommand {
     }
 }
 
-/// `.sr/commands/*.md` of the project, `~/.config/miso/commands/*.md` and Codex's
+/// `.miso/commands/*.md` then `.sr/commands/*.md` (former name) of the project, `~/.config/miso/commands/*.md` and Codex's
 /// `~/.codex/prompts/*.md` (plain prompts, usable by any agent). Front matter `description:`.
 pub fn discover_commands(root: &Path) -> Vec<PromptCommand> {
     let cfg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config"));
     let mut out: Vec<PromptCommand> = vec![];
-    for dir in [root.join(".sr/commands"), cfg.join("miso/commands"), home().join(".codex/prompts")] {
+    for dir in [root.join(".miso/commands"), root.join(".sr/commands"), cfg.join("miso/commands"), home().join(".codex/prompts")] {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "md")).collect();
         files.sort();

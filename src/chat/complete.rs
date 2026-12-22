@@ -77,7 +77,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "state",
         args: "[clear]",
-        help: "the task state the agents keep (.sr/state/<conversation>.md), handed first to an agent taking over",
+        help: "the task state the agents keep (<work_dir>/state/<conversation>.md, .miso by default), handed first to an agent taking over",
     },
     Command {
         name: "tools",

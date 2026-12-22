@@ -1,8 +1,17 @@
 use super::*;
 
 /// Create the hidden working folder (ignored by git through its own `.gitignore`).
+/// The work folder under `cwd`. With the default name (`.miso`), a project that has the former
+/// `.sr` folder and no `.miso` keeps using `.sr`.
+pub(super) fn work_dir_path(cwd: &std::path::Path, rel: &str) -> PathBuf {
+    if rel == crate::registry::DEFAULT_WORK_DIR && !cwd.join(rel).exists() && cwd.join(".sr").is_dir() {
+        return cwd.join(".sr");
+    }
+    cwd.join(rel)
+}
+
 pub(super) fn ensure_work_dir(cwd: &std::path::Path, rel: &str) -> PathBuf {
-    let d = cwd.join(rel);
+    let d = work_dir_path(cwd, rel);
     let _ = std::fs::create_dir_all(&d);
     let gi = d.join(".gitignore");
     if !gi.exists() {
@@ -466,8 +475,19 @@ mod tests {
     #[test]
     fn work_dir_note_and_placement() {
         let tmp = std::env::temp_dir().join(format!("sr-wd-{}", std::process::id()));
-        let d = ensure_work_dir(&tmp, ".sr");
+        let d = ensure_work_dir(&tmp, ".miso");
+        assert_eq!(d, tmp.join(".miso"));
         assert_eq!(std::fs::read_to_string(d.join(".gitignore")).unwrap().lines().last(), Some("*"));
+        let _ = std::fs::remove_dir_all(&tmp);
+        // a project with the former `.sr` folder and no `.miso` keeps it
+        std::fs::create_dir_all(tmp.join(".sr")).unwrap();
+        assert_eq!(ensure_work_dir(&tmp, ".miso"), tmp.join(".sr"));
+        assert!(!tmp.join(".miso").exists());
+        // an explicit other name is respected
+        assert_eq!(ensure_work_dir(&tmp, ".work"), tmp.join(".work"));
+        // once `.miso` exists, it wins
+        std::fs::create_dir_all(tmp.join(".miso")).unwrap();
+        assert_eq!(ensure_work_dir(&tmp, ".miso"), tmp.join(".miso"));
         let _ = std::fs::remove_dir_all(&tmp);
         assert_eq!(with_note("/sr-echo go\n\nctx", "N", true), "/sr-echo go\n\nN\n\nctx");
         assert_eq!(with_note("/sr-echo", "N", true), "/sr-echo\n\nN");
