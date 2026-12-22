@@ -1,3 +1,4 @@
+use super::fusionrun::why_lines;
 use super::*;
 
 impl Chat {
@@ -549,42 +550,31 @@ impl Chat {
                 self.info(l);
             }
             "why" => {
-                let last = self.entries.iter().rev().find_map(|e| match e {
+                // the last routed message of the main conversation (not a pass of a review)
+                let main = self.entries.iter().rposition(|e| {
+                    matches!(e, Entry::Turn { reply, .. } if reply.decision.is_some() && matches!(reply.role, None | Some(crate::fusion::Role::Main)))
+                });
+                match main.and_then(|i| match &self.entries[i] {
                     Entry::Turn { reply, .. } => Some(reply),
                     _ => None,
-                });
-                match last.and_then(|r| r.decision.as_ref().map(|d| (d, r))) {
+                }) {
                     None => self.info(vec![Line::styled("  no routed message yet", dim())]),
-                    Some((d, r)) => {
-                        let mut l = vec![kv("profile", &format!("{} ({})", d.profile.id, d.profile.label())), kv("origin", &d.source.describe())];
-                        l.extend(wrap_line(&format!("  reason       {}", d.reason), w, dim()));
-                        for n in &r.notes {
-                            l.extend(wrap_line(&format!("  ·            {n}"), w, dim()));
-                        }
-                        if r.handed > 0 {
-                            l.push(kv("context", &format!("{} exchange(s) handed over", r.handed)));
-                        }
-                        // the review of the last turn that was read for one: pattern, reason, reviewers
-                        let fusion = self.entries.iter().rev().find_map(|e| match e {
-                            Entry::Turn { reply, .. } => reply.fusion_note.clone(),
-                            _ => None,
-                        });
-                        if let Some(f) = fusion {
-                            l.extend(wrap_line(&format!("  review       {f}"), w, dim()));
-                        }
-                        let passes: Vec<String> = self
+                    Some(r) => {
+                        let passes: Vec<&Reply> = self
                             .entries
                             .iter()
                             .filter_map(|e| match e {
-                                Entry::Turn { user, reply, .. } if reply.chain_id.is_some() && (user.starts_with('◇') || user.starts_with('◆')) => {
-                                    Some(user.clone())
+                                Entry::Turn { reply, .. }
+                                    if r.chain_id.is_some()
+                                        && reply.chain_id == r.chain_id
+                                        && !matches!(reply.role, None | Some(crate::fusion::Role::Main)) =>
+                                {
+                                    Some(reply)
                                 }
                                 _ => None,
                             })
                             .collect();
-                        if !passes.is_empty() {
-                            l.extend(wrap_line(&format!("  passes       {}", adapters::short(&passes.join(" · "), 300)), w, dim()));
-                        }
+                        let l = why_lines(r, self.tier, &passes, w);
                         self.info(l);
                     }
                 }

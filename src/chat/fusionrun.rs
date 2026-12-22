@@ -144,6 +144,63 @@ pub(super) fn render_reviewer(r: &Reply, open: bool) -> Vec<Line<'static>> {
     out
 }
 
+/// `/why`: how the last message was routed (tier, signals, class, notes, switch cost) and, when
+/// a fusion tier read it, the plan, each pass with its verdict, time and cost, and the outcome.
+/// What the routing recorded is shown as it was; nothing is recomputed.
+pub(super) fn why_lines(main: &Reply, tier_now: Tier, passes: &[&Reply], w: usize) -> Vec<Line<'static>> {
+    let Some(d) = main.decision.as_ref() else { return vec![] };
+    let row = |k: &str, v: &str| prefixed(v, &format!("  {k:<12} "), w, dim());
+    let mut l = vec![kv("profile", &format!("{} ({})", d.profile.id, d.profile.label())), kv("origin", &d.source.describe())];
+    l.extend(row("reason", &d.reason));
+    // the tier the turn was routed under is in the plan note ("fusion·high · ..."); else today's
+    let tier = main
+        .fusion_note
+        .as_deref()
+        .and_then(|n| n.strip_prefix("fusion·"))
+        .and_then(|n| n.split([' ', '·']).next())
+        .map(|t| t.to_string())
+        .unwrap_or_else(|| format!("{tier_now} (now)"));
+    l.extend(row("tier", &tier));
+    // what the routing recorded, by kind
+    let mut other = vec![];
+    for n in &main.notes {
+        match n {
+            n if n.starts_with("signals: ") => l.extend(row("signals", &n["signals: ".len()..])),
+            n if n.starts_with("required class: ") => l.extend(row("needs class", &n["required class: ".len()..])),
+            n if n.starts_with("learned: ") => l.extend(row("learned", &n["learned: ".len()..])),
+            n if n.starts_with("switch cost: ") => l.extend(row("switch cost", &n["switch cost: ".len()..])),
+            n if n.contains("cooling down") => l.extend(row("cooldown", n)),
+            n => other.push(n.clone()),
+        }
+    }
+    for n in other {
+        l.extend(row("routing", &n));
+    }
+    if main.handed > 0 {
+        l.push(kv("context", &format!("{} exchange(s) handed over", main.handed)));
+    }
+    if let Some(plan) = &main.fusion_note {
+        l.extend(row("plan", plan));
+    }
+    for p in passes {
+        l.extend(row("pass", &pass_line(p)));
+        // the issues of a verdict, as they were shown
+        for extra in p.verdict_lines.iter().skip(1) {
+            l.extend(prefixed(extra.trim_start(), "               ", w, dim()));
+        }
+    }
+    if let Some(s) = &main.fusion_summary {
+        l.extend(row("outcome", s.trim_start_matches("◆ ")));
+    }
+    if !passes.is_empty() {
+        let cost: Vec<f64> = passes.iter().filter_map(|p| p.usage.cost_usd).collect();
+        let time: Duration = passes.iter().filter_map(|p| p.elapsed).sum();
+        let extra = if cost.is_empty() { String::new() } else { format!(" · ${:.3}", cost.iter().sum::<f64>()) };
+        l.push(kv("extra", &format!("{} pass{} · {}{extra}", passes.len(), if passes.len() == 1 { "" } else { "es" }, secs(time))));
+    }
+    l
+}
+
 fn pass_color(r: &Reply) -> ratatui::style::Color {
     match (r.state, r.verdict.as_ref().map(|v| v.0.as_str())) {
         (State::Done, Some("accept")) => th::ok(),
@@ -847,6 +904,48 @@ mod tests {
         r.verdict = Some((verdict.into(), n));
         r.verdict_lines = vec![format!("◆ judge x: {verdict}"), "  high     a.rs:3 — bug".into()];
         r
+    }
+
+    #[test]
+    fn why_lists_the_notes_by_kind_the_plan_and_each_pass() {
+        let text = |ls: Vec<Line>| {
+            ls.iter().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect::<String>()).collect::<Vec<_>>().join("\n")
+        };
+        let mut main = judged("accept", 0);
+        main.role = None;
+        main.notes = vec![
+            "signals: kind bugfix, scope multi".into(),
+            "required class: balanced".into(),
+            "agy cooling down for 4 min (crash)".into(),
+            "learned: codex-mini failed in 40% of its last 10 runs; codex of the same class takes its place".into(),
+            "switch cost: ~4200 characters handed over".into(),
+            "excluded: x — not installed".into(),
+        ];
+        main.fusion_note = Some("fusion·high · cascade — 25 lines written · judge a, escalate b".into());
+        main.fusion_summary = Some("◆ fusion·high · cascade · m → judge a ✓ accept".into());
+        let pass = judged("revise", 1);
+        let t = text(why_lines(&main, Tier::Standard, &[&pass], 100));
+        for want in [
+            "tier         high",
+            "signals      kind bugfix",
+            "needs class  balanced",
+            "cooldown     agy cooling down",
+            "learned      codex-mini failed",
+            "switch cost  ~4200",
+            "routing      excluded: x",
+            "plan         fusion·high · cascade",
+            "pass         ◇ judge",
+            "revise · 1 issue · 4 s · $0.012",
+            "high     a.rs:3 — bug",
+            "outcome      fusion·high · cascade · m → judge a ✓ accept",
+            "extra        1 pass · 4 s · $0.012",
+        ] {
+            assert!(t.contains(want), "missing {want:?} in:\n{t}");
+        }
+        // a turn nobody reviewed: today's tier, no pass
+        let plain = judged("accept", 0);
+        let t = text(why_lines(&Reply { role: None, ..plain }, Tier::Eco, &[], 100));
+        assert!(t.contains("tier         eco (now)") && !t.contains("pass "), "{t}");
     }
 
     #[test]
