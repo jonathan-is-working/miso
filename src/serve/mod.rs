@@ -696,6 +696,8 @@ fn thread_list(sh: &Shared, p: &Value) -> Value {
             None => all.push(t.stored(id)),
         }
     }
+    // scratch folders (agents' work areas, smoke runs) are never listed, unless the client is in one
+    history::hide_temp(&mut all, &sh.cwd);
     all.sort_by(|a, b| b.updated.cmp(&a.updated).then(b.id.cmp(&a.id)));
     let limit = p["limit"].as_u64().unwrap_or(50) as usize;
     let (page, next) = history::page(&all, &cwds, p["searchTerm"].as_str(), p["cursor"].as_str(), limit);

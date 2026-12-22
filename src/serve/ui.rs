@@ -22,14 +22,16 @@ pub fn codex_bin() -> String {
 const TOKEN_ENV: &str = "MISO_UI_TOKEN";
 
 /// The command line of the client: `codex --remote ws://addr <extra...>`.
-pub fn client_command(bin: &str, addr: std::net::SocketAddr, home: &Path, token: &str, extra: &[String]) -> Command {
+///
+/// The folder is given (`--cd`) because the resume picker of a remote server lists every thread
+/// unless the client knows its own folder.
+pub fn client_command(bin: &str, addr: std::net::SocketAddr, home: &Path, token: &str, cwd: &Path, extra: &[String]) -> Command {
     let mut c = Command::new(bin);
-    c.arg("--remote")
-        .arg(format!("ws://{addr}"))
-        .args(["--remote-auth-token-env", TOKEN_ENV])
-        .args(extra)
-        .env("CODEX_HOME", home)
-        .env(TOKEN_ENV, token);
+    c.arg("--remote").arg(format!("ws://{addr}")).args(["--remote-auth-token-env", TOKEN_ENV]);
+    if !extra.iter().any(|a| a == "--cd" || a == "-C" || a.starts_with("--cd=")) {
+        c.arg("--cd").arg(cwd);
+    }
+    c.args(extra).env("CODEX_HOME", home).env(TOKEN_ENV, token);
     c
 }
 
@@ -94,7 +96,7 @@ pub fn run(cfg: Config, cwd: PathBuf, extra: &[String]) -> Result<ExitCode, Stri
         super::shutdown(&sh);
         std::process::exit(130);
     });
-    let mut cmd = client_command(&codex_bin(), server.addr, &home, &token, extra);
+    let mut cmd = client_command(&codex_bin(), server.addr, &home, &token, &cwd, extra);
     cmd.current_dir(&cwd);
     let status = cmd.status().map_err(|e| format!("cannot start `{}`: {e} (set MISO_CODEX_BIN)", codex_bin()));
     server.stop();
@@ -142,9 +144,10 @@ mod tests {
 
     #[test]
     fn the_client_gets_the_remote_address_and_an_isolated_home() {
-        let c = client_command("codex", "127.0.0.1:4242".parse().unwrap(), Path::new("/h"), "tok", &["-m".into(), "x".into()]);
+        let c =
+            client_command("codex", "127.0.0.1:4242".parse().unwrap(), Path::new("/h"), "tok", Path::new("/w"), &["-m".into(), "x".into()]);
         let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().to_string()).collect();
-        assert_eq!(args, ["--remote", "ws://127.0.0.1:4242", "--remote-auth-token-env", "MISO_UI_TOKEN", "-m", "x"]);
+        assert_eq!(args, ["--remote", "ws://127.0.0.1:4242", "--remote-auth-token-env", "MISO_UI_TOKEN", "--cd", "/w", "-m", "x"]);
         let tok = c.get_envs().find(|(k, _)| *k == "MISO_UI_TOKEN").and_then(|(_, v)| v).unwrap();
         assert_eq!(tok, "tok");
         let home = c.get_envs().find(|(k, _)| *k == "CODEX_HOME").and_then(|(_, v)| v).unwrap();

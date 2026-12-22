@@ -71,6 +71,19 @@ pub fn user_text(turn: &Value) -> Option<String> {
     Some(text.join("\n")).filter(|t| !t.trim().is_empty())
 }
 
+/// Whether a folder is a scratch one (the system temporary folder, `/tmp`, `/var/tmp`).
+pub fn is_temp(cwd: &str) -> bool {
+    let p = Path::new(cwd);
+    p.starts_with(std::env::temp_dir()) || p.starts_with("/tmp") || p.starts_with("/var/tmp")
+}
+
+/// Drops the threads of scratch folders, unless the server itself runs in one.
+pub fn hide_temp(all: &mut Vec<Stored>, server_cwd: &Path) {
+    if !is_temp(&server_cwd.display().to_string()) {
+        all.retain(|t| !is_temp(&t.cwd));
+    }
+}
+
 /// A page of threads: filtered by folder and search term, `limit` per page, the cursor being
 /// the offset of the next one.
 pub fn page(all: &[Stored], cwds: &[String], search: Option<&str>, cursor: Option<&str>, limit: usize) -> (Vec<Stored>, Option<String>) {
@@ -121,6 +134,19 @@ mod tests {
         assert!(load(&d, "../etc").is_none());
         assert!(save(&d, &thread("a/b", "/x", 1, "x")).is_err());
         assert_eq!(user_text(&a.turns[0]).as_deref(), Some("first"));
+    }
+
+    #[test]
+    fn scratch_folders_are_hidden_unless_the_server_runs_in_one() {
+        let mk = || {
+            vec![thread("a", "/home/me/proj", 1, "x"), thread("b", "/tmp/claude-1000/s/work", 2, "y"), thread("c", "/var/tmp/z", 3, "z")]
+        };
+        let mut v = mk();
+        hide_temp(&mut v, Path::new("/home/me/proj"));
+        assert_eq!(v.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a"]);
+        let mut v = mk();
+        hide_temp(&mut v, Path::new("/tmp/claude-1000/s/work"));
+        assert_eq!(v.len(), 3);
     }
 
     #[test]
