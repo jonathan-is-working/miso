@@ -47,7 +47,7 @@ review_min_lines = 20      # written lines from which a review is considered
 review_rounds = 1          # review rounds at most per turn
 max_passes = 4             # absolute guard: passes per turn; must be >= critics + 2
 review_diff_chars = 20000  # diff characters handed to the reviewers (else a --stat summary)
-critics = 2                # critics from other model families than the main
+critics = 2                # critics from other model families than the main (tiers below override it)
 parallel_critics = true    # run the critics at the same time (they are read-only)
 # `miso run` reviews at tier high/max only with --tier on the command line; true: also when the
 # tier comes from this file.
@@ -55,6 +55,20 @@ headless_review = false
 # Adaptive gating from the local history (last 30 days, at least 10 samples): skip a review a
 # judge nearly always accepts, rank down a profile that often fails. Fusion only; see `miso stats`.
 learn = true
+# A decision table of your own (class and review rules, see src/fusion/table.toml in the
+# sources) replaces the embedded one. Without this line, ~/.config/miso/fusion-table.toml is read
+# when it exists. A broken table is a startup error naming the file and the rule.
+# table = "~/.config/miso/fusion-table.toml"
+
+# Limits per tier. When a field is left out, the flat value above applies if you changed it,
+# else the tier's own default: high 2 critics in 4 passes, max 3 critics in 5 passes (a family
+# each, then another model of a non-main family). max_passes must be >= critics + 2.
+# [routing.high]
+# critics = 2
+# max_passes = 4
+# [routing.max]
+# critics = 3
+# max_passes = 5
 
 # Unified conversation (`miso`): agents run headless, nobody can answer their approval
 # prompts. This level says what they may do on their own:
