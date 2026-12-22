@@ -145,6 +145,116 @@ pub fn restore_turn(cwd: &Path, before: &str, end: &str, all: bool) -> Result<Un
     Ok(Undone { files, kept })
 }
 
+/// End-of-turn snapshot being taken in the background. `/undo` waits on it (bounded) instead
+/// of falling back to a full restore that would revert what the user edited since.
+#[derive(Clone, Default)]
+pub struct EndSlot(std::sync::Arc<(std::sync::Mutex<Option<Option<String>>>, std::sync::Condvar)>);
+
+impl std::fmt::Debug for EndSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EndSlot")
+    }
+}
+
+impl EndSlot {
+    fn set(&self, v: Option<String>) {
+        if let Ok(mut g) = self.0 .0.lock() {
+            *g = Some(v);
+            self.0 .1.notify_all();
+        }
+    }
+
+    /// `Some(result)` once the snapshot is done (`Some(None)`: it failed), `None` on timeout.
+    pub fn wait(&self, d: std::time::Duration) -> Option<Option<String>> {
+        let g = self.0 .0.lock().ok()?;
+        let (g, _) = self.0 .1.wait_timeout_while(g, d, |v| v.is_none()).ok()?;
+        g.clone()
+    }
+}
+
+/// The end-of-turn snapshot, taken now on the calling thread. Future multi-pass code calls
+/// this (or waits on the slot) before chaining another pass, so the turn's diff is fixed.
+pub fn take_end(cwd: &Path) -> Option<String> {
+    take(cwd).ok()
+}
+
+/// Take the end-of-turn snapshot in a thread; `done` is called with the result once it is
+/// stored in the returned slot.
+pub fn spawn_end(cwd: PathBuf, done: impl FnOnce(Option<String>) + Send + 'static) -> EndSlot {
+    let slot = EndSlot::default();
+    let s = slot.clone();
+    std::thread::spawn(move || {
+        let end = take_end(&cwd);
+        s.set(end.clone());
+        done(end);
+    });
+    slot
+}
+
+/// What `/undo` must do for a turn, given what is known of its end-of-turn snapshot.
+#[derive(Debug, PartialEq)]
+pub enum UndoPlan {
+    /// Put back only the turn's own changes (`restore_turn`).
+    Turn(String),
+    /// No end snapshot exists (conversation from an older version): put the whole tree back.
+    Full,
+    /// The end snapshot is still being taken or failed: do nothing, tell the user why.
+    Refuse(&'static str),
+}
+
+pub fn plan_undo(snap_end: Option<&str>, pending: Option<&EndSlot>, all: bool, wait: std::time::Duration) -> UndoPlan {
+    if let Some(e) = snap_end {
+        return UndoPlan::Turn(e.to_string());
+    }
+    let Some(slot) = pending else { return UndoPlan::Full };
+    match slot.wait(wait) {
+        Some(Some(e)) => UndoPlan::Turn(e),
+        Some(None) if all => UndoPlan::Full,
+        Some(None) => {
+            UndoPlan::Refuse("the end-of-turn snapshot failed; /undo all puts the whole tree back (it also reverts your own edits)")
+        }
+        None => UndoPlan::Refuse("the end-of-turn snapshot is still being taken; try again in a moment"),
+    }
+}
+
+/// What `/redo` did.
+pub struct Redone {
+    /// Files put back to their state before the `/undo`.
+    pub files: Vec<(char, String)>,
+    /// Files the undo changed but that were edited since: left alone.
+    pub kept: Vec<String>,
+}
+
+/// Cancel an undo: `before_undo` is the working tree just before it, `undo_end` the tree just
+/// after it. Only the files the undo changed are put back, and a file edited since the undo
+/// (it differs from `undo_end` now) is kept.
+pub fn redo(cwd: &Path, undo_end: &str, before_undo: &str) -> Result<Redone, String> {
+    let root = root(cwd).ok_or("not a git repository")?;
+    let (u, b) = (format!("{undo_end}^{{tree}}"), format!("{before_undo}^{{tree}}"));
+    let undone = name_status(&root, &u, &b)?;
+    let now = tree(&root)?;
+    let drift: std::collections::HashSet<String> = name_status(&root, &u, &now)?.into_iter().map(|(_, p)| p).collect();
+    let (mut files, mut kept) = (vec![], vec![]);
+    for (st, p) in undone {
+        if drift.contains(&p) {
+            kept.push(p);
+        } else {
+            files.push((st, p));
+        }
+    }
+    // status is from undo_end to before_undo: D means the file did not exist before the undo
+    let back: Vec<&str> = files.iter().filter(|(s, _)| *s != 'D').map(|(_, p)| p.as_str()).collect();
+    for chunk in back.chunks(200) {
+        let mut args = vec!["restore", "--source", before_undo, "--worktree", "--"];
+        args.extend(chunk);
+        git(&root, None, &args)?;
+    }
+    for (_, p) in files.iter().filter(|(s, _)| *s == 'D') {
+        let _ = std::fs::remove_file(root.join(p));
+    }
+    Ok(Redone { files, kept })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,6 +331,84 @@ mod tests {
         assert!(dir.join("ignored.txt").exists());
         // the user's index is untouched: draft.txt is still untracked
         assert!(git(&dir, None, &["status", "--porcelain"]).unwrap().contains("?? draft.txt"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn undo_right_after_a_reply_waits_for_the_end_snapshot_and_keeps_user_edits() {
+        let dir = repo("pending");
+        let before = take(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "agent\n").unwrap();
+        let end = take(&dir).unwrap();
+        // the user edits right after the reply, while the end snapshot is "still being taken"
+        std::fs::write(dir.join("b.txt"), "human edit\n").unwrap();
+        std::fs::write(dir.join("a.txt"), "agent + human\n").unwrap();
+        let slot = EndSlot::default();
+        let (s2, e2) = (slot.clone(), end.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            s2.set(Some(e2));
+        });
+        let plan = plan_undo(None, Some(&slot), false, std::time::Duration::from_secs(5));
+        assert_eq!(plan, UndoPlan::Turn(end.clone()));
+        let UndoPlan::Turn(e) = plan else { unreachable!() };
+        let u = restore_turn(&dir, &before, &e, false).unwrap();
+        assert_eq!(u.kept, vec!["a.txt".to_string()]);
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "human edit\n");
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "agent + human\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn undo_never_takes_the_destructive_fallback_while_pending_or_failed() {
+        let never = EndSlot::default();
+        let short = std::time::Duration::from_millis(50);
+        assert!(matches!(plan_undo(None, Some(&never), true, short), UndoPlan::Refuse(_)));
+        let failed = EndSlot::default();
+        failed.set(None);
+        assert!(matches!(plan_undo(None, Some(&failed), false, short), UndoPlan::Refuse(_)));
+        assert_eq!(plan_undo(None, Some(&failed), true, short), UndoPlan::Full);
+        // an older conversation, no slot: legacy behaviour
+        assert_eq!(plan_undo(None, None, false, short), UndoPlan::Full);
+        assert_eq!(plan_undo(Some("e"), Some(&never), false, short), UndoPlan::Turn("e".into()));
+    }
+
+    #[test]
+    fn spawn_end_fills_the_slot() {
+        let dir = repo("spawn");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let slot = spawn_end(dir.clone(), move |e| {
+            let _ = tx.send(e);
+        });
+        let got = slot.wait(std::time::Duration::from_secs(10)).unwrap();
+        assert!(got.is_some());
+        assert_eq!(rx.recv().unwrap(), got);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redo_keeps_what_the_user_edited_since_the_undo() {
+        let dir = repo("redo");
+        let before = take(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "agent a\n").unwrap();
+        std::fs::write(dir.join("new.txt"), "agent new\n").unwrap();
+        std::fs::write(dir.join("c.txt"), "agent c\n").unwrap();
+        let end = take(&dir).unwrap();
+        // /undo: remember the tree before and after it
+        let before_undo = take(&dir).unwrap();
+        restore_turn(&dir, &before, &end, false).unwrap();
+        let undo_end = take(&dir).unwrap();
+        assert!(!dir.join("new.txt").exists());
+        // the user then edits a.txt (touched by the turn) and b.txt (not touched)
+        std::fs::write(dir.join("a.txt"), "human a\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "human b\n").unwrap();
+
+        let r = redo(&dir, &undo_end, &before_undo).unwrap();
+        assert_eq!(r.kept, vec!["a.txt".to_string()]);
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "human a\n");
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "human b\n");
+        assert_eq!(std::fs::read_to_string(dir.join("new.txt")).unwrap(), "agent new\n");
+        assert_eq!(std::fs::read_to_string(dir.join("c.txt")).unwrap(), "agent c\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

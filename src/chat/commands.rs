@@ -800,11 +800,11 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
         let warn = Style::default().fg(th::due());
         let last = self.entries.iter().enumerate().rev().find_map(|(i, e)| match e {
             Entry::Turn { reply, .. } if reply.snap.is_some() && !reply.undone => {
-                Some((i, reply.snap.clone().unwrap_or_default(), reply.snap_end.clone()))
+                Some((i, reply.snap.clone().unwrap_or_default(), reply.snap_end.clone(), reply.end_slot.clone()))
             }
             _ => None,
         });
-        let Some((i, snap, snap_end)) = last else {
+        let Some((i, snap, snap_end, end_slot)) = last else {
             let why = if snapshot::root(&self.cwd(env)).is_none() {
                 "not a git repository: no snapshots"
             } else {
@@ -813,23 +813,30 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
             self.info(vec![Line::styled(format!("  {why}"), dim())]);
             return;
         };
+        // never fall back to the whole-tree restore while the turn's end snapshot is pending: it
+        // would revert what the user edited since the reply
+        let plan = snapshot::plan_undo(snap_end.as_deref(), end_slot.as_ref(), all, Duration::from_secs(10));
+        if let snapshot::UndoPlan::Refuse(why) = plan {
+            return self.info(vec![Line::styled(format!("  /undo: {why}"), warn)]);
+        }
         let now = match snapshot::take(&self.cwd(env)) {
             Ok(c) => c,
             Err(e) => return self.info(vec![Line::styled(format!("  /undo: {e}"), warn)]),
         };
         // with the end-of-turn snapshot only the turn's own changes are put back, and what the
-        // user edited since is kept; without it (turn still ending, older conversation) the
-        // whole tree goes back as it was before the turn
-        let done = match &snap_end {
-            Some(end) => snapshot::restore_turn(&self.cwd(env), &snap, end, all),
-            None => snapshot::restore(&self.cwd(env), &snap).map(|files| snapshot::Undone { files, kept: vec![] }),
+        // user edited since is kept; without it (older conversation) the whole tree goes back
+        // as it was before the turn
+        let done = match &plan {
+            snapshot::UndoPlan::Turn(end) => snapshot::restore_turn(&self.cwd(env), &snap, end, all),
+            _ => snapshot::restore(&self.cwd(env), &snap).map(|files| snapshot::Undone { files, kept: vec![] }),
         };
         match done.map(|u| (u.files, u.kept)) {
             Ok((files, kept)) => {
                 if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(i) {
                     reply.undone = true;
                 }
-                self.redo.push((now, i));
+                let after = snapshot::take(&self.cwd(env)).unwrap_or_else(|_| now.clone());
+                self.redo.push((now, after, i));
                 self.undo_note = !files.is_empty();
                 let user = match &self.entries[i] {
                     Entry::Turn { user, .. } => adapters::short(user, 50),
@@ -861,17 +868,29 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
     }
 
     pub(super) fn redo_last(&mut self, env: &Env) {
-        let Some((snap, i)) = self.redo.pop() else {
+        let Some((before_undo, undo_end, i)) = self.redo.pop() else {
             self.info(vec![Line::styled("  nothing to redo", dim())]);
             return;
         };
-        match snapshot::restore(&self.cwd(env), &snap) {
-            Ok(files) => {
+        // only what the undo changed comes back; files edited since the undo are kept
+        match snapshot::redo(&self.cwd(env), &undo_end, &before_undo) {
+            Ok(r) => {
                 if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(i) {
                     reply.undone = false;
                 }
-                let mut l = vec![Line::styled("  ↷ undo cancelled: files as they were before /undo", Style::default().fg(th::ok()))];
-                l.extend(files_lines(&files));
+                let mut l = vec![Line::styled(
+                    "  ↷ undo cancelled: the files it put back are as they were before /undo",
+                    Style::default().fg(th::ok()),
+                )];
+                // `D` here is a file the redo removes: shown like an undo's created file
+                let shown: Vec<(char, String)> = r.files.iter().map(|(s, p)| (if *s == 'D' { 'A' } else { *s }, p.clone())).collect();
+                l.extend(files_lines(&shown));
+                if !r.kept.is_empty() {
+                    l.push(Line::styled(
+                        format!("    kept (edited since the /undo): {}", adapters::short(&r.kept.join(", "), 200)),
+                        Style::default().fg(th::due()),
+                    ));
+                }
                 self.info(l);
                 self.persist(env);
             }

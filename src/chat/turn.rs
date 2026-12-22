@@ -24,6 +24,9 @@ impl Chat {
             Msg::EndSnap(entry, before, end) => {
                 // only for the turn it was taken for (the conversation may have been cleared)
                 if let Some(rep) = self.reply_mut(entry).filter(|r| r.snap.as_deref() == Some(before.as_str())) {
+                    if end.is_some() {
+                        rep.end_slot = None;
+                    }
                     rep.snap_end = end;
                     self.persist(env);
                 }
@@ -567,12 +570,10 @@ impl Chat {
         let session = rep.session.clone();
         let profile = rep.decision.as_ref().map(|d| d.profile.clone());
         if let Some(before) = rep.snap.clone() {
-            // the end-of-turn snapshot is taken off the UI thread
-            let cwd = work_cwd.clone();
-            std::thread::spawn(move || {
-                let end = snapshot::take(&cwd).ok();
+            // the end-of-turn snapshot is taken off the UI thread; `/undo` waits on the slot
+            rep.end_slot = Some(snapshot::spawn_end(work_cwd.clone(), move |end| {
                 let _ = tx.send(Msg::EndSnap(entry, before, end));
-            });
+            }));
         }
         if let Some(id) = &job.task_id {
             let status = match state {

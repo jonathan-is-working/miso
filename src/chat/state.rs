@@ -80,6 +80,8 @@ pub(super) struct Reply {
     pub(super) snap: Option<String>,
     /// Snapshot taken when the turn ended: `/undo` puts back only what the turn changed.
     pub(super) snap_end: Option<String>,
+    /// The end-of-turn snapshot is being taken in the background (not persisted).
+    pub(super) end_slot: Option<snapshot::EndSlot>,
     pub(super) undone: bool,
     /// Images sent with the message.
     pub(super) images: Vec<PathBuf>,
@@ -117,6 +119,7 @@ impl Reply {
             context: (None, None),
             snap: None,
             snap_end: None,
+            end_slot: None,
             undone: false,
             images: vec![],
             aside: false,
@@ -357,8 +360,8 @@ pub(super) struct Chat {
     pub(super) commands: Vec<extras::PromptCommand>,
     /// How the next message is routed and run (`/review`, `/ask`).
     pub(super) oneshot: Option<OneShot>,
-    /// Snapshots of the state before each `/undo`, for `/redo`: (snapshot, turn undone).
-    pub(super) redo: Vec<(String, usize)>,
+    /// For `/redo`, per `/undo`: (tree before it, tree right after it, turn undone).
+    pub(super) redo: Vec<(String, String, usize)>,
     /// The files were put back with `/undo`: the next agent is told.
     pub(super) undo_note: bool,
     /// Title given with `/rename`.
