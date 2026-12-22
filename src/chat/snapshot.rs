@@ -338,7 +338,9 @@ mod tests {
         std::fs::write(dir.join("draft.txt"), "untracked before\n").unwrap();
 
         let snap = take(&dir).unwrap();
-        // what an agent might do
+        // what an agent might do (a pause: a same-size rewrite within the filesystem's timestamp
+        // tick of the original write would look unchanged to git's stat cache)
+        std::thread::sleep(std::time::Duration::from_millis(50));
         std::fs::write(dir.join("a.txt"), "two\n").unwrap();
         std::fs::write(dir.join("new.txt"), "x\n").unwrap();
         std::fs::remove_file(dir.join("draft.txt")).unwrap();
