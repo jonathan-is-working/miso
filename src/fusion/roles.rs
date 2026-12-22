@@ -1,4 +1,6 @@
-//! Who reviews: the choice of critics among the healthy profiles of the other agents.
+//! Who reviews: the choice of critics, judge and escalation profile among the healthy profiles.
+
+#![allow(dead_code)] // the judge and escalate pickers wait for the fusion turn wiring
 
 use super::health::Health;
 use super::Role;
@@ -38,6 +40,90 @@ pub fn pick_critics<'a>(
         }
     }
     out
+}
+
+/// Quota left of a profile's agent, as a fraction (None: unknown).
+pub type QuotaLeft<'a> = &'a dyn Fn(&Profile) -> Option<f64>;
+
+fn left(q: QuotaLeft, p: &Profile) -> f64 {
+    // unknown counts as plenty: an agent with no reading must not lose to one nearly empty
+    q(p).unwrap_or(1.0)
+}
+
+/// Drop what is under `avoid_below` of quota while something above it exists.
+fn avoid_low<'a>(pool: Vec<&'a Profile>, q: QuotaLeft, avoid_below: f64) -> Vec<&'a Profile> {
+    let above: Vec<&Profile> = pool.iter().copied().filter(|p| left(q, p) >= avoid_below).collect();
+    if above.is_empty() {
+        pool
+    } else {
+        above
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+/// `pick_critics`, skipping a critic whose quota is under `avoid_below` when another exists.
+pub fn pick_critics_with_quota<'a>(
+    profiles: &'a [Profile],
+    writer: Option<&Profile>,
+    health: &Health,
+    now: u64,
+    n: usize,
+    quota_left: QuotaLeft,
+    avoid_below: f64,
+    capable: impl Fn(&Profile) -> bool,
+) -> Vec<&'a Profile> {
+    let all = pick_critics(profiles, writer, health, now, usize::MAX, capable);
+    avoid_low(all, quota_left, avoid_below).into_iter().take(n).collect()
+}
+
+/// The judge of a cascade: another family than `main`, class at least balanced, allowed to
+/// judge, healthy, and able to run read-only. The most quota first, then the cheaper class.
+#[allow(clippy::too_many_arguments)]
+pub fn pick_judge<'a>(
+    main: &Profile,
+    profiles: &'a [Profile],
+    health: &Health,
+    quota_left: QuotaLeft,
+    avoid_below: f64,
+    now: u64,
+    capable: impl Fn(&Profile) -> bool,
+) -> Option<&'a Profile> {
+    let pool: Vec<&Profile> = super::health::healthy(profiles, health, now)
+        .into_iter()
+        .filter(|p| p.enabled && p.class >= super::Class::Balanced)
+        .filter(|p| p.roles.is_empty() || p.roles.contains(&Role::Judge))
+        .filter(|p| family(main) != family(p))
+        .filter(|p| capable(p))
+        .collect();
+    let mut pool = avoid_low(pool, quota_left, avoid_below);
+    pool.sort_by(|a, b| left(quota_left, b).total_cmp(&left(quota_left, a)).then(a.class.cmp(&b.class)));
+    pool.first().copied()
+}
+
+/// Who takes over a draft: a class strictly above the main's, allowed to escalate (or to be a
+/// main), healthy. The main's own agent first (its session continues, nothing to hand over),
+/// then the highest class, then the most quota.
+pub fn pick_escalate<'a>(
+    main: &Profile,
+    profiles: &'a [Profile],
+    health: &Health,
+    quota_left: QuotaLeft,
+    avoid_below: f64,
+    now: u64,
+) -> Option<&'a Profile> {
+    let pool: Vec<&Profile> = super::health::healthy(profiles, health, now)
+        .into_iter()
+        .filter(|p| p.enabled && p.class > main.class)
+        .filter(|p| p.roles.is_empty() || p.roles.contains(&Role::Escalate) || p.roles.contains(&Role::Main))
+        .collect();
+    let mut pool = avoid_low(pool, quota_left, avoid_below);
+    pool.sort_by(|a, b| {
+        (family(a) != family(main))
+            .cmp(&(family(b) != family(main)))
+            .then(b.class.cmp(&a.class))
+            .then(left(quota_left, b).total_cmp(&left(quota_left, a)))
+    });
+    pool.first().copied()
 }
 
 #[cfg(test)]
@@ -142,5 +228,97 @@ mod tests {
         let w = s[0].clone();
         assert_eq!(ids(&pick_critics(&s, Some(&w), &Health::default(), 0, 3, |_| true)), ["b1"]);
         assert_eq!(ids(&pick_critics(&s, None, &Health::default(), 0, 3, |_| true)), ["b1", "a2"]);
+    }
+
+    fn q<'a>(v: &'a [(&'a str, f64)]) -> impl Fn(&Profile) -> Option<f64> + 'a {
+        move |p: &Profile| v.iter().find(|(id, _)| *id == p.id).map(|(_, l)| *l)
+    }
+
+    #[test]
+    fn the_judge_is_another_family_balanced_or_better_with_the_most_quota() {
+        let s = set();
+        let main = s[0].clone(); // c-fast
+        let none = [];
+        let j = pick_judge(&main, &s, &Health::default(), &q(&none), 0.2, 0, |_| true);
+        // codex and agy qualify; equal (unknown) quota: the cheaper class wins
+        assert_eq!(j.unwrap().id, "x-mid");
+        let lefts = [("x-mid", 0.5), ("x-top", 0.9), ("g-mid", 0.3)];
+        let j = pick_judge(&main, &s, &Health::default(), &q(&lefts), 0.2, 0, |_| true);
+        assert_eq!(j.unwrap().id, "x-top", "the most quota first");
+    }
+
+    #[test]
+    fn the_judge_skips_low_quota_while_another_exists_and_never_the_mains_family() {
+        let s = set();
+        let main = s[1].clone();
+        let lefts = [("x-mid", 0.05), ("x-top", 0.05), ("g-mid", 0.4)];
+        assert_eq!(pick_judge(&main, &s, &Health::default(), &q(&lefts), 0.2, 0, |_| true).unwrap().id, "g-mid");
+        // all low: still someone
+        let lefts = [("x-mid", 0.05), ("x-top", 0.04), ("g-mid", 0.03)];
+        assert_eq!(pick_judge(&main, &s, &Health::default(), &q(&lefts), 0.2, 0, |_| true).unwrap().id, "x-mid");
+        // only the main's family left: none
+        let only = vec![s[0].clone(), s[1].clone()];
+        assert!(pick_judge(&main, &only, &Health::default(), &q(&[]), 0.2, 0, |_| true).is_none());
+    }
+
+    #[test]
+    fn the_judge_needs_the_role_health_class_and_read_only_capability() {
+        let mut s = set();
+        let main = s[0].clone();
+        s[2].roles = vec![Role::Main];
+        let mut h = Health::default();
+        h.record_failure(AgentKind::Antigravity, FailKind::Auth, None, "", 10);
+        // x-mid cannot judge, g-mid is cooling: x-top
+        assert_eq!(pick_judge(&main, &s, &h, &q(&[]), 0.2, 20, |_| true).unwrap().id, "x-top");
+        assert!(pick_judge(&main, &s, &h, &q(&[]), 0.2, 20, |p| p.id != "x-top").is_none());
+        // a fast profile never judges
+        let fast = vec![p("c", AgentKind::Claude, Class::Frontier), p("x", AgentKind::Codex, Class::Fast)];
+        assert!(pick_judge(&fast[0], &fast, &Health::default(), &q(&[]), 0.2, 0, |_| true).is_none());
+    }
+
+    #[test]
+    fn escalate_needs_a_strictly_higher_class_and_prefers_the_mains_own_agent() {
+        let s = set();
+        let main = s[0].clone(); // c-fast
+        let e = pick_escalate(&main, &s, &Health::default(), &q(&[]), 0.2, 0).unwrap();
+        assert_eq!(e.id, "c-top", "same agent first, whatever the other classes");
+        // the main is already the best claude: another agent's top class
+        let main = s[1].clone();
+        let e = pick_escalate(&main, &s, &Health::default(), &q(&[]), 0.2, 0);
+        assert!(e.is_none(), "nothing strictly above frontier");
+        let main = s[2].clone(); // x-mid (balanced)
+        let e = pick_escalate(&main, &s, &Health::default(), &q(&[]), 0.2, 0).unwrap();
+        assert_eq!(e.id, "x-top");
+    }
+
+    #[test]
+    fn escalate_falls_back_to_another_agent_then_quota_breaks_ties() {
+        let mut s = set();
+        let main = s[0].clone(); // c-fast
+        let mut h = Health::default();
+        h.record_failure(AgentKind::Claude, FailKind::RateLimit, Some(1000), "", 10);
+        // claude cooling (main's own agent too): codex top
+        assert_eq!(pick_escalate(&main, &s, &h, &q(&[]), 0.2, 20).unwrap().id, "x-top");
+        // two frontier candidates of other agents: the most quota
+        s.push(p("g-top", AgentKind::Antigravity, Class::Frontier));
+        let lefts = [("x-top", 0.3), ("g-top", 0.8)];
+        assert_eq!(pick_escalate(&main, &s, &h, &q(&lefts), 0.2, 20).unwrap().id, "g-top");
+        // roles: a profile limited to critic cannot escalate
+        for p in s.iter_mut().skip(2) {
+            p.roles = vec![Role::Critic];
+        }
+        assert!(pick_escalate(&main, &s, &h, &q(&[]), 0.2, 20).is_none());
+    }
+
+    #[test]
+    fn critics_skip_low_quota_when_another_exists() {
+        let s = set();
+        let w = s[1].clone();
+        let lefts = [("x-top", 0.05), ("g-mid", 0.6)];
+        let c = pick_critics_with_quota(&s, Some(&w), &Health::default(), 0, 2, &q(&lefts), 0.2, |_| true);
+        assert_eq!(ids(&c), ["g-mid"]);
+        let lefts = [("x-top", 0.05), ("g-mid", 0.04)];
+        let c = pick_critics_with_quota(&s, Some(&w), &Health::default(), 0, 2, &q(&lefts), 0.2, |_| true);
+        assert_eq!(ids(&c), ["x-top", "g-mid"]);
     }
 }
