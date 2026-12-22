@@ -434,6 +434,9 @@ impl Chat {
     }
 
     pub(super) fn apply_switch(&mut self, env: &Env, to: Switch) {
+        if !matches!(to, Switch::Auto) {
+            self.mark_overridden();
+        }
         let ok = Style::default().fg(th::ok());
         match to {
             Switch::Auto => {

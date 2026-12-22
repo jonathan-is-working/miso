@@ -463,6 +463,7 @@ impl Chat {
     /// Maj-Tab: auto → each enabled profile → auto.
     pub(super) fn cycle_profile(&mut self, env: &Env) {
         let next = |from: usize| (from..env.cfg.profiles.len()).find(|&i| env.cfg.profiles[i].enabled);
+        self.mark_overridden();
         self.triplet = None;
         self.acp = None;
         self.profile = match self.profile {

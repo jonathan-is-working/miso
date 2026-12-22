@@ -27,6 +27,7 @@ mod input;
 mod kitty;
 mod lines;
 mod markdown;
+mod marks;
 mod modelpick;
 mod output;
 mod panels;

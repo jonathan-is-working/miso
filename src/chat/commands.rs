@@ -916,6 +916,7 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
                 if let Some(Entry::Turn { reply, .. }) = self.entries.get_mut(i) {
                     reply.undone = true;
                 }
+                self.mark_undone(&[i]);
                 // without the tree right after the undo, /redo could not tell later edits apart
                 let after = snapshot::take(&self.cwd(env));
                 self.undo_note = !files.is_empty();
@@ -1002,6 +1003,7 @@ Then, so that every agent reads the same file: if CLAUDE.md does not exist, crea
                         }
                     }
                 }
+                self.mark_undone(&members);
                 let after = snapshot::take(&self.cwd(env));
                 self.undo_note = !u.files.is_empty();
                 let first = members.first().and_then(|m| match &self.entries[*m] {
