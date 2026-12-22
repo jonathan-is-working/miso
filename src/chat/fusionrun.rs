@@ -428,6 +428,10 @@ impl Chat {
             Some(Chain { follow: Follow::Fusion(run), .. }) => (run.role, run.shown.clone(), run.check_failed),
             _ => return false,
         };
+        // per pass: one unchecked reviewer discards its own verdict, not the later ones
+        if let Some(Chain { follow: Follow::Fusion(run), .. }) = self.chain.as_mut() {
+            run.check_failed = false;
+        }
         let failed = state != State::Done || check_failed;
         let reviewer = matches!(role, Role::Judge | Role::Critic);
         let (verdict, wrote) = match (failed, reviewer) {
