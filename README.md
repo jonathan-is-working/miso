@@ -155,6 +155,26 @@ miso run --tier high --output-format json --usage-output-file usage.json "fix th
 
 ---
 
+## 🖥️ Codex UI front-end (experimental)
+
+`miso serve` is a Codex-compatible app-server backed by Miso's router, so the stock Codex TUI can be Miso's front-end: the TUI draws the conversation, Miso routes each turn and the `claude` / `codex` / `agy` CLIs run it.
+
+```sh
+miso ui                       # serve on a free loopback port, then run `codex --remote` against it
+miso ui -- --no-alt-screen    # extra arguments go to codex
+miso serve --listen ws://127.0.0.1:0   # only the server (port 0: a free port, printed at start)
+codex --remote ws://127.0.0.1:PORT     # any Codex TUI (0.179) can connect
+```
+
+- The TUI runs with its own `CODEX_HOME` (`~/.miso/codex-home`, `MISO_CODEX_HOME` to change it): your `~/.codex` is never read or written. `MISO_CODEX_BIN` points to another `codex` executable.
+- The model picker lists `miso · standard | high | max | eco` (the tier, Miso picks the agent) and each enabled profile (a manual choice). A line `◆ agent · model · effort · source: reason` opens each answer to show which agent took it; a thread keeps one native session per agent, so follow-ups resume.
+- Commands, file changes, plans, token usage, `/diff` and interrupt (Esc) are translated from the agents' events.
+- `MISO_SERVE_TRACE=1` logs every frame under the state directory (`serve/serve-trace.jsonl`); unknown methods go to `serve/serve-debug.log`.
+
+Limits: approvals are not forwarded (agents run headless with `[chat] permissions`, and the TUI's permission switcher changes nothing); one pass per turn (no cascade or critique review yet); plugins, skills, apps, rate limits and thread history are stubbed (empty or an error); the server has no authentication and is meant for loopback only; ACP profiles are not supported.
+
+---
+
 ## 🔌 ACP agents
 
 Any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (JSON-RPC over stdio) can be added from the configuration, without a parser of its own. Declare it with `[[acp]]` and point a profile at it with `agent = "acp:<name>"`:

@@ -17,6 +17,7 @@ mod proc;
 mod quotas;
 mod registry;
 mod selector;
+mod serve;
 mod sessions;
 mod supervisor;
 mod theme;
@@ -130,6 +131,19 @@ enum Cmd {
         /// Plain list (default when not in a terminal)
         #[arg(long)]
         list: bool,
+    },
+    /// Codex-compatible app-server backed by Miso's router (experimental): the stock Codex TUI
+    /// connects with `codex --remote ws://127.0.0.1:PORT`
+    Serve {
+        /// Address to listen on (port 0: a free port, printed at start)
+        #[arg(long, default_value = "ws://127.0.0.1:0", value_name = "ws://HOST:PORT")]
+        listen: String,
+    },
+    /// The Codex TUI as Miso's front-end (experimental): serves in-process, then runs `codex --remote`
+    Ui {
+        /// Extra arguments for codex
+        #[arg(last = true)]
+        extra: Vec<String>,
     },
     /// Embedded terminal: route the first request, then open the chosen native TUI (Ctrl-]: menu)
     Embed,
@@ -326,6 +340,15 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             chat::approve::mcp_server(&socket)?;
             Ok(ExitCode::SUCCESS)
         }
+        Some(Cmd::Serve { listen }) => {
+            let cfg = load_cfg()?;
+            let server = serve::Server::start(cfg, &listen, cwd.clone(), sessions::default_dir().join("serve"))?;
+            println!("miso serve: listening on ws://{}", server.addr);
+            println!("connect with: codex --remote ws://{}", server.addr);
+            server.wait();
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Ui { extra }) => serve::ui::run(load_cfg()?, cwd.clone(), &extra),
         Some(Cmd::Embed) => {
             use std::io::IsTerminal;
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
