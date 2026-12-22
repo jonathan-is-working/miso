@@ -13,7 +13,7 @@ use super::*;
 use crate::fusion::orchestrator::{Launch, Limits, Orchestrator, Outcome, PassOutcome, Roster, Step};
 use crate::fusion::policy::{self, ChangeStats};
 use crate::fusion::verdict::{self, Parsed};
-use crate::fusion::{prompts, roles, signals, Pattern, Role, Tier};
+use crate::fusion::{prompts, signals, Pattern, Role, Tier};
 use std::path::Path;
 
 /// The profiles that will take the roles of this turn.
@@ -30,6 +30,10 @@ pub(super) struct FusionPlan {
     pub reason: String,
     /// The table rule that chose the pattern (None: not decided by the table).
     pub rule: Option<String>,
+    /// The multi-agent plan could not be staffed: why the turn is a single pass instead.
+    pub fallback: Option<String>,
+    /// Reviewers left out ("agent: why").
+    pub skipped_reviewers: Vec<String>,
     pub diff: String,
     pub stat: String,
     /// Snapshot at the end of the main pass (the draft is `start..end`).
@@ -344,30 +348,16 @@ pub fn plan_turn(
         skipped = true;
     }
     let mut roster = FusionRoster::default();
+    let mut fallback = None;
+    let mut skipped_reviewers = vec![];
     if pattern != Pattern::Single {
-        let mut agents: Vec<AgentKind> = cfg.profiles.iter().filter(|p| p.enabled).map(|p| p.agent).collect();
-        agents.sort_by_key(|a| *a as u8);
-        agents.dedup();
-        let quotas = crate::limits::gather_cached(cfg, &agents);
-        let left = |p: &Profile| crate::limits::for_profile(p, &quotas).map(|q| q.min_remaining);
-        let (health, now, avoid) = (crate::fusion::health::Health::load_default(), sessions::now(), cfg.avoid_below_pct / 100.0);
-        let capable = |p: &Profile| adapters::review_capable(cfg, p);
-        match pattern {
-            Pattern::Cascade => {
-                roster.judge = roles::pick_judge(main, &cfg.profiles, &health, &left, avoid, now, capable).cloned();
-                roster.escalate = roles::pick_escalate(main, &cfg.profiles, &health, &left, avoid, now).cloned();
-            }
-            _ => {
-                let n = cfg.routing.critics.max(1);
-                roster.critics = roles::pick_critics_with_quota(&cfg.profiles, Some(main), &health, now, n, &left, avoid, capable)
-                    .into_iter()
-                    .cloned()
-                    .collect();
-            }
-        }
+        let staff = crate::fusion::staffing::staff_for(cfg, main, pattern, tier);
+        (skipped_reviewers, fallback) = (staff.skipped.clone(), staff.fallback.clone());
+        (pattern, reason) = staff.resolve(pattern, reason);
+        roster = FusionRoster { judge: staff.judge, escalate: staff.escalate, critics: staff.critics };
     }
     let answer = (text_answer && pattern != Pattern::Single).then(|| answer.trim().to_string());
-    Ok(FusionPlan { pattern, reason, rule, diff, stat, end, roster, answer, skipped })
+    Ok(FusionPlan { pattern, reason, rule, fallback, skipped_reviewers, diff, stat, end, roster, answer, skipped })
 }
 
 fn remarks_text(r: &[verdict::MergedIssue]) -> Vec<String> {
@@ -442,11 +432,21 @@ impl Chat {
         );
         let Some(Entry::Turn { user, reply, .. }) = self.entries.get_mut(entry) else { return };
         reply.fusion_note = Some(note.clone());
-        if let (Some(tid), Some(rule)) = (reply.task_id.clone(), plan.rule.clone()) {
-            sessions::Store::annotate(&sessions::default_dir(), &tid, |t| t.pattern_rule = Some(rule));
+        if let Some(tid) = reply.task_id.clone() {
+            let (rule, fallback, skipped) = (plan.rule.clone(), plan.fallback.clone(), plan.skipped_reviewers.clone());
+            sessions::Store::annotate(&sessions::default_dir(), &tid, |t| {
+                t.pattern_rule = rule;
+                t.fallback = fallback;
+                t.skipped_reviewers = skipped;
+            });
         }
         if plan.pattern == Pattern::Single {
-            if plan.skipped {
+            if plan.fallback.is_some() {
+                let main = reply.decision.as_ref().map(|d| d.profile.id.clone()).unwrap_or_default();
+                let text = format!("◆ fusion·{tier} · single · {main} → {}", plan.reason);
+                reply.fusion_summary = Some(text.clone());
+                self.info(vec![Line::styled(format!("  {text}"), dim())]);
+            } else if plan.skipped {
                 let main = reply.decision.as_ref().map(|d| d.profile.id.clone()).unwrap_or_default();
                 let text = format!("◆ fusion·{tier} · single · {main} → review skipped: {}", plan.reason);
                 reply.fusion_summary = Some(text.clone());

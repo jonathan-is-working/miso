@@ -2304,6 +2304,8 @@ mod tests {
             overridden: false,
             class_rule: None,
             pattern_rule: None,
+            fallback: None,
+            skipped_reviewers: vec![],
         }
     }
 
@@ -2531,7 +2533,16 @@ mod tests {
     fn the_fusion_panel_lists_each_pattern_with_accept_rate_and_extra_cost() {
         use crate::fusion::stats::{PatternStats, Stats};
         let text = |ls: Vec<Line>| ls.iter().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect::<String>()).collect::<Vec<_>>();
-        let empty = Stats { days: 30, tasks: 0, profiles: vec![], patterns: vec![], rules: vec![], kinds: vec![] };
+        let empty = Stats {
+            days: 30,
+            tasks: 0,
+            profiles: vec![],
+            patterns: vec![],
+            rules: vec![],
+            fallbacks: vec![],
+            skipped_reviewers: vec![],
+            kinds: vec![],
+        };
         assert_eq!(text(fusion_lines(&empty)), vec![" no reviewed turn yet"]);
         let st = Stats {
             patterns: vec![

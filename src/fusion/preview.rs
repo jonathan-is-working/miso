@@ -13,6 +13,10 @@ pub struct Picked {
     pub judge: Option<String>,
     pub escalate: Option<String>,
     pub critics: Vec<String>,
+    /// The plan cannot be staffed: the turn would be a single pass, for this reason.
+    pub fallback: Option<String>,
+    /// Reviewers left out ("agent: why").
+    pub skipped: Vec<String>,
 }
 
 /// What the preview needs: the routing's own results and a way to pick reviewers.
@@ -36,6 +40,17 @@ fn who(p: &Option<String>) -> String {
 
 /// "cascade with judge a / escalate b", "critique with critics [a, b], the main revises".
 fn plan_text(pattern: Pattern, p: &Picked) -> String {
+    let mut text = plan_text_inner(pattern, p);
+    if !p.skipped.is_empty() {
+        text.push_str(&format!(" (left out: {})", p.skipped.join("; ")));
+    }
+    text
+}
+
+fn plan_text_inner(pattern: Pattern, p: &Picked) -> String {
+    if let (Some(f), true) = (&p.fallback, pattern != Pattern::Single) {
+        return format!("single, fallback: {f}");
+    }
     match pattern {
         Pattern::Single => "no review".to_string(),
         Pattern::Cascade => format!("cascade with judge {} / escalate {}", who(&p.judge), who(&p.escalate)),
@@ -48,42 +63,15 @@ fn plan_text(pattern: Pattern, p: &Picked) -> String {
 
 /// The reviewers the chat would pick for `main` under `pattern`: same rules as the turn itself
 /// (health, cached quotas, read-only capability). Reads `health.json` and the quota cache.
-pub fn pick_roster(cfg: &crate::registry::Config, main: &crate::registry::Profile, pattern: Pattern) -> Picked {
-    use super::{health::Health, roles};
-    if pattern == Pattern::Single {
-        return Picked::default();
-    }
-    let mut agents: Vec<crate::registry::AgentKind> = cfg.profiles.iter().filter(|p| p.enabled).map(|p| p.agent).collect();
-    agents.sort_by_key(|a| *a as u8);
-    agents.dedup();
-    let quotas = crate::limits::gather_cached(cfg, &agents);
-    let left = |p: &crate::registry::Profile| crate::limits::for_profile(p, &quotas).map(|q| q.min_remaining);
-    let (health, now, avoid) = (Health::load_default(), crate::sessions::now(), cfg.avoid_below_pct / 100.0);
-    let capable = |p: &crate::registry::Profile| crate::adapters::review_capable(cfg, p);
-    let id = |p: Option<&crate::registry::Profile>| p.map(|p| p.id.clone());
-    match pattern {
-        Pattern::Cascade => Picked {
-            judge: id(roles::pick_judge(main, &cfg.profiles, &health, &left, avoid, now, capable)),
-            escalate: id(roles::pick_escalate(main, &cfg.profiles, &health, &left, avoid, now)),
-            critics: vec![],
-        },
-        _ => Picked {
-            judge: None,
-            escalate: None,
-            critics: roles::pick_critics_with_quota(
-                &cfg.profiles,
-                Some(main),
-                &health,
-                now,
-                cfg.routing.critics.max(1),
-                &left,
-                avoid,
-                capable,
-            )
-            .into_iter()
-            .map(|p| p.id.clone())
-            .collect(),
-        },
+pub fn pick_roster(cfg: &crate::registry::Config, main: &crate::registry::Profile, pattern: Pattern, tier: Tier) -> Picked {
+    let s = super::staffing::staff_for(cfg, main, pattern, tier);
+    let id = |p: &Option<crate::registry::Profile>| p.as_ref().map(|p| p.id.clone());
+    Picked {
+        judge: id(&s.judge),
+        escalate: id(&s.escalate),
+        critics: s.critics.iter().map(|p| p.id.clone()).collect(),
+        fallback: s.fallback,
+        skipped: s.skipped,
     }
 }
 
@@ -137,7 +125,7 @@ mod tests {
     fn run(tier: Tier, prompt: &str, class: Class) -> Vec<String> {
         let sig = signals(prompt, 0);
         let pick = |p: Pattern| match p {
-            Pattern::Cascade => Picked { judge: Some("claude-sonnet".into()), escalate: Some("claude-opus".into()), critics: vec![] },
+            Pattern::Cascade => Picked { judge: Some("claude-sonnet".into()), escalate: Some("claude-opus".into()), ..Picked::default() },
             _ => Picked { critics: vec!["codex-5".into(), "agy-pro".into()], ..Picked::default() },
         };
         let table = Table::embedded();
@@ -181,5 +169,30 @@ mod tests {
         let t = run(Tier::Standard, "fix the typo", Class::Balanced).join("\n");
         assert!(t.contains("Review: none, tier standard never reviews"), "{t}");
         assert!(!t.contains("Planned review"));
+    }
+
+    #[test]
+    fn an_unstaffed_plan_is_shown_as_a_fallback_to_one_agent() {
+        let sig = signals("refactor the auth middleware", 0);
+        let table = Table::embedded();
+        let (required, rule) = policy::class_in(&table, &sig, Tier::Max);
+        let pick = |_: Pattern| Picked {
+            fallback: Some("no other model family available".into()),
+            skipped: vec!["codex: cooling down (rate limit)".into()],
+            ..Picked::default()
+        };
+        let t = lines(&Input {
+            tier: Tier::Max,
+            signals: &sig,
+            required,
+            required_rule: &rule,
+            table: &table,
+            main_id: "m",
+            main_class: Class::Frontier,
+            min_lines: 20,
+            pick: &pick,
+        })
+        .join("\n");
+        assert!(t.contains("single, fallback: no other model family available (left out: codex: cooling down (rate limit))"), "{t}");
     }
 }

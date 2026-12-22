@@ -430,6 +430,10 @@ pub struct ReviewPlan {
     pub reason: String,
     /// The table rule that chose the pattern.
     pub rule: String,
+    /// The multi-agent plan could not be staffed: why the run is a single pass instead.
+    pub fallback: Option<String>,
+    /// Reviewers left out ("agent: why").
+    pub skipped_reviewers: Vec<String>,
     pub diff: String,
     pub stat: String,
     pub team: Team,
@@ -464,29 +468,14 @@ pub fn plan_review(
         (pattern, reason) = (Pattern::Single, why);
     }
     let mut team = Team::default();
+    let (mut fallback, mut skipped_reviewers) = (None, vec![]);
     if pattern != Pattern::Single {
-        let mut agents: Vec<AgentKind> = cfg.profiles.iter().filter(|p| p.enabled).map(|p| p.agent).collect();
-        agents.sort_by_key(|a| *a as u8);
-        agents.dedup();
-        let quotas = crate::limits::gather_cached(cfg, &agents);
-        let left = |p: &Profile| crate::limits::for_profile(p, &quotas).map(|q| q.min_remaining);
-        let (health, now, avoid) = (crate::fusion::health::Health::load_default(), sessions::now(), cfg.avoid_below_pct / 100.0);
-        let capable = |p: &Profile| adapters::review_capable(cfg, p);
-        match pattern {
-            Pattern::Cascade => {
-                team.judge = roles::pick_judge(main, &cfg.profiles, &health, &left, avoid, now, capable).cloned();
-                team.escalate = roles::pick_escalate(main, &cfg.profiles, &health, &left, avoid, now).cloned();
-            }
-            _ => {
-                let n = cfg.routing.critics.max(1);
-                team.critics = roles::pick_critics_with_quota(&cfg.profiles, Some(main), &health, now, n, &left, avoid, capable)
-                    .into_iter()
-                    .cloned()
-                    .collect();
-            }
-        }
+        let staff = crate::fusion::staffing::staff_for(cfg, main, pattern, tier);
+        (skipped_reviewers, fallback) = (staff.skipped.clone(), staff.fallback.clone());
+        (pattern, reason) = staff.resolve(pattern, reason);
+        team = Team { judge: staff.judge, escalate: staff.escalate, critics: staff.critics };
     }
-    Ok(ReviewPlan { pattern, reason, rule, diff, stat, team })
+    Ok(ReviewPlan { pattern, reason, rule, fallback, skipped_reviewers, diff, stat, team })
 }
 
 pub fn plan_json(main: &Profile, team: &Team) -> PlanJson {

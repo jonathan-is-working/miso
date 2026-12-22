@@ -10,6 +10,7 @@ pub mod preview;
 pub mod prompts;
 pub mod roles;
 pub mod signals;
+pub mod staffing;
 pub mod stats;
 pub mod table;
 pub mod verdict;

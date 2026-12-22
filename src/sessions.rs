@@ -131,6 +131,12 @@ pub struct Task {
     /// The fusion table rule that chose the pattern (high and max turns).
     #[serde(default)]
     pub pattern_rule: Option<String>,
+    /// Why a multi-agent plan fell back to one agent (no judge, no other family...).
+    #[serde(default)]
+    pub fallback: Option<String>,
+    /// Reviewers left out of this turn ("agent: why").
+    #[serde(default)]
+    pub skipped_reviewers: Vec<String>,
 }
 
 /// Last known state of a quota window, as reported by an agent CLI.
@@ -259,6 +265,8 @@ impl Store {
             overridden: false,
             class_rule: None,
             pattern_rule: None,
+            fallback: None,
+            skipped_reviewers: vec![],
         });
         id
     }

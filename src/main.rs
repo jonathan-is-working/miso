@@ -373,7 +373,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             let tier = fusion::Tier::from_config(&cfg.routing);
             println!("  Tier: {}", tier.label());
             let signals = fusion::signals::signals(&prompt, 0);
-            let pick = |p: fusion::Pattern| fusion::preview::pick_roster(&cfg, &decision.profile, p);
+            let pick = |p: fusion::Pattern| fusion::preview::pick_roster(&cfg, &decision.profile, p, tier);
             let (required, required_rule) = fusion::policy::class_in(&cfg.table, &signals, tier);
             let plan = fusion::preview::Input {
                 tier,
@@ -1355,8 +1355,12 @@ fn review_run(
         fusion::Pattern::Single => String::new(),
     };
     eprintln!("{}", Style::detect().dim(&format!("  ◆ {} · {} — {}{roles_text}", tier.label(), plan.pattern, plan.reason)));
-    let rule = plan.rule.clone();
-    Store::annotate(&sessions::default_dir(), task_id, |t| t.pattern_rule = Some(rule));
+    let (rule, fallback, skipped) = (plan.rule.clone(), plan.fallback.clone(), plan.skipped_reviewers.clone());
+    Store::annotate(&sessions::default_dir(), task_id, |t| {
+        t.pattern_rule = Some(rule);
+        t.fallback = fallback;
+        t.skipped_reviewers = skipped;
+    });
     if plan.pattern == fusion::Pattern::Single {
         return Reviewed { draft: None, pattern: plan.pattern, team: plan.team, driven: headless::Driven::default(), notes: vec![] };
     }

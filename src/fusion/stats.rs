@@ -48,6 +48,13 @@ pub struct RuleStats {
     pub extra_cost_usd: f64,
 }
 
+/// How many turns fell back, or reviewers were left out, for one reason.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CountStats {
+    pub reason: String,
+    pub count: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct KindStats {
     pub kind: String,
@@ -63,6 +70,10 @@ pub struct Stats {
     pub profiles: Vec<ProfileStats>,
     pub patterns: Vec<PatternStats>,
     pub rules: Vec<RuleStats>,
+    /// Multi-agent plans that fell back to one agent, per reason.
+    pub fallbacks: Vec<CountStats>,
+    /// Reviewers left out of a plan, per reason.
+    pub skipped_reviewers: Vec<CountStats>,
     pub kinds: Vec<KindStats>,
 }
 
@@ -115,6 +126,8 @@ pub fn aggregate(tasks: &[Task], now: u64, days: u64, project: Option<&str>) -> 
         profiles: by_profile(&tasks),
         patterns: by_pattern(&tasks),
         rules: by_rule(&tasks),
+        fallbacks: by_fallback(&tasks),
+        skipped_reviewers: by_skipped(&tasks),
         kinds: by_kind(&tasks),
     }
 }
@@ -221,6 +234,25 @@ fn by_rule(tasks: &[&Task]) -> Vec<RuleStats> {
     out
 }
 
+fn counts(it: impl Iterator<Item = String>) -> Vec<CountStats> {
+    let mut m: BTreeMap<String, usize> = BTreeMap::new();
+    for r in it {
+        *m.entry(r).or_default() += 1;
+    }
+    let mut v: Vec<CountStats> = m.into_iter().map(|(reason, count)| CountStats { reason, count }).collect();
+    v.sort_by(|a, b| b.count.cmp(&a.count).then(a.reason.cmp(&b.reason)));
+    v
+}
+
+fn by_fallback(tasks: &[&Task]) -> Vec<CountStats> {
+    counts(tasks.iter().filter_map(|t| t.fallback.clone()))
+}
+
+/// "codex: cooling down (rate limit)" counts under "cooling down (rate limit)".
+fn by_skipped(tasks: &[&Task]) -> Vec<CountStats> {
+    counts(tasks.iter().flat_map(|t| &t.skipped_reviewers).map(|s| s.split_once(": ").map_or(s.as_str(), |x| x.1).to_string()))
+}
+
 fn by_kind(tasks: &[&Task]) -> Vec<KindStats> {
     let mut groups: BTreeMap<&str, Vec<&Task>> = BTreeMap::new();
     for t in tasks {
@@ -319,6 +351,14 @@ pub fn render(s: &Stats, bold: &dyn Fn(&str) -> String) -> String {
             ));
         }
     }
+    for (title, list) in [("Fallbacks to one agent", &s.fallbacks), ("Reviewers left out", &s.skipped_reviewers)] {
+        if !list.is_empty() {
+            o.push_str(&format!("\n{}\n", bold(title)));
+            for c in list {
+                o.push_str(&format!("  {:>5}  {}\n", c.count, c.reason));
+            }
+        }
+    }
     if !s.kinds.is_empty() {
         o.push_str(&format!("\n{}\n", bold("Per kind of request")));
         o.push_str(&format!("  {:<10} {:>6}  {:<22} {:>8}\n", "kind", "turns", "most used profile", "success"));
@@ -377,6 +417,8 @@ pub(crate) mod tests {
             overridden: false,
             class_rule: None,
             pattern_rule: None,
+            fallback: None,
+            skipped_reviewers: vec![],
         }
     }
 
@@ -446,6 +488,26 @@ pub(crate) mod tests {
         let text = render(&s, &|t| t.to_string());
         assert!(text.contains("Per decision rule") && text.contains("review-lines-cascade"), "{text}");
         assert!(serde_json::to_value(&s).unwrap()["rules"][0]["rule"].is_string());
+    }
+
+    #[test]
+    fn fallbacks_and_left_out_reviewers_are_counted_per_reason() {
+        let mut a = task(0, "main", Status::Finished, None, 0.1, 1);
+        a.fallback = Some("no other model family available".into());
+        let mut b = task(0, "main", Status::Finished, None, 0.1, 1);
+        b.fallback = Some("no other model family available".into());
+        b.skipped_reviewers = vec!["codex: cooling down (rate limit)".into(), "agy: low quota".into()];
+        let mut c = task(0, "main", Status::Finished, None, 0.1, 1);
+        c.skipped_reviewers = vec!["claude: cooling down (rate limit)".into()];
+        let s = aggregate(&[a, b, c], NOW, 30, None);
+        assert_eq!(s.fallbacks, [CountStats { reason: "no other model family available".into(), count: 2 }]);
+        assert_eq!(s.skipped_reviewers[0], CountStats { reason: "cooling down (rate limit)".into(), count: 2 });
+        assert_eq!(s.skipped_reviewers.len(), 2);
+        let text = render(&s, &|t| t.to_string());
+        assert!(text.contains("Fallbacks to one agent") && text.contains("Reviewers left out"), "{text}");
+        let j = serde_json::to_value(&s).unwrap();
+        assert_eq!(j["fallbacks"][0]["count"], 2);
+        assert_eq!(j["skipped_reviewers"][0]["reason"], "cooling down (rate limit)");
     }
 
     #[test]
