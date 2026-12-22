@@ -49,6 +49,33 @@ pub struct PlanJson {
     pub critics: Vec<String>,
 }
 
+/// A rejected draft that was put back: the snapshots around it, so it can be recovered.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DraftSnapshot {
+    pub start: String,
+    pub end: String,
+    /// The files the draft wrote that still exist in `end`.
+    pub files: Vec<String>,
+}
+
+impl DraftSnapshot {
+    /// The command that brings the draft back.
+    pub fn recovery_command(&self) -> String {
+        let quote = |f: &String| {
+            if f.chars().all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c)) {
+                f.clone()
+            } else {
+                format!("'{}'", f.replace('\'', "'\\''"))
+            }
+        };
+        format!("git restore --source {} -- {}", self.end, self.files.iter().map(quote).collect::<Vec<_>>().join(" "))
+    }
+
+    pub fn recovery_text(&self) -> String {
+        format!("draft snapshot {} (tree before it: {}); to get it back: {}", self.end, self.start, self.recovery_command())
+    }
+}
+
 /// The object `--output-format json` prints on stdout once the run is over.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RunReport {
@@ -59,6 +86,8 @@ pub struct RunReport {
     pub final_text: String,
     pub changed_files: Vec<String>,
     pub notes: Vec<String>,
+    /// Set when a rejected draft was put back.
+    pub draft_snapshot: Option<DraftSnapshot>,
 }
 
 /// What `--usage-output-file` receives: the totals, then each pass.
@@ -257,7 +286,10 @@ pub fn drive(pattern: Pattern, team: &Team, main: &Profile, ctx: &Ctx, rn: &dyn 
     loop {
         match step {
             Step::Done(o) => {
-                d.notes.extend(o.notes);
+                // the orchestrator speaks of the chat's /redo; there is none here
+                d.notes.extend(
+                    o.notes.into_iter().map(|n| n.replace(", /redo restores it", ", the snapshot of the draft is printed to recover it")),
+                );
                 d.notes.extend(o.remarks.iter().map(remark_note));
                 break;
             }
@@ -555,6 +587,8 @@ fn written_paths(tools: &[(String, serde_json::Value)], root: &Path, cwd: &Path)
 /// What the guard found after a review pass.
 #[derive(Debug, Default, PartialEq)]
 pub struct Guarded {
+    /// The snapshot taken when the pass ended: the tree as it was.
+    pub after: String,
     pub reverted: Vec<String>,
     pub kept: Vec<String>,
     pub left: Vec<String>,
@@ -570,11 +604,12 @@ pub fn guard(cwd: &Path, before: &str, tools: &[(String, serde_json::Value)]) ->
         snapshot::files_between(cwd, before, &after)?.into_iter().map(|(_, p)| p).filter(|p| !named.contains(p)).collect();
     left.sort();
     let u = snapshot::restore_turn_only(cwd, before, &after, false, Some(&named))?;
-    Ok(Guarded { reverted: u.files.into_iter().map(|(_, p)| p).collect(), kept: u.kept, left })
+    Ok(Guarded { after, reverted: u.files.into_iter().map(|(_, p)| p).collect(), kept: u.kept, left })
 }
 
 fn guard_notes(who: &str, g: &Guarded) -> Vec<String> {
     let mut out = vec![];
+    let id: String = g.after.chars().take(12).collect();
     if !g.reverted.is_empty() || !g.kept.is_empty() {
         let mut s = format!(
             "⚠ {who} modified files during a review; changes reverted: {}",
@@ -583,10 +618,14 @@ fn guard_notes(who: &str, g: &Guarded) -> Vec<String> {
         if !g.kept.is_empty() {
             s.push_str(&format!(" (left as they are, edited since: {})", g.kept.join(", ")));
         }
+        s.push_str(&format!(" · tree after the review: snapshot {id}"));
         out.push(s);
     }
     if !g.left.is_empty() {
-        out.push(format!("⚠ changed during the review, not by {who}'s write tools: left as is: {}", g.left.join(", ")));
+        out.push(format!(
+            "⚠ changed during the review, not by {who}'s write tools: left as is: {} · tree after the review: snapshot {id}",
+            g.left.join(", ")
+        ));
     }
     out
 }
@@ -999,6 +1038,7 @@ mod tests {
             final_text: "fixed".into(),
             changed_files: vec!["a.rs".into()],
             notes: d.notes,
+            draft_snapshot: None,
         };
         let v: serde_json::Value = serde_json::from_str(&serde_json::to_string(&rep).unwrap()).unwrap();
         let keys: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
@@ -1027,6 +1067,28 @@ mod tests {
     }
 
     #[test]
+    fn the_draft_recovery_command_names_the_snapshot_and_quotes_odd_paths() {
+        let d = DraftSnapshot { start: "aaa".into(), end: "bbb".into(), files: vec!["src/a.rs".into(), "my file.txt".into()] };
+        assert_eq!(d.recovery_command(), "git restore --source bbb -- src/a.rs 'my file.txt'");
+        assert!(d.recovery_text().contains("bbb") && d.recovery_text().contains("aaa"));
+        // the orchestrator's /redo wording does not reach a headless run
+        let rn = Fake { restore_err: false, ..Fake::default() }
+            .say("codex-mid", reply("reject", "high", 1))
+            .say("claude-top", PassResult::new(Status::Failed, ""));
+        let dr = drive(Pattern::Cascade, &cascade_team(), &prof("claude-low"), &ctx(false), &rn);
+        assert!(dr.restored && dr.unresolved);
+        assert!(dr.notes.iter().all(|n| !n.contains("/redo")), "{:?}", dr.notes);
+    }
+
+    #[test]
+    fn headless_review_is_off_by_default_and_a_config_field() {
+        let c = Config::parse(crate::registry::tests::SAMPLE).unwrap();
+        assert!(!c.routing.headless_review);
+        let on = Config::parse(&format!("{}\n[routing]\nheadless_review = true\n", crate::registry::tests::SAMPLE)).unwrap();
+        assert!(on.routing.headless_review);
+    }
+
+    #[test]
     fn unknown_usage_stays_unknown_in_the_totals() {
         let p = |u: Usage| PassJson {
             role: "main".into(),
@@ -1045,6 +1107,7 @@ mod tests {
             final_text: String::new(),
             changed_files: vec![],
             notes: vec![],
+            draft_snapshot: None,
         };
         assert_eq!(rep.usage_report().total, Usage::default());
     }
@@ -1098,6 +1161,7 @@ mod tests {
         let notes = guard_notes("codex-mid", &g);
         assert_eq!(notes.len(), 2);
         assert!(notes[0].contains("changes reverted: ") && notes[1].contains("left as is: b.txt"));
+        assert!(notes.iter().all(|n| n.contains("tree after the review: snapshot ")), "{notes:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

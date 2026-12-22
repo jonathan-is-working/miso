@@ -40,6 +40,7 @@ avoid_below_pct = 20
 # review_diff_chars = 20000  # diff characters handed to the reviewers
 # critics = 2                # critics from other model families than the main
 # parallel_critics = true
+# headless_review = false    # `miso run` reviews at tier high/max even without --tier on the command line
 # learn = true               # adaptive gating from the local statistics
 
 # Unified conversation (`miso`): agents run headless, nobody can answer their approval

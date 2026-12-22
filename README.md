@@ -101,11 +101,11 @@ Inside `miso`, type `/help` for slash commands (`/agent`, `/worktree`, `/model`,
 
 ### Headless and CI
 
-`miso run` can review its own work without a terminal. At the `high` and `max` tiers (`miso run --tier high "..."`, or `[routing] tier`), a run that wrote files in a git repository is read by a judge (cascade) or by critics (critique, in parallel when `routing.parallel_critics` is on), then escalated to a stronger agent or revised, exactly as in the chat. Reviewers run read-only and miso checks the working tree afterwards. Outside a git repository there is nothing to read the change from: no review, with a note. Progress goes to stderr (`◆ judge codex-mid: revise · 2 issues`), the agent's text to stdout. Each pass is recorded in `tasks.json` with its role and verdict.
+`miso run` can review its own work without a terminal. The review is opt-in, because it costs quota and can put files back: it runs with `miso run --tier high "..."` (or `max`) on the command line, or with `[routing] headless_review = true`. A configured `tier = "high"` alone routes accordingly but does not review `miso run` (a note on stderr says so). A run that wrote files in a git repository is read by a judge (cascade) or by critics (critique, in parallel when `routing.parallel_critics` is on), then escalated to a stronger agent or revised, exactly as in the chat. Reviewers run read-only and miso checks the working tree afterwards. Outside a git repository there is nothing to read the change from: no review, with a note. Progress goes to stderr (`◆ judge codex-mid: revise · 2 issues`), the agent's text to stdout. Each pass is recorded in `tasks.json` with its role and verdict. When a rejected draft is put back, miso prints its snapshot id and a ready `git restore --source <snapshot> -- <files>` command on stderr (also in the json report as `draft_snapshot`), whatever happened to the escalation that followed.
 
 | Flag | Effect |
 |---|---|
-| `--output-format text\|json` | `text` (default) streams the agent's output. `json` prints one object on stdout at the end and sends everything else to stderr: `tier`, `pattern`, `plan` (`main`, `judge`, `escalate`, `critics`), `passes` (`role`, `profile`, `status`, `verdict`, `issues`, `usage`, `duration_ms`), `final_text`, `changed_files`, `notes` |
+| `--output-format text\|json` | `text` (default) streams the agent's output. `json` prints one object on stdout at the end and sends everything else to stderr: `tier`, `pattern`, `plan` (`main`, `judge`, `escalate`, `critics`), `passes` (`role`, `profile`, `status`, `verdict`, `issues`, `usage`, `duration_ms`), `final_text`, `changed_files`, `notes`, `draft_snapshot` (`start`, `end`, `files`, or null) |
 | `--usage-output-file <path>` | Write the token and cost totals, then those of each pass, as JSON |
 
 Exit codes, for CI:
@@ -114,7 +114,7 @@ Exit codes, for CI:
 |---|---|
 | `0` | Finished: accepted, nothing to review, or only remarks (nit, low, medium) that nobody acts on |
 | `1` | The main run failed |
-| `3` | Actionable issues remain: a critical or high issue, or a reject, that no revision or escalation fixed (it failed, or no agent was available) |
+| `3` | Only when a review ran. Actionable issues remain: a critical or high issue, or a reject, that no revision or escalation fixed (it failed, or no agent was available) |
 | `130` | Interrupted (Ctrl-C) |
 
 ```sh

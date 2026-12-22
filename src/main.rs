@@ -81,7 +81,7 @@ fn apply_routing(cfg: &mut Config, eco: bool, tier: Option<&str>) -> Result<(), 
 enum Cmd {
     /// New task: pick a configuration, then run the agent
     #[command(
-        after_long_help = "Review at the fusion tiers: with `--tier high|max` (or [routing] tier), a run that wrote files in a git\nrepository is read by a judge or by critics, then escalated or revised, as in the chat.\n\nExit codes:\n  0    finished: accepted, nothing to review, or only remarks (nit, low, medium)\n  1    the main run failed\n  3    actionable issues (critical or high, or a reject) remain: no revision or escalation ran or finished\n  130  interrupted (Ctrl-C)"
+        after_long_help = "Review at the fusion tiers: with `--tier high|max` on the command line (or `[routing] headless_review = true`), a run\nthat wrote files in a git repository is read by a judge or by critics, then escalated or revised, as in the chat.\nA configured `tier = \"high\"` alone routes accordingly but never reviews. If a rejected draft is put back, its snapshot\nand the `git restore` command that brings it back are printed on stderr.\n\nExit codes:\n  0    finished: accepted, nothing to review, or only remarks (nit, low, medium)\n  1    the main run failed\n  3    actionable issues (critical or high, or a reject) remain: no revision or escalation ran or finished\n  130  interrupted (Ctrl-C)"
     )]
     Run {
         /// Explicit profile (no selector call)
@@ -338,7 +338,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             let prompt = read_prompt(prompt)?;
             let cfg = load_cfg()?;
             let manual = ManualChoice { profile, agent, model, effort };
-            let outp = RunOut { json: output_format == "json", usage_file: usage_output_file };
+            let outp = RunOut { explicit_tier: tier_arg.is_some(), json: output_format == "json", usage_file: usage_output_file };
             run_task(&cfg, &cwd, &project, &st, &prompt, &manual, verbose, &outp, &open_store)
         }
         Some(Cmd::Continue { verbose, prompt }) => {
@@ -1124,6 +1124,8 @@ fn print_decision(st: &Style, d: &Decision, show: supervisor::Show) {
 /// How `miso run` reports: the agent's text as it comes (default) or one JSON object at the end.
 #[derive(Clone, Default)]
 struct RunOut {
+    /// `--tier` was given on the command line (a configured tier alone never makes `miso run` review).
+    explicit_tier: bool,
     json: bool,
     usage_file: Option<PathBuf>,
 }
@@ -1158,15 +1160,24 @@ fn run_task(
     // with json, stdout is for the result alone: everything else goes to stderr
     let show = if outp.json { Show::Stderr } else { Show::Stdout };
     let tier = fusion::Tier::from_config(&cfg.routing);
-    let reviewing = matches!(tier, fusion::Tier::High | fusion::Tier::Max);
+    let fusion_tier = matches!(tier, fusion::Tier::High | fusion::Tier::Max);
+    // reviewing costs quota and can put files back: only on request
+    let reviewing = fusion_tier && (outp.explicit_tier || cfg.routing.headless_review);
+    if fusion_tier && !reviewing {
+        eprintln!("{}", Style::detect().dim("  ◆ review off in miso run (use --tier high or routing.headless_review)"));
+    }
     let (decision, _) = decide(cfg, cwd, prompt, manual, true)?;
     print_decision(st, &decision, show);
     // the tree before the run: what it wrote is read from here
     let in_git = chat::snapshot::root(cwd).is_some();
     let mut notes: Vec<String> = vec![];
-    let start_snap = ((reviewing || outp.json) && in_git).then(|| chat::snapshot::take(cwd).ok()).flatten();
+    let mut snap_err: Option<String> = None;
+    let start_snap = if (reviewing || outp.json) && in_git { chat::snapshot::take(cwd).map_err(|e| snap_err = Some(e)).ok() } else { None };
     if outp.json && start_snap.is_none() {
-        notes.push("not a git repository: changed_files is empty".into());
+        notes.push(match &snap_err {
+            Some(e) => format!("no snapshot of the tree ({e}): changed_files is empty"),
+            None => "not a git repository: changed_files is empty".into(),
+        });
     }
     let new_task = |decision: &Decision| -> Result<String, String> {
         let mut store = open_store()?;
@@ -1214,14 +1225,18 @@ fn run_task(
     let mut team = headless::Team::default();
     let mut pattern = fusion::Pattern::Single;
     let mut driven = headless::Driven::default();
+    let mut draft: Option<headless::DraftSnapshot> = None;
     if reviewing && matches!(out.status, Status::Finished | Status::Suspect) {
         match &start_snap {
             Some(start) => {
                 let r = review_run(cfg, cwd, project, tier, prompt, &decision, &task_id, &out, start, verbose, show);
-                (pattern, team, driven) = (r.pattern, r.team, r.driven);
+                (pattern, team, driven, draft) = (r.pattern, r.team, r.driven, r.draft);
                 notes.extend(r.notes);
             }
-            None => notes.push("review skipped: not a git repository, nothing to read the change from".into()),
+            None => notes.push(match &snap_err {
+                Some(e) => format!("review skipped: no snapshot of the tree before the run ({e})"),
+                None => "review skipped: not a git repository, nothing to read the change from".into(),
+            }),
         }
     }
     notes.extend(std::mem::take(&mut driven.notes));
@@ -1249,6 +1264,7 @@ fn run_task(
         final_text: driven.final_text.or_else(|| out.final_text.clone()).unwrap_or_default(),
         changed_files,
         notes,
+        draft_snapshot: draft,
     };
     if let Some(path) = &outp.usage_file {
         let body = serde_json::to_string_pretty(&report.usage_report()).map_err(|e| e.to_string())?;
@@ -1261,6 +1277,7 @@ fn run_task(
 }
 
 struct Reviewed {
+    draft: Option<headless::DraftSnapshot>,
     pattern: fusion::Pattern,
     team: headless::Team,
     driven: headless::Driven,
@@ -1284,6 +1301,7 @@ fn review_run(
     show: supervisor::Show,
 ) -> Reviewed {
     let skipped = |why: String| Reviewed {
+        draft: None,
         pattern: fusion::Pattern::Single,
         team: headless::Team::default(),
         driven: headless::Driven::default(),
@@ -1312,7 +1330,7 @@ fn review_run(
     };
     eprintln!("{}", Style::detect().dim(&format!("  ◆ {} · {} — {}{roles_text}", tier.label(), plan.pattern, plan.reason)));
     if plan.pattern == fusion::Pattern::Single {
-        return Reviewed { pattern: plan.pattern, team: plan.team, driven: headless::Driven::default(), notes: vec![] };
+        return Reviewed { draft: None, pattern: plan.pattern, team: plan.team, driven: headless::Driven::default(), notes: vec![] };
     }
     let chain_id = chat::store::new_id();
     let (pattern, cid) = (plan.pattern.to_string(), chain_id.clone());
@@ -1344,7 +1362,17 @@ fn review_run(
         main_session: out.session.clone(),
     };
     let driven = headless::drive(plan.pattern, &plan.team, &decision.profile, &ctx, &runner);
-    Reviewed { pattern: plan.pattern, team: plan.team, driven, notes: vec![] }
+    // a rejected draft was put back: say where it is and how to get it back, whatever happened since
+    let draft = driven.restored.then(|| {
+        let files: Vec<String> = chat::snapshot::files_between(cwd, start, &runner.draft_end)
+            .map(|f| f.into_iter().filter(|(s, _)| *s != 'D').map(|(_, p)| p).collect())
+            .unwrap_or_default();
+        headless::DraftSnapshot { start: start.to_string(), end: runner.draft_end.clone(), files }
+    });
+    if let Some(d) = &draft {
+        eprintln!("{}", Style::detect().yellow(&format!("  ◆ the rejected draft was put back; {}", d.recovery_text())));
+    }
+    Reviewed { draft, pattern: plan.pattern, team: plan.team, driven, notes: vec![] }
 }
 
 /// The process-wide Ctrl-C flag (one handler: a failover or a review pass launches more runs).

@@ -350,6 +350,9 @@ pub struct RoutingConfig {
     /// Number of critics (other model families than the main).
     pub critics: usize,
     pub parallel_critics: bool,
+    /// `miso run` reviews its change at the tiers high and max even without `--tier` on the
+    /// command line (off: only an explicit `--tier high|max` reviews).
+    pub headless_review: bool,
     /// Adaptive gating from the local statistics.
     pub learn: bool,
 }
@@ -365,6 +368,7 @@ impl Default for RoutingConfig {
             review_diff_chars: 20000,
             critics: 2,
             parallel_critics: true,
+            headless_review: false,
             learn: true,
         }
     }

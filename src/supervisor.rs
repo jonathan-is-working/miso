@@ -131,6 +131,9 @@ pub fn execute(
     let mut cmd = adapter.command(launch);
     cmd.current_dir(cwd).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.stdin(if adapter.prompt_on_stdin() { Stdio::piped() } else { Stdio::null() });
+    // the agent leads its own process group: an interrupt or a kill reaches its descendants too
+    // (the terminal's Ctrl-C no longer does, so it is forwarded below)
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
 
     let (tx, rx) = mpsc::channel::<Line>();
     // ACP: a driver speaks the protocol with the agent and forwards its messages as lines
@@ -321,10 +324,12 @@ pub fn execute(
             if let Some(c) = &acp_ctl {
                 c.interrupt();
             }
+            signal_group(child.id(), libc::SIGINT);
             newline(&mut at_line_start);
             eprintln!("{}", st.yellow("■ interrupt requested — stopping the agent…"));
         }
         if interrupt_at.is_some_and(|t| t.elapsed() > GRACE) {
+            signal_group(child.id(), libc::SIGKILL);
             let _ = child.kill();
         }
         if exit_status.is_none() {
@@ -407,6 +412,14 @@ fn classify(
             Some((false, d)) => (Status::Failed, Some(d.unwrap_or_else(|| "the agent reported an error".into()))),
             None => (Status::Suspect, Some(format!("code 0 but no recognized end event{stderr_hint}"))),
         }
+    }
+}
+
+/// Send `sig` to the whole process group the agent leads.
+fn signal_group(pid: u32, sig: i32) {
+    // SAFETY: plain kill(2) on a group we created with process_group(0)
+    unsafe {
+        libc::kill(-(pid as i32), sig);
     }
 }
 
