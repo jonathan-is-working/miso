@@ -1,6 +1,7 @@
 mod acp_client;
 mod adapters;
 mod catalog;
+#[allow(dead_code)]
 mod chat;
 mod context;
 mod dashboard;
@@ -37,22 +38,23 @@ use supervisor::Style;
 #[derive(Parser)]
 #[command(
     name = "miso",
+    args_conflicts_with_subcommands = true,
     version,
     about = "Miso — picks and supervises claude / codex / agy",
-    long_about = "Miso — picks and supervises claude / codex / agy.\n\nWithout a sub-command: one conversation over the three subscriptions. Every message is routed (request + remaining quotas) to the fitting agent and model; an agent that missed the latest exchanges gets an excerpt of them. `miso embed` instead opens the chosen native CLI in an embedded terminal."
+    long_about = "Miso — picks and supervises claude / codex / agy.\n\nWithout a sub-command: the Codex terminal UI, backed by Miso (`miso ui`). Every message is routed (request + remaining quotas) to the fitting agent and model. `miso embed` instead opens the chosen native CLI in an embedded terminal."
 )]
 struct Cli {
     /// Configuration file (else $MISO_CONFIG (or $SR_CONFIG), ./miso.toml, ~/.config/miso/config.toml)
     #[arg(long, global = true)]
     config: Option<PathBuf>,
-    /// Resume a saved conversation (id from `miso sessions`; without a value: the project's most recent)
+    /// Resume a Codex session: without a value the most recent one, else its id (as `codex resume`)
     #[arg(short = 'r', long, num_args = 0..=1, default_missing_value = "last")]
     resume: Option<String>,
-    /// Start the conversation on an agent, `agent` or `agent/model[/effort]`, without the picker
-    #[arg(long)]
+    /// Removed with the former built-in chat (pick a model in the Codex UI with /model)
+    #[arg(long, hide = true)]
     agent: Option<String>,
-    /// Run this conversation in its own git worktree (branch miso/<id>), whatever chat.worktree says
-    #[arg(long)]
+    /// Removed with the former built-in chat
+    #[arg(long, hide = true)]
     worktree: bool,
     /// Quota-saving routing for this invocation (same as --tier eco), whatever [routing] says
     #[arg(long, global = true, conflicts_with = "tier")]
@@ -60,6 +62,9 @@ struct Cli {
     /// Routing tier for this invocation: standard | high | max | eco, whatever [routing] says
     #[arg(long, global = true, value_name = "TIER")]
     tier: Option<String>,
+    /// Initial prompt of the Codex UI
+    #[arg(trailing_var_arg = true)]
+    prompt: Vec<String>,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -124,15 +129,8 @@ enum Cmd {
         #[arg(long)]
         refresh: bool,
     },
-    /// Saved `miso` conversations (resume: miso --resume <id>)
-    Sessions {
-        /// All projects
-        #[arg(long)]
-        all: bool,
-        /// Plain list (default when not in a terminal)
-        #[arg(long)]
-        list: bool,
-    },
+    /// Pick a session to resume in the Codex UI (same as `miso ui -- resume`)
+    Sessions,
     /// Codex-compatible app-server backed by Miso's router (experimental): the stock Codex TUI
     /// connects with `codex --remote ws://127.0.0.1:PORT`
     Serve {
@@ -140,7 +138,7 @@ enum Cmd {
         #[arg(long, default_value = "ws://127.0.0.1:0", value_name = "ws://HOST:PORT")]
         listen: String,
     },
-    /// The Codex TUI as Miso's front-end (experimental): serves in-process, then runs `codex --remote`
+    /// The Codex TUI as Miso's front-end: serves in-process, then runs `codex --remote` (what bare `miso` does)
     Ui {
         /// Extra arguments for codex
         #[arg(last = true)]
@@ -279,20 +277,21 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
 
     match cli.cmd {
         None => {
-            use std::io::IsTerminal;
-            if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-                return Err("interactive mode needs a terminal; use `miso run \"…\"` otherwise (see `miso --help`)".into());
+            if cli.agent.is_some() || cli.worktree {
+                return Err(
+                    "--agent and --worktree went away with the former built-in chat: pick the model in the Codex UI (/model)".into()
+                );
             }
-            let cfg = load_cfg()?;
-            chat::run(chat::Env {
-                cfg,
-                cwd: cwd.clone(),
-                project,
-                resume: cli.resume.clone(),
-                agent: cli.agent.clone(),
-                worktree: cli.worktree,
-            })?;
-            Ok(ExitCode::SUCCESS)
+            let mut extra = Vec::new();
+            match cli.resume.as_deref() {
+                None => {}
+                Some("last") => extra.extend(["resume".to_string(), "--last".to_string()]),
+                Some(id) => extra.extend(["resume".to_string(), id.to_string()]),
+            }
+            if !cli.prompt.is_empty() {
+                extra.push(cli.prompt.join(" "));
+            }
+            serve::ui::run(load_cfg()?, cwd.clone(), &extra)
         }
         Some(Cmd::Models { refresh }) => {
             let cfg = load_cfg()?;
@@ -323,20 +322,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             println!("{}", st.dim(&format!("◆ CLI default · * default effort · listed {} · use: miso run --agent <a> --model <m> --effort <e>, or /model a/m/e in miso", sessions::fmt_ts(cat.fetched_at))));
             Ok(ExitCode::SUCCESS)
         }
-        Some(Cmd::Sessions { all, list }) => {
-            use std::io::IsTerminal;
-            if list || all || !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-                chat::store::print_list(&project, all);
-                return Ok(ExitCode::SUCCESS);
-            }
-            // the browser; Enter opens the conversation in miso
-            let picked = chat::browse_sessions(&project)?;
-            if let Some(id) = picked {
-                let cfg = load_cfg()?;
-                chat::run(chat::Env { cfg, cwd: cwd.clone(), project, resume: Some(id), agent: None, worktree: false })?;
-            }
-            Ok(ExitCode::SUCCESS)
-        }
+        Some(Cmd::Sessions) => serve::ui::run(load_cfg()?, cwd.clone(), &["resume".to_string()]),
         Some(Cmd::Approve { socket }) => {
             chat::approve::mcp_server(&socket)?;
             Ok(ExitCode::SUCCESS)
