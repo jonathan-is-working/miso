@@ -254,7 +254,7 @@ pub fn summarize(tasks: &[Task], configured: &[Profile], project: Option<&str>, 
             row.runs += 1;
             s.runs += 1;
             match r.status {
-                Status::Finished => {
+                Status::Finished | Status::Suspect => {
                     row.finished += 1;
                     s.finished += 1
                 }
@@ -463,7 +463,7 @@ fn status_style(s: Status) -> Style {
     Style::new().fg(match s {
         Status::Finished => th::ok(),
         Status::Failed => th::due(),
-        Status::Interrupted => th::warn(),
+        Status::Interrupted | Status::Suspect => th::warn(),
         _ => th::accent(),
     })
 }

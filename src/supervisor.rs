@@ -315,31 +315,34 @@ pub fn execute(
         }
     };
 
-    out.status = if interrupted.load(Ordering::SeqCst) {
-        out.error = Some("interrupted by the user".into());
-        Status::Interrupted
-    } else if !status.success() {
-        out.error = Some(match &result {
-            Some((false, Some(d))) => format!("{d}{}", stderr_hint()),
-            _ => {
-                format!("the CLI exited with {}{}", out.exit_code.map(|c| format!("code {c}")).unwrap_or("a signal".into()), stderr_hint())
-            }
-        });
-        Status::Failed
+    (out.status, out.error) = classify(interrupted.load(Ordering::SeqCst), status.success(), out.exit_code, result, &stderr_hint());
+    out
+}
+
+/// Final state of a run, and the note to show. Exit 0 without any recognized end event is
+/// `Suspect`: the process ended cleanly but nothing proves the agent finished its work.
+fn classify(
+    interrupted: bool,
+    success: bool,
+    exit_code: Option<i32>,
+    result: Option<(bool, Option<String>)>,
+    stderr_hint: &str,
+) -> (Status, Option<String>) {
+    if interrupted {
+        (Status::Interrupted, Some("interrupted by the user".into()))
+    } else if !success {
+        let e = match result {
+            Some((false, Some(d))) => format!("{d}{stderr_hint}"),
+            _ => format!("the CLI exited with {}{stderr_hint}", exit_code.map(|c| format!("code {c}")).unwrap_or("a signal".into())),
+        };
+        (Status::Failed, Some(e))
     } else {
         match result {
-            Some((true, _)) => Status::Finished,
-            Some((false, d)) => {
-                out.error = Some(d.unwrap_or_else(|| "the agent reported an error".into()));
-                Status::Failed
-            }
-            None => {
-                out.error = Some(format!("code 0 but no recognized end event{}", stderr_hint()));
-                Status::Finished
-            }
+            Some((true, _)) => (Status::Finished, None),
+            Some((false, d)) => (Status::Failed, Some(d.unwrap_or_else(|| "the agent reported an error".into()))),
+            None => (Status::Suspect, Some(format!("code 0 but no recognized end event{stderr_hint}"))),
         }
-    };
-    out
+    }
 }
 
 fn read_lines(r: impl std::io::Read, mut send: impl FnMut(String) -> bool) {
@@ -356,5 +359,33 @@ fn read_lines(r: impl std::io::Read, mut send: impl FnMut(String) -> bool) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_zero_without_end_event_is_suspect_with_a_note() {
+        let (st, note) = classify(false, true, Some(0), None, "; stderr: x");
+        assert_eq!(st, Status::Suspect);
+        assert!(note.unwrap().contains("no recognized end event; stderr: x"));
+    }
+
+    #[test]
+    fn other_outcomes_are_unchanged() {
+        assert_eq!(classify(false, true, Some(0), Some((true, None)), "").0, Status::Finished);
+        assert_eq!(classify(false, true, Some(0), Some((false, Some("d".into()))), "").1.as_deref(), Some("d"));
+        assert_eq!(classify(false, false, Some(2), None, "").0, Status::Failed);
+        assert_eq!(classify(true, false, None, None, "").0, Status::Interrupted);
+    }
+
+    #[test]
+    fn old_task_files_still_load_and_suspect_round_trips() {
+        let old: Status = serde_json::from_str("\"finished\"").unwrap();
+        assert_eq!(old, Status::Finished);
+        let s: Status = serde_json::from_str(&serde_json::to_string(&Status::Suspect).unwrap()).unwrap();
+        assert_eq!(s, Status::Suspect);
     }
 }

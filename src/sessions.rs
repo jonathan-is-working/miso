@@ -12,6 +12,8 @@ pub enum Status {
     Starting,
     Running,
     Finished,
+    /// Exit code 0 but no end event: the process ended cleanly, nothing proves the work was done.
+    Suspect,
     Failed,
     Interrupted,
 }
@@ -22,6 +24,7 @@ impl std::fmt::Display for Status {
             Status::Starting => "starting",
             Status::Running => "running",
             Status::Finished => "finished",
+            Status::Suspect => "suspect",
             Status::Failed => "failed",
             Status::Interrupted => "interrupted",
         })
@@ -249,7 +252,7 @@ impl Store {
         let mut o = (0, 0, 0);
         for r in self.data.tasks.iter().filter(|t| t.profile.id == profile_id).flat_map(|t| &t.runs) {
             match r.status {
-                Status::Finished => o.0 += 1,
+                Status::Finished | Status::Suspect => o.0 += 1,
                 Status::Failed => o.1 += 1,
                 Status::Interrupted => o.2 += 1,
                 _ => {}

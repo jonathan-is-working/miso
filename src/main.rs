@@ -830,7 +830,7 @@ fn launch(
         "{}",
         match out.status {
             Status::Finished => st.green(&head),
-            Status::Interrupted => st.yellow(&head),
+            Status::Interrupted | Status::Suspect => st.yellow(&head),
             _ => st.red(&head),
         }
     );
@@ -849,7 +849,7 @@ fn launch(
         None => println!("   Session: no native session received — `miso continue` will not be possible"),
     }
     Ok(match out.status {
-        Status::Finished => ExitCode::SUCCESS,
+        Status::Finished | Status::Suspect => ExitCode::SUCCESS,
         Status::Interrupted => ExitCode::from(130),
         _ => ExitCode::from(1),
     })
