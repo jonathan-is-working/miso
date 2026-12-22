@@ -687,7 +687,11 @@ fn thread_list(sh: &Shared, p: &Value) -> Value {
 }
 
 /// Subcommands the client's `/diff` needs: they only read the repository.
-const GIT_READ: [&str; 6] = ["diff", "status", "ls-files", "rev-parse", "log", "show"];
+const GIT_READ: [&str; 7] = ["diff", "status", "ls-files", "rev-parse", "log", "show", "config"];
+
+/// The only options `git config` may get: reading a value (the client probes `core.fsmonitor`
+/// and the diff filters), never setting, editing or naming another file.
+const GIT_CONFIG_READ: [&str; 6] = ["--get", "--get-regexp", "--null", "-z", "--name-only", "--local"];
 
 /// Arguments that make a read-only subcommand write, run a program or leave the repository.
 fn git_arg_refused(a: &str) -> bool {
@@ -733,6 +737,15 @@ pub fn git_argv(argv: &[&str], cwd: &Path) -> Result<Vec<String>, String> {
         return Err(format!("git {sub}: not allowed (only {})", GIT_READ.join(", ")));
     }
     let rest = &argv[i + 1..];
+    if sub == "config" {
+        let reads = rest.iter().any(|a| matches!(*a, "--get" | "--get-regexp"));
+        if !reads || rest.iter().any(|a| a.starts_with('-') && !GIT_CONFIG_READ.contains(a)) {
+            return Err("git config: only reading a value (--get, --get-regexp) is allowed".into());
+        }
+        let mut out: Vec<String> = ["git", "--no-pager", "config"].map(String::from).into();
+        out.extend(rest.iter().map(|a| a.to_string()));
+        return Ok(out);
+    }
     if let Some(bad) = rest.iter().find(|a| git_arg_refused(a)) {
         return Err(format!("git {sub} {bad}: argument not allowed"));
     }
@@ -960,7 +973,7 @@ mod tests {
         let cwd = Path::new("/work");
         assert!(git_argv(&["git", "-c", "alias.x=!sh -c id", "x"], cwd).is_err(), "an alias is not a reading subcommand");
         assert!(git_argv(&["sh", "-c", "id"], cwd).is_err());
-        for sub in ["config", "grep", "clone", "fetch", "checkout", "apply", "commit", "push", "difftool"] {
+        for sub in ["grep", "clone", "fetch", "checkout", "apply", "commit", "push", "difftool"] {
             assert!(git_argv(&["git", sub], cwd).is_err(), "{sub}");
         }
         for bad in ["--output=/tmp/x", "--ext-diff", "--textconv", "--upload-pack=x", "--git-dir=/x", "-c", "-O/tmp/o", "--exec=x"] {
@@ -971,6 +984,19 @@ mod tests {
         assert!(!v.iter().any(|a| a.contains("evil") || a.contains("/etc") || a.contains("/x")), "{v:?}");
         assert_eq!(v[..2], ["git", "--no-pager"]);
         assert!(v.contains(&"--no-ext-diff".to_string()) && v.contains(&"--cached".to_string()));
+        // git config: reading only
+        assert!(git_argv(&["git", "-c", "safe.bareRepository=explicit", "config", "--null", "--get", "core.fsmonitor"], cwd).is_ok());
+        assert!(git_argv(&["git", "config", "--get-regexp", "^diff\\."], cwd).is_ok());
+        for bad in [
+            &["git", "config", "-l"][..],
+            &["git", "config", "core.pager", "evil"],
+            &["git", "config", "--get", "--file", "/x", "k"],
+            &["git", "config", "--add", "a", "b"],
+            &["git", "config", "--unset", "a"],
+            &["git", "config", "-e"],
+        ] {
+            assert!(git_argv(bad, cwd).is_err(), "{bad:?}");
+        }
         // diff --no-index: only the client's own form
         assert!(git_argv(&["git", "diff", "--no-index", "--", "/dev/null", "src/a.rs"], cwd).is_ok());
         assert!(git_argv(&["git", "diff", "--no-index", "--", "/dev/null", "/etc/passwd"], cwd).is_err());
