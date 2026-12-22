@@ -1389,7 +1389,7 @@ fn review_run(
         diff: &plan.diff,
         stat: &plan.stat,
         diff_chars: cfg.routing.review_diff_chars,
-        limits: fusion::orchestrator::Limits { max_passes: cfg.routing.max_passes, review_rounds: cfg.routing.review_rounds },
+        limits: fusion::orchestrator::Limits { max_passes: cfg.routing.max_passes_for(tier), review_rounds: cfg.routing.review_rounds },
         parallel_critics: cfg.routing.parallel_critics,
         main_session: out.session.clone(),
     };

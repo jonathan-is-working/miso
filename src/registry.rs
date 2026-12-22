@@ -358,6 +358,10 @@ pub struct RoutingConfig {
     pub headless_review: bool,
     /// Adaptive gating from the local statistics.
     pub learn: bool,
+    /// `[routing.high]`: limits of the high tier.
+    pub high: TierLimits,
+    /// `[routing.max]`: limits of the max tier.
+    pub max: TierLimits,
     /// A fusion decision table replacing the embedded one (else
     /// `~/.config/miso/fusion-table.toml` when it exists).
     pub table: String,
@@ -376,12 +380,46 @@ impl Default for RoutingConfig {
             parallel_critics: true,
             headless_review: false,
             learn: true,
+            high: TierLimits::default(),
+            max: TierLimits::default(),
             table: String::new(),
         }
     }
 }
 
+/// `[routing.high]` / `[routing.max]`: what the flat `critics` and `max_passes` do for all tiers,
+/// set for one tier. A field left out falls back to the flat value when it was changed, else to
+/// the tier's own default (high: 2 critics in 4 passes; max: 3 critics in 5 passes).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct TierLimits {
+    pub critics: Option<usize>,
+    pub max_passes: Option<usize>,
+}
+
 impl RoutingConfig {
+    /// Critics wanted at `tier`.
+    pub fn critics_for(&self, tier: crate::fusion::Tier) -> usize {
+        use crate::fusion::Tier;
+        let (own, builtin) = match tier {
+            Tier::High => (self.high.critics, 2),
+            Tier::Max => (self.max.critics, 3),
+            _ => (None, self.critics),
+        };
+        own.unwrap_or(if self.critics != RoutingConfig::default().critics { self.critics } else { builtin })
+    }
+
+    /// Passes of a turn at most at `tier`, the main one included.
+    pub fn max_passes_for(&self, tier: crate::fusion::Tier) -> usize {
+        use crate::fusion::Tier;
+        let (own, builtin) = match tier {
+            Tier::High => (self.high.max_passes, 4),
+            Tier::Max => (self.max.max_passes, 5),
+            _ => (None, self.max_passes),
+        };
+        own.unwrap_or(if self.max_passes != RoutingConfig::default().max_passes { self.max_passes } else { builtin })
+    }
+
     fn validate(&self) -> Result<(), String> {
         if !matches!(self.mode.as_str(), "fusion" | "eco") {
             return Err(format!("[routing] mode \"{}\": expected fusion | eco", self.mode));
@@ -402,6 +440,18 @@ impl RoutingConfig {
                 self.critics,
                 self.critics + 2
             ));
+        }
+        for (name, tier) in [("high", crate::fusion::Tier::High), ("max", crate::fusion::Tier::Max)] {
+            let (c, m) = (self.critics_for(tier), self.max_passes_for(tier));
+            if c == 0 || m == 0 {
+                return Err(format!("[routing.{name}]: critics and max_passes must be at least 1"));
+            }
+            if m < c + 2 {
+                return Err(format!(
+                    "[routing.{name}] max_passes = {m}: too low for critics = {c} (needs at least critics + 2 = {}: the main pass, each critic and the revision)",
+                    c + 2
+                ));
+            }
         }
         Ok(())
     }
@@ -861,6 +911,34 @@ enabled = false
         assert!(Config::parse(&bad).unwrap_err().contains("critics + 2"));
         let ok = format!("{SAMPLE}\n[routing]\nmax_passes = 5\ncritics = 3\n");
         assert!(Config::parse(&ok).is_ok());
+    }
+
+    #[test]
+    fn tiers_have_their_own_critics_and_pass_limits_with_the_flat_values_as_fallback() {
+        use crate::fusion::Tier;
+        let c = Config::parse(SAMPLE).unwrap().routing;
+        assert_eq!((c.critics_for(Tier::High), c.max_passes_for(Tier::High)), (2, 4));
+        assert_eq!((c.critics_for(Tier::Max), c.max_passes_for(Tier::Max)), (3, 5));
+        assert_eq!((c.critics_for(Tier::Standard), c.max_passes_for(Tier::Standard)), (2, 4));
+        // a flat value that was changed applies to both tiers
+        let c = Config::parse(&format!("{SAMPLE}\n[routing]\ncritics = 1\nmax_passes = 3\n")).unwrap().routing;
+        assert_eq!((c.critics_for(Tier::Max), c.max_passes_for(Tier::Max)), (1, 3));
+        // the tier tables win
+        let t = format!("{SAMPLE}\n[routing]\ncritics = 1\nmax_passes = 3\n[routing.max]\ncritics = 3\nmax_passes = 6\n[routing.high]\nmax_passes = 8\n");
+        let c = Config::parse(&t).unwrap().routing;
+        assert_eq!((c.critics_for(Tier::Max), c.max_passes_for(Tier::Max)), (3, 6));
+        assert_eq!((c.critics_for(Tier::High), c.max_passes_for(Tier::High)), (1, 8));
+    }
+
+    #[test]
+    fn each_tier_needs_critics_plus_two_passes() {
+        let e = Config::parse(&format!("{SAMPLE}\n[routing.max]\ncritics = 3\nmax_passes = 4\n")).unwrap_err();
+        assert!(e.contains("[routing.max]") && e.contains("critics + 2 = 5"), "{e}");
+        let e = Config::parse(&format!("{SAMPLE}\n[routing.high]\ncritics = 3\n")).unwrap_err();
+        assert!(e.contains("[routing.high]"), "{e}");
+        assert!(Config::parse(&format!("{SAMPLE}\n[routing.high]\nmax_passes = 0\n")).is_err());
+        assert!(Config::parse(&format!("{SAMPLE}\n[routing.max]\nspeed = 3\n")).is_err());
+        assert!(Config::parse(&format!("{SAMPLE}\n[routing.max]\ncritics = 3\nmax_passes = 5\n")).is_ok());
     }
 
     #[test]

@@ -9,15 +9,14 @@ pub fn family(p: &Profile) -> (AgentKind, Option<&str>) {
     (p.agent, p.acp.as_deref())
 }
 
-/// Critics for a change written by `writer`: healthy, enabled profiles of OTHER agents that may
-/// take the critic role and pass `capable` (verified read-only), the best class first, one per
-/// agent, at most `n`. Ties keep the configuration order.
-pub fn pick_critics<'a>(
+/// The profiles that may criticise a change written by `writer`: healthy, enabled, of another
+/// family, allowed the critic role and verified read-only; the best class first, ties in
+/// configuration order.
+fn critic_pool<'a>(
     profiles: &'a [Profile],
     writer: Option<&Profile>,
     health: &Health,
     now: u64,
-    n: usize,
     capable: impl Fn(&Profile) -> bool,
 ) -> Vec<&'a Profile> {
     let mut pool: Vec<&Profile> = super::health::healthy(profiles, health, now)
@@ -28,16 +27,49 @@ pub fn pick_critics<'a>(
         .filter(|p| capable(p))
         .collect();
     pool.sort_by_key(|p| std::cmp::Reverse(p.class));
+    pool
+}
+
+/// The best profile of each family, in pool order.
+fn one_per_family<'a>(pool: &[&'a Profile]) -> Vec<&'a Profile> {
     let mut out: Vec<&Profile> = vec![];
     for p in pool {
-        if out.len() >= n {
-            break;
-        }
         if !out.iter().any(|o| family(o) == family(p)) {
             out.push(p);
         }
     }
     out
+}
+
+/// Up to `n` critics: one per family first, then (to reach `n`) the next best profiles of those
+/// same non-writer families that run a different model than every critic already chosen.
+fn fill<'a>(mut out: Vec<&'a Profile>, extra_pool: &[&'a Profile], n: usize) -> Vec<&'a Profile> {
+    out.truncate(n);
+    for p in extra_pool {
+        if out.len() >= n {
+            break;
+        }
+        if !out.iter().any(|o| o.id == p.id || o.model == p.model) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Critics for a change written by `writer`: healthy, enabled profiles of OTHER agents that may
+/// take the critic role and pass `capable` (verified read-only), the best class first, one per
+/// agent, then a different model of those agents when `n` asks for more than there are agents,
+/// at most `n`. Ties keep the configuration order.
+pub fn pick_critics<'a>(
+    profiles: &'a [Profile],
+    writer: Option<&Profile>,
+    health: &Health,
+    now: u64,
+    n: usize,
+    capable: impl Fn(&Profile) -> bool,
+) -> Vec<&'a Profile> {
+    let pool = critic_pool(profiles, writer, health, now, capable);
+    fill(one_per_family(&pool), &pool, n)
 }
 
 /// Quota left of a profile's agent, as a fraction (None: unknown).
@@ -59,7 +91,8 @@ fn avoid_low<'a>(pool: Vec<&'a Profile>, q: QuotaLeft, avoid_below: f64) -> Vec<
 }
 
 #[allow(clippy::too_many_arguments)]
-/// `pick_critics`, skipping a critic whose quota is under `avoid_below` when another exists.
+/// `pick_critics`, skipping a critic whose quota is under `avoid_below` when another exists. Up
+/// to three at tier max: a family each, then another model of a family that is not the writer's.
 pub fn pick_critics_with_quota<'a>(
     profiles: &'a [Profile],
     writer: Option<&Profile>,
@@ -70,8 +103,10 @@ pub fn pick_critics_with_quota<'a>(
     avoid_below: f64,
     capable: impl Fn(&Profile) -> bool,
 ) -> Vec<&'a Profile> {
-    let all = pick_critics(profiles, writer, health, now, usize::MAX, capable);
-    avoid_low(all, quota_left, avoid_below).into_iter().take(n).collect()
+    let pool = critic_pool(profiles, writer, health, now, capable);
+    let reps = avoid_low(one_per_family(&pool), quota_left, avoid_below);
+    let rest = avoid_low(pool, quota_left, avoid_below);
+    fill(reps, &rest, n)
 }
 
 /// The judge of a cascade: another family than `main`, class at least balanced, allowed to
@@ -318,5 +353,57 @@ mod tests {
         let lefts = [("x-top", 0.05), ("g-mid", 0.04)];
         let c = pick_critics_with_quota(&s, Some(&w), &Health::default(), 0, 2, &q(&lefts), 0.2, |_| true);
         assert_eq!(ids(&c), ["x-top", "g-mid"]);
+    }
+
+    fn pm(id: &str, agent: AgentKind, class: Class, model: &str) -> Profile {
+        let mut x = p(id, agent, class);
+        x.model = Some(model.into());
+        x
+    }
+
+    #[test]
+    fn a_third_critic_is_another_model_of_a_family_that_is_not_the_writers() {
+        let s = vec![
+            pm("c-top", AgentKind::Claude, Class::Frontier, "opus"),
+            pm("c-mid", AgentKind::Claude, Class::Balanced, "sonnet"),
+            pm("x-top", AgentKind::Codex, Class::Frontier, "gpt-a"),
+            pm("x-mid", AgentKind::Codex, Class::Balanced, "gpt-b"),
+            pm("x-dup", AgentKind::Codex, Class::Balanced, "gpt-b"),
+            pm("g-mid", AgentKind::Antigravity, Class::Balanced, "gem"),
+        ];
+        let w = s[0].clone();
+        let h = Health::default();
+        assert_eq!(ids(&pick_critics(&s, Some(&w), &h, 0, 2, |_| true)), ["x-top", "g-mid"]);
+        // never the writer's own family (c-mid), never the same model twice (x-dup)
+        assert_eq!(ids(&pick_critics(&s, Some(&w), &h, 0, 3, |_| true)), ["x-top", "g-mid", "x-mid"]);
+        assert_eq!(ids(&pick_critics(&s, Some(&w), &h, 0, 9, |_| true)), ["x-top", "g-mid", "x-mid"]);
+    }
+
+    #[test]
+    fn the_third_critic_honours_health_roles_capability_and_quota() {
+        let mut s = vec![
+            pm("c-top", AgentKind::Claude, Class::Frontier, "opus"),
+            pm("x-top", AgentKind::Codex, Class::Frontier, "gpt-a"),
+            pm("x-mid", AgentKind::Codex, Class::Balanced, "gpt-b"),
+            pm("g-mid", AgentKind::Antigravity, Class::Balanced, "gem"),
+        ];
+        let w = s[0].clone();
+        let none = [];
+        let ok = |l: &[(&str, f64)], s: &[Profile], h: &Health| ids(&pick_critics_with_quota(s, Some(&w), h, 20, 3, &q(l), 0.2, |_| true));
+        assert_eq!(ok(&none, &s, &Health::default()), ["x-top", "g-mid", "x-mid"]);
+        // the other model is skipped when its agent is cooling (so is its sibling)
+        let mut h = Health::default();
+        h.record_failure(AgentKind::Codex, FailKind::RateLimit, Some(1000), "", 10);
+        assert_eq!(ok(&none, &s, &h), ["g-mid"]);
+        // a role that excludes the critic role
+        s[2].roles = vec![Role::Main];
+        assert_eq!(ok(&none, &s, &Health::default()), ["x-top", "g-mid"]);
+        // not read-only capable
+        s[2].roles = vec![];
+        let c = pick_critics_with_quota(&s, Some(&w), &Health::default(), 20, 3, &q(&none), 0.2, |p| p.id != "x-mid");
+        assert_eq!(ids(&c), ["x-top", "g-mid"]);
+        // a low quota drops the extra while others are above
+        let lefts = [("x-mid", 0.05)];
+        assert_eq!(ok(&lefts, &s, &Health::default()), ["x-top", "g-mid"]);
     }
 }

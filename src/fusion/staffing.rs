@@ -150,7 +150,7 @@ pub fn staff(env: &Env, main: &Profile, pattern: Pattern, critics: usize) -> Sta
 }
 
 /// `staff` with the machine's health file and cached quotas.
-pub fn staff_for(cfg: &Config, main: &Profile, pattern: Pattern, _tier: Tier) -> Staff {
+pub fn staff_for(cfg: &Config, main: &Profile, pattern: Pattern, tier: Tier) -> Staff {
     if pattern == Pattern::Single {
         return Staff::default();
     }
@@ -170,7 +170,7 @@ pub fn staff_for(cfg: &Config, main: &Profile, pattern: Pattern, _tier: Tier) ->
         floor: cfg.min_remaining_pct / 100.0,
         capable: &capable,
     };
-    staff(&env, main, pattern, cfg.routing.critics)
+    staff(&env, main, pattern, cfg.routing.critics_for(tier))
 }
 
 #[cfg(test)]

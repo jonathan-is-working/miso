@@ -467,7 +467,7 @@ impl Chat {
         let (shown, truncated) = prompts::cap_diff(&plan.diff, env.cfg.routing.review_diff_chars);
         let roster =
             Roster { judge: plan.roster.judge.is_some(), escalate: plan.roster.escalate.is_some(), critics: plan.roster.critics.len() };
-        let limits = Limits { max_passes: env.cfg.routing.max_passes, review_rounds: env.cfg.routing.review_rounds };
+        let limits = Limits { max_passes: env.cfg.routing.max_passes_for(tier), review_rounds: env.cfg.routing.review_rounds };
         let run = FusionRun {
             orch: Orchestrator::new(plan.pattern, limits, roster),
             roster: plan.roster,
