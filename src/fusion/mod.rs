@@ -3,6 +3,7 @@
 pub mod failover;
 pub mod failure;
 pub mod health;
+pub mod orchestrator;
 pub mod policy;
 pub mod prompts;
 pub mod roles;
