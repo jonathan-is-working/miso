@@ -377,6 +377,11 @@ fn codex_app_server(exe: &Path, timeout: Duration) -> Result<AgentQuota, String>
 
 /// One read-only JSON-RPC call to `codex app-server` (initialize, then `method`); returns its result.
 pub fn codex_rpc(exe: &Path, method: &str, timeout: Duration) -> Result<serde_json::Value, String> {
+    codex_rpc_params(exe, method, serde_json::json!({}), timeout)
+}
+
+/// Like [`codex_rpc`] with explicit request params.
+pub fn codex_rpc_params(exe: &Path, method: &str, params: serde_json::Value, timeout: Duration) -> Result<serde_json::Value, String> {
     use std::io::{BufRead, Write};
     use std::process::Command;
     let mut child = Command::new(exe)
@@ -404,7 +409,7 @@ pub fn codex_rpc(exe: &Path, method: &str, timeout: Duration) -> Result<serde_js
     for m in msgs {
         let _ = writeln!(stdin, "{m}");
     }
-    let _ = writeln!(stdin, "{}", serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": {}}));
+    let _ = writeln!(stdin, "{}", serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params}));
     let _ = stdin.flush();
     let end = std::time::Instant::now() + timeout;
     let res = loop {

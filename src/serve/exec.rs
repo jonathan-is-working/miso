@@ -211,6 +211,8 @@ impl translate::Differ for GitDiffer {
 pub enum Pick {
     Tier(fusion::Tier),
     Profile(String),
+    /// A model of the native catalogue (`codex:gpt-6.3-astra`): agent and model.
+    Native(String, String),
 }
 
 /// The tier slug of a model id (`miso-high`), if it is one.
@@ -223,7 +225,12 @@ pub fn pick_of_model(cfg: &Config, model: Option<&str>) -> Option<Pick> {
     if let Some(t) = tier_of_model(m) {
         return Some(Pick::Tier(t));
     }
-    cfg.profiles.iter().find(|p| p.id == m && p.enabled).map(|p| Pick::Profile(p.id.clone()))
+    if let Some(p) = cfg.profiles.iter().find(|p| p.id == m && p.enabled) {
+        return Some(Pick::Profile(p.id.clone()));
+    }
+    let (agent, model) = m.split_once(':')?;
+    AgentKind::parse(agent)?;
+    Some(Pick::Native(agent.to_string(), model.to_string()))
 }
 
 pub fn source_label(s: &Source) -> String {
@@ -249,6 +256,10 @@ pub fn route(cfg: &Config, cwd: &Path, request: &str, pick: &Pick, holder: Optio
     let (manual, tier) = match pick {
         Pick::Profile(id) => (ManualChoice { profile: Some(id.clone()), ..Default::default() }, fusion::Tier::from_config(&cfg.routing)),
         Pick::Tier(t) => (ManualChoice::default(), *t),
+        Pick::Native(agent, model) => (
+            ManualChoice { agent: Some(agent.clone()), model: Some(model.clone()), ..Default::default() },
+            fusion::Tier::from_config(&cfg.routing),
+        ),
     };
     let prefer = holder.filter(|_| cfg.chat.sticky && !manual.is_set()).map(|agent| crate::Prefer {
         agent,

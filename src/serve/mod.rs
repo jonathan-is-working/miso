@@ -421,6 +421,18 @@ pub fn model_list(cfg: &Config, default: &str) -> Value {
         let effort = p.effort.as_deref().filter(|e| ["low", "medium", "high"].contains(e)).unwrap_or("medium");
         data.push(entry(&p.id, &p.id, &format!("Manual: {}", p.label()), effort));
     }
+    if cfg.routing.catalog != "off" {
+        for m in crate::catalog::load(cfg, false).models.iter().filter(|m| m.acp.is_none()) {
+            let id = format!("{}:{}", m.agent, m.id);
+            let efforts: Vec<Value> = m.efforts.iter().map(|e| json!({"reasoningEffort": e, "description": e})).collect();
+            let mut v = entry(&id, &m.label, &m.description, m.default_effort.as_deref().unwrap_or("medium"));
+            v["hidden"] = json!(m.legacy);
+            if !efforts.is_empty() {
+                v["supportedReasoningEfforts"] = json!(efforts);
+            }
+            data.push(v);
+        }
+    }
     json!({"data": data, "nextCursor": null})
 }
 
@@ -1004,8 +1016,10 @@ mod tests {
     #[test]
     fn model_list_has_tiers_then_enabled_profiles() {
         let sh = shared();
-        let (tx, _rx) = channel();
-        let r = dispatch(&sh, &tx, "model/list", &json!({})).unwrap();
+        // catalog off: the native models come from the installed CLIs, not from the test
+        let mut cfg = sh.cfg.clone();
+        cfg.routing.catalog = "off".into();
+        let r = model_list(&cfg, "miso-standard");
         let ids: Vec<&str> = r["data"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
         assert_eq!(ids, ["miso-standard", "miso-high", "miso-max", "miso-eco", "a"]);
         assert_eq!(r["data"][0]["displayName"], "miso · standard");
@@ -1143,6 +1157,11 @@ mod tests {
         let sh = shared();
         assert_eq!(exec::pick_of_model(&sh.cfg, Some("miso-high")), Some(exec::Pick::Tier(crate::fusion::Tier::High)));
         assert_eq!(exec::pick_of_model(&sh.cfg, Some("a")), Some(exec::Pick::Profile("a".into())));
+        assert_eq!(
+            exec::pick_of_model(&sh.cfg, Some("codex:gpt-6.3-astra")),
+            Some(exec::Pick::Native("codex".into(), "gpt-6.3-astra".into()))
+        );
+        assert_eq!(exec::pick_of_model(&sh.cfg, Some("nope:x")), None);
         assert_eq!(exec::pick_of_model(&sh.cfg, Some("off")), None);
         assert_eq!(exec::pick_of_model(&sh.cfg, Some("gpt-6")), None);
     }

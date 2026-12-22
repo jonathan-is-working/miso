@@ -80,8 +80,19 @@ fn claude_models() -> Vec<ModelInfo> {
 }
 
 fn codex_models(exe: &std::path::Path) -> Result<Vec<ModelInfo>, String> {
-    let r = crate::quotas::codex_rpc(exe, "model/list", Duration::from_secs(10))?;
-    Ok(parse_codex_models(&r))
+    // every page, hidden models included (they land under "More models")
+    let mut all = vec![];
+    let mut cursor = serde_json::Value::Null;
+    for _ in 0..10 {
+        let params = serde_json::json!({"includeHidden": true, "limit": 200, "cursor": cursor});
+        let r = crate::quotas::codex_rpc_params(exe, "model/list", params, Duration::from_secs(10))?;
+        all.extend(r["data"].as_array().cloned().unwrap_or_default());
+        match r["nextCursor"].as_str() {
+            Some(c) => cursor = c.into(),
+            None => break,
+        }
+    }
+    Ok(parse_codex_models(&serde_json::json!({ "data": all })))
 }
 
 pub fn parse_codex_models(r: &serde_json::Value) -> Vec<ModelInfo> {
@@ -89,8 +100,8 @@ pub fn parse_codex_models(r: &serde_json::Value) -> Vec<ModelInfo> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|m| m["hidden"] != true)
         .filter_map(|m| {
+            let hidden = m["hidden"] == true;
             let id = m["model"].as_str().or(m["id"].as_str())?.to_string();
             Some(ModelInfo {
                 agent: AgentKind::Codex,
@@ -104,7 +115,7 @@ pub fn parse_codex_models(r: &serde_json::Value) -> Vec<ModelInfo> {
                 default_effort: m["defaultReasoningEffort"].as_str().map(String::from),
                 description: m["description"].as_str().unwrap_or("").to_string(),
                 default: m["isDefault"] == true,
-                legacy: false,
+                legacy: hidden,
                 acp: None,
                 id,
             })
@@ -285,7 +296,8 @@ mod tests {
     fn parses_native_lists_and_augments() {
         let r: serde_json::Value = serde_json::from_str(r#"{"data":[{"id":"gpt-6.2-sol","model":"gpt-6.2-sol","displayName":"GPT-6.2-Sol","description":"Fast model","hidden":false,"supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"ultra"}],"defaultReasoningEffort":"low","isDefault":true},{"id":"x","model":"x","hidden":true}]}"#).unwrap();
         let codex = parse_codex_models(&r);
-        assert_eq!(codex.len(), 1);
+        assert_eq!(codex.len(), 2);
+        assert!(codex[1].legacy && !codex[0].legacy);
         assert_eq!((codex[0].efforts.clone(), codex[0].default), (vec!["low".to_string(), "ultra".to_string()], true));
         let agy = parse_agy_models("Fetching available models...\ngemini-3.8-flash-low\tGemini 3.8 Flash (Low)\n");
         assert_eq!(agy.len(), 1);

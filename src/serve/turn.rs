@@ -438,7 +438,7 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
     // the tier of the turn: the model picker's, else the configured one; a profile picked by hand is a single pass
     let tier = match &pick {
         exec::Pick::Tier(t) => Some(*t),
-        exec::Pick::Profile(_) => None,
+        exec::Pick::Profile(_) | exec::Pick::Native(..) => None,
     };
     let mut fusion_tier = tier.filter(|t| matches!(t, Tier::High | Tier::Max));
     let project = cwd.display().to_string();
