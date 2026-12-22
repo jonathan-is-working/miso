@@ -245,3 +245,14 @@ fn a_failing_profile_is_replaced_by_its_twin_in_fusion_tiers_and_eco_ignores_it(
     let plain = run(&c, "change the colour of the button", Tier::Eco, None, None, &Input::default(), "claude-mid");
     assert_eq!((eco.id, eco.notes), (plain.id, plain.notes));
 }
+
+#[test]
+fn the_class_decision_names_its_rule_in_the_notes_and_on_the_decision() {
+    let c = config();
+    let r = run(&c, "fix the auth middleware", Tier::Standard, Some((0.1, 0.1)), None, &Input::default(), "codex-mid");
+    assert!(has(&r, "required class: frontier (rule class-risk-high)"), "{:?}", r.notes);
+    let r = run(&c, "change the colour of the button", Tier::High, Some((0.1, 0.1)), None, &Input::default(), "claude-mid");
+    assert!(has(&r, "(rule class-default)"), "{:?}", r.notes);
+    let eco = run(&c, "change the colour of the button", Tier::Eco, Some((0.1, 0.1)), None, &Input::default(), "claude-mid");
+    assert!(!has(&eco, "rule "), "{:?}", eco.notes);
+}

@@ -11,6 +11,7 @@ pub mod prompts;
 pub mod roles;
 pub mod signals;
 pub mod stats;
+pub mod table;
 pub mod verdict;
 
 use crate::registry::RoutingConfig;
@@ -118,6 +119,18 @@ impl Class {
             "medium" => Some(Class::Balanced),
             "high" => Some(Class::Frontier),
             _ => None,
+        }
+    }
+}
+
+impl FromStr for Class {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Class, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "fast" => Ok(Class::Fast),
+            "balanced" => Ok(Class::Balanced),
+            "frontier" => Ok(Class::Frontier),
+            other => Err(format!("unknown class \"{other}\": expected fast | balanced | frontier")),
         }
     }
 }

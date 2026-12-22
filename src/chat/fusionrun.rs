@@ -28,6 +28,8 @@ pub(super) struct FusionRoster {
 pub(super) struct FusionPlan {
     pub pattern: Pattern,
     pub reason: String,
+    /// The table rule that chose the pattern (None: not decided by the table).
+    pub rule: Option<String>,
     pub diff: String,
     pub stat: String,
     /// Snapshot at the end of the main pass (the draft is `start..end`).
@@ -322,13 +324,18 @@ pub fn plan_turn(
     let main = &decision.profile;
     // a turn that wrote nothing is a text answer: criticised only at tier Max, when it is risky
     let text_answer = changed.lines == 0 && changed.files == 0;
-    let (mut pattern, mut reason) = if text_answer && !adapters::review_capable(cfg, main) {
+    let table_pattern = |answer: Option<usize>| {
+        let h =
+            policy::pattern_in(&cfg.table, tier, &sig, main.class, changed, decision.review_worth, cfg.routing.review_min_lines, answer);
+        (h.pattern, format!("{} [rule {}]", h.reason, h.rule), Some(h.rule))
+    };
+    let (mut pattern, mut reason, rule) = if text_answer && !adapters::review_capable(cfg, main) {
         // the correction runs read-only: an agent that cannot be held to it is not asked to
-        (Pattern::Single, "text answer: the main agent cannot run read-only, no review".to_string())
+        (Pattern::Single, "text answer: the main agent cannot run read-only, no review".to_string(), None)
     } else if text_answer {
-        policy::choose_answer_review(tier, &sig, answer.trim().chars().count())
+        table_pattern(Some(answer.trim().chars().count()))
     } else {
-        policy::choose_pattern(tier, &sig, main.class, changed, decision.review_worth, cfg.routing.review_min_lines)
+        table_pattern(None)
     };
     // the judge nearly always accepted this kind of turn: no review (the samples age out, so it comes back)
     let mut skipped = false;
@@ -360,7 +367,7 @@ pub fn plan_turn(
         }
     }
     let answer = (text_answer && pattern != Pattern::Single).then(|| answer.trim().to_string());
-    Ok(FusionPlan { pattern, reason, diff, stat, end, roster, answer, skipped })
+    Ok(FusionPlan { pattern, reason, rule, diff, stat, end, roster, answer, skipped })
 }
 
 fn remarks_text(r: &[verdict::MergedIssue]) -> Vec<String> {
@@ -435,6 +442,9 @@ impl Chat {
         );
         let Some(Entry::Turn { user, reply, .. }) = self.entries.get_mut(entry) else { return };
         reply.fusion_note = Some(note.clone());
+        if let (Some(tid), Some(rule)) = (reply.task_id.clone(), plan.rule.clone()) {
+            sessions::Store::annotate(&sessions::default_dir(), &tid, |t| t.pattern_rule = Some(rule));
+        }
         if plan.pattern == Pattern::Single {
             if plan.skipped {
                 let main = reply.decision.as_ref().map(|d| d.profile.id.clone()).unwrap_or_default();

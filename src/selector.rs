@@ -59,6 +59,9 @@ pub struct Decision {
     /// The selector found the answer worth a review pass (fusion tiers only; eco never sets it).
     #[serde(default)]
     pub review_worth: bool,
+    /// The fusion table rule that set the class this turn required (fusion tiers only).
+    #[serde(default)]
+    pub class_rule: Option<String>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -166,6 +169,7 @@ pub fn resolve_manual(cfg: &Config, choice: &ManualChoice, exe_available: &dyn F
         selector_usage: None,
         selector_called: false,
         review_worth: false,
+        class_rule: None,
     })
 }
 
@@ -194,6 +198,7 @@ pub fn select_auto(
             selector_usage: None,
             selector_called: false,
             review_worth: false,
+            class_rule: None,
         });
     }
     if let Some(d) = resolve_local(cfg, admissible, request, quota_left) {
@@ -239,6 +244,7 @@ fn fallback_decision(cfg: &Config, admissible: &[&Profile], why: String, usage: 
             selector_usage: usage,
             selector_called: false,
             review_worth: false,
+            class_rule: None,
         }),
         None => Err(format!("{why}; and the reference configuration \"{}\" is not admissible", cfg.reference)),
     }
@@ -260,14 +266,30 @@ fn ask(cfg: &Config, admissible: &[&Profile], llm: LlmFn, system: &str, user: &s
             if let Some(e) = effort.filter(|e| cfg.efforts.get(&p.id).is_some_and(|l| l.contains(e))) {
                 profile.effort = Some(e);
             }
-            Ok(Decision { profile, source: Source::Llm, reason, selector_usage: reply.usage, selector_called: true, review_worth })
+            Ok(Decision {
+                profile,
+                source: Source::Llm,
+                reason,
+                selector_usage: reply.usage,
+                selector_called: true,
+                review_worth,
+                class_rule: None,
+            })
         }
         Err(why) => fallback(why, reply.usage),
     })
 }
 
 fn local(profile: &Profile, source: Source, reason: String) -> Decision {
-    Decision { profile: profile.clone(), source, reason, selector_usage: None, selector_called: false, review_worth: false }
+    Decision {
+        profile: profile.clone(),
+        source,
+        reason,
+        selector_usage: None,
+        selector_called: false,
+        review_worth: false,
+        class_rule: None,
+    }
 }
 
 /// The first `[[rule]]` whose text appears in the request and whose profile is admissible.

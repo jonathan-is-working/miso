@@ -428,6 +428,8 @@ pub fn drive(pattern: Pattern, team: &Team, main: &Profile, ctx: &Ctx, rn: &dyn 
 pub struct ReviewPlan {
     pub pattern: Pattern,
     pub reason: String,
+    /// The table rule that chose the pattern.
+    pub rule: String,
     pub diff: String,
     pub stat: String,
     pub team: Team,
@@ -455,8 +457,8 @@ pub fn plan_review(
     let changed = ChangeStats { files: files.len(), lines: count_lines(&diff) };
     let sig = signals::signals(prompt, 0);
     let main = &decision.profile;
-    let (mut pattern, mut reason) =
-        policy::choose_pattern(tier, &sig, main.class, changed, decision.review_worth, cfg.routing.review_min_lines);
+    let hit = policy::pattern_in(&cfg.table, tier, &sig, main.class, changed, decision.review_worth, cfg.routing.review_min_lines, None);
+    let (mut pattern, mut reason, rule) = (hit.pattern, format!("{} [rule {}]", hit.reason, hit.rule), hit.rule);
     // the judge nearly always accepted this kind of turn: no review
     if let (true, Some(why)) = (pattern != Pattern::Single, learned.and_then(|l| l.skip_review(&sig.kind.to_string(), main.class))) {
         (pattern, reason) = (Pattern::Single, why);
@@ -484,7 +486,7 @@ pub fn plan_review(
             }
         }
     }
-    Ok(ReviewPlan { pattern, reason, diff, stat, team })
+    Ok(ReviewPlan { pattern, reason, rule, diff, stat, team })
 }
 
 pub fn plan_json(main: &Profile, team: &Team) -> PlanJson {
@@ -1103,6 +1105,7 @@ mod tests {
             selector_usage: None,
             selector_called: false,
             review_worth: false,
+            class_rule: None,
         };
         let p = plan_review(&cfg, &dir, Tier::High, "change the colour", &d, &start, &end, None).unwrap();
         assert_eq!(p.pattern, Pattern::Single);

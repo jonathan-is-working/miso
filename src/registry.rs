@@ -312,6 +312,9 @@ pub struct Config {
     /// `[routing]`: eco / fusion mode and the review tiers.
     #[serde(default)]
     pub routing: RoutingConfig,
+    /// The fusion decision table in force (embedded, or the `routing.table` file).
+    #[serde(skip)]
+    pub table: std::sync::Arc<crate::fusion::table::Table>,
     /// Reasoning efforts each profile's model accepts (filled from the native catalogue,
     /// not read from the file). Used by the selector to pick an effort.
     #[serde(skip)]
@@ -355,6 +358,9 @@ pub struct RoutingConfig {
     pub headless_review: bool,
     /// Adaptive gating from the local statistics.
     pub learn: bool,
+    /// A fusion decision table replacing the embedded one (else
+    /// `~/.config/miso/fusion-table.toml` when it exists).
+    pub table: String,
 }
 
 impl Default for RoutingConfig {
@@ -370,6 +376,7 @@ impl Default for RoutingConfig {
             parallel_critics: true,
             headless_review: false,
             learn: true,
+            table: String::new(),
         }
     }
 }
@@ -541,16 +548,42 @@ pub fn validate_effort(agent: AgentKind, effort: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `~/` read as the home folder.
+fn expand_home(p: &str) -> PathBuf {
+    match (p.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(h)) => PathBuf::from(h).join(rest),
+        _ => PathBuf::from(p),
+    }
+}
+
+/// `~/.config/miso/fusion-table.toml` (under `$XDG_CONFIG_HOME` when set).
+fn default_table_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("miso").join("fusion-table.toml"))
+}
+
 impl Config {
     pub fn parse(text: &str) -> Result<Config, String> {
-        let cfg: Config = toml::from_str(text).map_err(|e| format!("invalid configuration: {e}"))?;
+        let mut cfg: Config = toml::from_str(text).map_err(|e| format!("invalid configuration: {e}"))?;
         cfg.validate()?;
+        if !cfg.routing.table.trim().is_empty() {
+            cfg.table = std::sync::Arc::new(crate::fusion::table::Table::load(&expand_home(&cfg.routing.table))?);
+        }
         Ok(cfg)
     }
 
     pub fn load(path: &Path) -> Result<Config, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        Config::parse(&text).map_err(|e| format!("{} : {e}", path.display()))
+        let mut cfg = Config::parse(&text).map_err(|e| format!("{} : {e}", path.display()))?;
+        // the user's own table, when the configuration does not name one
+        if cfg.routing.table.trim().is_empty() {
+            if let Some(f) = default_table_path().filter(|f| f.is_file()) {
+                cfg.table = std::sync::Arc::new(crate::fusion::table::Table::load(&f)?);
+            }
+        }
+        Ok(cfg)
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -828,6 +861,22 @@ enabled = false
         assert!(Config::parse(&bad).unwrap_err().contains("critics + 2"));
         let ok = format!("{SAMPLE}\n[routing]\nmax_passes = 5\ncritics = 3\n");
         assert!(Config::parse(&ok).is_ok());
+    }
+
+    #[test]
+    fn routing_table_points_at_a_decision_table_and_a_broken_one_is_a_startup_error() {
+        let dir = std::env::temp_dir().join(format!("miso-cfg-table-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("t.toml");
+        let good =
+            "version = 1\n[[class_rule]]\nid = \"all-fast\"\nclass = \"fast\"\n[[pattern_rule]]\nid = \"never\"\npattern = \"single\"\n";
+        std::fs::write(&f, good).unwrap();
+        let c = Config::parse(&format!("{SAMPLE}\n[routing]\ntable = \"{}\"\n", f.display())).unwrap();
+        assert_eq!(c.table.class_rules[0].id, "all-fast");
+        std::fs::write(&f, good.replace("class = \"fast\"", "class = \"huge\"")).unwrap();
+        let e = Config::parse(&format!("{SAMPLE}\n[routing]\ntable = \"{}\"\n", f.display())).unwrap_err();
+        assert!(e.contains("t.toml") && e.contains("all-fast") && e.contains("unknown class"), "{e}");
+        assert_eq!(Config::parse(SAMPLE).unwrap().table.class_rules[0].id, "class-max");
     }
 
     #[test]

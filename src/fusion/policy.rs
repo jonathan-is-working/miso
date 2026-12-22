@@ -1,27 +1,23 @@
 //! Fusion routing policy: which class a request needs and which candidates may serve it.
 //! Pure functions over the candidate list, the signals and the quota readings: no I/O.
 
-use super::signals::{Kind, Risk, Scope, Signals};
-use super::{Class, Pattern, Role, Tier};
+use super::signals::Signals;
+use super::table::{PatternCtx, PatternHit, Table};
+#[cfg(test)]
+use super::Pattern;
+use super::{Class, Role, Tier};
 use crate::registry::{AgentKind, Profile};
 
-/// The class a request needs at this tier.
+/// The class a request needs at this tier, and the id of the table rule that said so.
+pub fn class_in(table: &Table, s: &Signals, tier: Tier) -> (Class, String) {
+    let (c, rule) = table.class(s, tier);
+    (c, rule.to_string())
+}
+
+/// `class_in` with the embedded table (the parity tests of the former hard-coded policy).
+#[cfg(test)]
 pub fn required_class(s: &Signals, tier: Tier) -> Class {
-    if tier == Tier::Max {
-        return Class::Frontier;
-    }
-    let base = if s.risk == Risk::High || (matches!(s.kind, Kind::Refactor | Kind::Feature) && s.scope == Scope::Multi) {
-        Class::Frontier
-    } else if matches!(s.kind, Kind::Question | Kind::Explain) && s.risk == Risk::Low {
-        Class::Fast
-    } else {
-        Class::Balanced
-    };
-    if tier == Tier::High {
-        base.max(Class::Balanced)
-    } else {
-        base
-    }
+    class_in(&Table::embedded(), s, tier).0
 }
 
 /// The agent holding the conversation.
@@ -39,6 +35,8 @@ pub struct Narrowed<'a> {
     pub candidates: Vec<&'a Profile>,
     pub notes: Vec<String>,
     pub required: Class,
+    /// The class rule that said what is required.
+    pub required_rule: String,
 }
 
 fn name(k: AgentKind) -> String {
@@ -53,7 +51,9 @@ fn name(k: AgentKind) -> String {
 /// role, capability (class >= required, else the best class there is), the agent holding the
 /// conversation when it is capable, the cheapest sufficient class, then a soft quota penalty.
 /// What is left goes to the selector (or is the answer when it is a single configuration).
-pub fn narrow<'a>(
+#[allow(clippy::too_many_arguments)]
+pub fn narrow_in<'a>(
+    table: &Table,
     cands: &[&'a Profile],
     s: &Signals,
     tier: Tier,
@@ -61,11 +61,11 @@ pub fn narrow<'a>(
     quota_left: &dyn Fn(&Profile) -> Option<f64>,
     holder: Option<&Holder>,
 ) -> Narrowed<'a> {
-    let required = required_class(s, tier);
+    let (required, required_rule) = class_in(table, s, tier);
     let mut notes = vec![];
     let mut set: Vec<&'a Profile> = cands.to_vec();
     if set.is_empty() {
-        return Narrowed { candidates: set, notes, required };
+        return Narrowed { candidates: set, notes, required, required_rule };
     }
     // roles: a profile that lists roles must list `main` (the pass that answers the user)
     let can_main: Vec<&Profile> = set.iter().copied().filter(|p| p.roles.is_empty() || p.roles.contains(&Role::Main)).collect();
@@ -112,7 +112,20 @@ pub fn narrow<'a>(
         ));
         set = above;
     }
-    Narrowed { candidates: set, notes, required }
+    Narrowed { candidates: set, notes, required, required_rule }
+}
+
+/// `narrow_in` with the embedded table.
+#[cfg(test)]
+pub fn narrow<'a>(
+    cands: &[&'a Profile],
+    s: &Signals,
+    tier: Tier,
+    avoid_below: f64,
+    quota_left: &dyn Fn(&Profile) -> Option<f64>,
+    holder: Option<&Holder>,
+) -> Narrowed<'a> {
+    narrow_in(&Table::embedded(), cands, s, tier, avoid_below, quota_left, holder)
 }
 
 fn ids<'a>(it: impl Iterator<Item = &'a Profile>) -> String {
@@ -132,12 +145,39 @@ pub struct ChangeStats {
     pub lines: usize,
 }
 
-/// Whether the turn that just wrote `changed` is reviewed, and how. Only a turn that wrote is
-/// ever reviewed (the caller leaves read-only answers alone). `Eco` and `Standard` never review.
-/// `High` reviews when a trigger holds: `min_lines` written lines, a high risk, three files or
-/// more, or the selector's `review_worth`. `Max` reviews any written line. A review is a cascade
-/// when the main is below the top class (a judge, then a stronger agent if needed) and a
-/// critique when it is already top class (critics, then the main revises).
+/// How the turn that just ended is reviewed, from the table: nothing for `Eco` and `Standard`,
+/// and at `High` / `Max` by what the turn wrote (`changed`), its risk, the selector's
+/// `review_worth` and the class of the main. `answer`: the turn wrote nothing and this is the
+/// length of its text answer, which only a high-risk question at `Max` has criticised.
+#[allow(clippy::too_many_arguments)]
+pub fn pattern_in(
+    table: &Table,
+    tier: Tier,
+    s: &Signals,
+    main_class: Class,
+    changed: ChangeStats,
+    review_worth: bool,
+    min_lines: usize,
+    answer: Option<usize>,
+) -> PatternHit {
+    table.pattern(&PatternCtx {
+        tier,
+        risk: s.risk,
+        main_class,
+        files: changed.files,
+        lines: changed.lines,
+        review_worth,
+        min_lines,
+        answer_chars: answer,
+    })
+}
+
+/// An answer shorter than this (in characters) is not worth a critique (the table's default).
+#[cfg(test)]
+pub const MIN_ANSWER_CHARS: usize = 200;
+
+/// `pattern_in` with the embedded table for a written change.
+#[cfg(test)]
 pub fn choose_pattern(
     tier: Tier,
     s: &Signals,
@@ -146,50 +186,21 @@ pub fn choose_pattern(
     review_worth: bool,
     min_lines: usize,
 ) -> (Pattern, String) {
-    if !matches!(tier, Tier::High | Tier::Max) {
-        return (Pattern::Single, format!("{tier}: no review"));
-    }
-    if changed.lines == 0 && changed.files == 0 {
-        return (Pattern::Single, "nothing written: no review".into());
-    }
-    let trigger = match tier {
-        Tier::Max => Some("max: every written change is reviewed".to_string()),
-        _ if changed.lines >= min_lines.max(1) => Some(format!("{} line(s) written (from {min_lines})", changed.lines)),
-        _ if s.risk == Risk::High => Some("high risk".to_string()),
-        _ if changed.files >= 3 => Some(format!("{} files written", changed.files)),
-        _ if review_worth => Some("the selector found it worth a review".to_string()),
-        _ => None,
-    };
-    match trigger {
-        None => (Pattern::Single, format!("small change ({} line(s), {} file(s)): no review", changed.lines, changed.files)),
-        Some(why) if main_class < Class::Frontier => {
-            (Pattern::Cascade, format!("{why}; {main_class} main: a judge reads, a stronger agent takes over if needed"))
-        }
-        Some(why) => (Pattern::Critique, format!("{why}; frontier main: critics read, the main revises")),
-    }
+    let h = pattern_in(&Table::embedded(), tier, s, main_class, changed, review_worth, min_lines, None);
+    (h.pattern, h.reason)
 }
 
-/// An answer shorter than this (in characters) is not worth a critique.
-pub const MIN_ANSWER_CHARS: usize = 200;
-
-/// Whether a turn that wrote nothing (a text answer) is criticised: only at the `Max` tier, only
-/// when the question carries a high risk, and only for an answer with some substance. Always a
-/// critique (critics read the answer, the main corrects it in text): there is no draft to judge.
+/// `pattern_in` with the embedded table for a text answer.
+#[cfg(test)]
 pub fn choose_answer_review(tier: Tier, s: &Signals, answer_chars: usize) -> (Pattern, String) {
-    if tier != Tier::Max {
-        return (Pattern::Single, format!("{tier}: no review of a text answer"));
-    }
-    if s.risk != Risk::High {
-        return (Pattern::Single, "nothing written, not a high-risk question: no review".into());
-    }
-    if answer_chars < MIN_ANSWER_CHARS {
-        return (Pattern::Single, format!("answer of {answer_chars} character(s) (under {MIN_ANSWER_CHARS}): no review"));
-    }
-    (Pattern::Critique, "max: a high-risk answer is read by critics, the main corrects it in text".into())
+    let h = pattern_in(&Table::embedded(), tier, s, Class::Frontier, ChangeStats::default(), false, 20, Some(answer_chars));
+    (h.pattern, h.reason)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::signals::{Kind, Risk, Scope};
+    use super::super::Pattern;
     use super::*;
 
     #[test]

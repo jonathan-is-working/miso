@@ -374,9 +374,12 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             println!("  Tier: {}", tier.label());
             let signals = fusion::signals::signals(&prompt, 0);
             let pick = |p: fusion::Pattern| fusion::preview::pick_roster(&cfg, &decision.profile, p);
+            let (required, required_rule) = fusion::policy::class_in(&cfg.table, &signals, tier);
             let plan = fusion::preview::Input {
                 tier,
-                required: fusion::policy::required_class(&signals, tier),
+                required,
+                required_rule: &required_rule,
+                table: &cfg.table,
                 signals: &signals,
                 main_id: &decision.profile.id,
                 main_class: decision.profile.class,
@@ -732,14 +735,14 @@ fn decide_auto_in(
     if fusion_tier && locked.is_none() {
         return route_fusion(&mut cfg, &candidates, prompt, &ctx.summary(), &quotas, deps, notes, announce, &say, tier, prefer, input);
     }
-    let fx = (fusion_tier).then(|| fusion_ctx(prompt, tier, input));
+    let fx = (fusion_tier).then(|| fusion_ctx(&cfg.table, prompt, tier, input));
     select(&cfg, &candidates, prompt, &ctx.summary(), &quotas, deps, &mut notes, announce, &say, fx.as_ref())
 }
 
 /// Signals and required class of a request, with the conversation input.
-fn fusion_ctx(prompt: &str, tier: fusion::Tier, input: &fusion::Input) -> FusionCtx {
+fn fusion_ctx(table: &fusion::table::Table, prompt: &str, tier: fusion::Tier, input: &fusion::Input) -> FusionCtx {
     let signals = fusion::signals::signals(prompt, input.changed_files);
-    let required = fusion::policy::required_class(&signals, tier);
+    let (required, _) = fusion::policy::class_in(table, &signals, tier);
     FusionCtx { signals, required, exchanges: input.exchanges.clone() }
 }
 
@@ -772,7 +775,7 @@ fn route_fusion(
         notes.push(format!("tier {tier}: rule applied before the capability policy"));
         return Ok((d, notes));
     }
-    let fx = fusion_ctx(prompt, tier, input);
+    let fx = fusion_ctx(&cfg.table, prompt, tier, input);
     let quota_left = |p: &registry::Profile| limits::for_profile(p, quotas).map(|q| q.min_remaining);
     let holder = prefer.map(|pr| {
         let mine = candidates.iter().find(|p| p.agent == pr.agent);
@@ -789,8 +792,8 @@ fn route_fusion(
         fusion::policy::Holder { agent: pr.agent, eligible, left_note }
     });
     notes.push(format!("signals: {}", fx.signals.line()));
-    let n = fusion::policy::narrow(candidates, &fx.signals, tier, cfg.avoid_below_pct / 100.0, &quota_left, holder.as_ref());
-    notes.push(format!("required class: {}", n.required));
+    let n = fusion::policy::narrow_in(&cfg.table, candidates, &fx.signals, tier, cfg.avoid_below_pct / 100.0, &quota_left, holder.as_ref());
+    notes.push(format!("required class: {} (rule {})", n.required, n.required_rule));
     notes.extend(n.notes);
     let (left, learn_notes) = match deps.learned {
         Some(l) => l.rank(n.candidates),
@@ -804,6 +807,7 @@ fn route_fusion(
         cfg.reference = left[0].id.clone();
     }
     let mut out = select(cfg, &left, prompt, summary, quotas, deps, &mut notes, announce, say, Some(&fx))?;
+    out.0.class_rule = Some(n.required_rule);
     if let Some(h) = &holder {
         if out.0.profile.agent != h.agent {
             let ctx = match input.holder_ctx {
@@ -1031,6 +1035,7 @@ fn continuation(k: &registry::Profile) -> Decision {
         selector_usage: None,
         selector_called: false,
         review_worth: false,
+        class_rule: None,
     }
 }
 
@@ -1212,6 +1217,7 @@ fn run_task(
             t.tier = Some(tier.to_string());
             t.pattern = Some("single".into());
             t.kind = Some(fusion::signals::signals(prompt, 0).kind.to_string());
+            t.class_rule = decision.class_rule.clone();
         }
         store.save()?;
         Ok(task_id)
@@ -1349,6 +1355,8 @@ fn review_run(
         fusion::Pattern::Single => String::new(),
     };
     eprintln!("{}", Style::detect().dim(&format!("  ◆ {} · {} — {}{roles_text}", tier.label(), plan.pattern, plan.reason)));
+    let rule = plan.rule.clone();
+    Store::annotate(&sessions::default_dir(), task_id, |t| t.pattern_rule = Some(rule));
     if plan.pattern == fusion::Pattern::Single {
         return Reviewed { draft: None, pattern: plan.pattern, team: plan.team, driven: headless::Driven::default(), notes: vec![] };
     }

@@ -1174,6 +1174,7 @@ pub(super) fn record_start(env: &Env, d: &Decision, resume: Option<String>, meta
         t.pattern = meta.pattern.clone();
         t.kind = meta.kind.clone();
         t.chain_id = meta.chain_id.clone();
+        t.class_rule = d.class_rule.clone();
     }
     store.save().ok()?;
     Some(id)

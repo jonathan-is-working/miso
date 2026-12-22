@@ -125,6 +125,12 @@ pub struct Task {
     /// The user switched agent or model by hand right after this turn.
     #[serde(default)]
     pub overridden: bool,
+    /// The fusion table rule that set the class this turn required.
+    #[serde(default)]
+    pub class_rule: Option<String>,
+    /// The fusion table rule that chose the pattern (high and max turns).
+    #[serde(default)]
+    pub pattern_rule: Option<String>,
 }
 
 /// Last known state of a quota window, as reported by an agent CLI.
@@ -251,6 +257,8 @@ impl Store {
             chain_id: None,
             undone: false,
             overridden: false,
+            class_rule: None,
+            pattern_rule: None,
         });
         id
     }

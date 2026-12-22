@@ -4,6 +4,7 @@
 
 use super::policy::{self, ChangeStats};
 use super::signals::{Risk, Signals};
+use super::table::Table;
 use super::{Class, Pattern, Tier};
 
 /// Who would take the roles of a pattern (profile ids; empty when nobody can).
@@ -19,6 +20,9 @@ pub struct Input<'a> {
     pub tier: Tier,
     pub signals: &'a Signals,
     pub required: Class,
+    /// The table rule that set `required`.
+    pub required_rule: &'a str,
+    pub table: &'a Table,
     pub main_id: &'a str,
     pub main_class: Class,
     pub min_lines: usize,
@@ -86,8 +90,10 @@ pub fn pick_roster(cfg: &crate::registry::Config, main: &crate::registry::Profil
 /// The text `miso route` prints under the decision.
 pub fn lines(i: &Input) -> Vec<String> {
     let s = i.signals;
-    let mut out =
-        vec![format!("  Signals: {}", s.line()), format!("  Required class: {} · main {} ({})", i.required, i.main_id, i.main_class)];
+    let mut out = vec![
+        format!("  Signals: {}", s.line()),
+        format!("  Required class: {} · main {} ({}) · rule {}", i.required, i.main_id, i.main_class, i.required_rule),
+    ];
     if !matches!(i.tier, Tier::High | Tier::Max) {
         out.push(format!("  Review: none, tier {} never reviews", i.tier));
         return out;
@@ -104,18 +110,20 @@ pub fn lines(i: &Input) -> Vec<String> {
             format!("if the turn writes ≥ {} lines (or touches ≥ 3 files, or the selector finds it worth a review)", i.min_lines.max(1)),
         )
     };
-    let (pattern, _) = policy::choose_pattern(i.tier, s, i.main_class, changed, false, i.min_lines);
-    out.push(format!("    {when}: {}", plan_text(pattern, &(i.pick)(pattern))));
+    let hit = policy::pattern_in(i.table, i.tier, s, i.main_class, changed, false, i.min_lines, None);
+    let pattern = hit.pattern;
+    out.push(format!("    {when}: {} [rule {}]", plan_text(pattern, &(i.pick)(pattern)), hit.rule));
     if !always {
         out.push("    otherwise: no review".to_string());
     }
     // a text answer is read only at max, for a high-risk question
     if i.tier == Tier::Max && s.risk == Risk::High {
-        let (p, _) = policy::choose_answer_review(i.tier, s, policy::MIN_ANSWER_CHARS);
+        let min = i.table.answer_chars_min();
+        let h = policy::pattern_in(i.table, i.tier, s, i.main_class, ChangeStats::default(), false, i.min_lines, Some(min));
         out.push(format!(
-            "    if it writes nothing and the answer has ≥ {} characters: {}",
-            policy::MIN_ANSWER_CHARS,
-            plan_text(p, &(i.pick)(p))
+            "    if it writes nothing and the answer has ≥ {min} characters: {} [rule {}]",
+            plan_text(h.pattern, &(i.pick)(h.pattern)),
+            h.rule
         ));
     }
     out
@@ -132,10 +140,14 @@ mod tests {
             Pattern::Cascade => Picked { judge: Some("claude-sonnet".into()), escalate: Some("claude-opus".into()), critics: vec![] },
             _ => Picked { critics: vec!["codex-5".into(), "agy-pro".into()], ..Picked::default() },
         };
+        let table = Table::embedded();
+        let (required, rule) = policy::class_in(&table, &sig, tier);
         lines(&Input {
             tier,
             signals: &sig,
-            required: policy::required_class(&sig, tier),
+            required,
+            required_rule: &rule,
+            table: &table,
             main_id: "codex-mini",
             main_class: class,
             min_lines: 20,

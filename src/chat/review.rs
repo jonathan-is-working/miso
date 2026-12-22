@@ -717,7 +717,15 @@ impl Chat {
 
 /// A decision for a pass the user did not route.
 pub(super) fn review_decision(profile: Profile, reason: &str) -> Decision {
-    Decision { profile, source: Source::Manual, reason: reason.into(), selector_usage: None, selector_called: false, review_worth: false }
+    Decision {
+        profile,
+        source: Source::Manual,
+        reason: reason.into(),
+        selector_usage: None,
+        selector_called: false,
+        review_worth: false,
+        class_rule: None,
+    }
 }
 #[cfg(test)]
 mod tests {

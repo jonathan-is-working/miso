@@ -1,0 +1,158 @@
+# The fusion decision table: which class a request needs and how a written turn is reviewed.
+#
+# Both lists are evaluated in order, the first rule that matches wins, and each list must end
+# with a catch-all rule (no `tiers`, no `when`). Eco never goes through this table.
+#
+# class_rule   tiers (standard | high | max; none = all), when { kind[], risk, scope }, class
+# pattern_rule tiers, when { wrote, lines_min, files_min, risk, review_worth, main_class,
+#              main_class_below, answer_only, answer_chars_min }, pattern, reason
+#
+# `lines_min = "review_min_lines"` reads [routing] review_min_lines. `reason` may use {tier},
+# {lines}, {files}, {lines_min}, {main_class}, {answer_chars}, {answer_chars_min}.
+# Copy this file to ~/.config/miso/fusion-table.toml (or point [routing] table at it) to change it.
+
+version = 1
+
+[[class_rule]]
+id = "class-max"
+tiers = ["max"]
+class = "frontier"
+
+[[class_rule]]
+id = "class-risk-high"
+when = { risk = "high" }
+class = "frontier"
+
+[[class_rule]]
+id = "class-wide-change"
+when = { kind = ["refactor", "feature"], scope = "multi" }
+class = "frontier"
+
+[[class_rule]]
+id = "class-read-only-question"
+tiers = ["standard"]
+when = { kind = ["question", "explain"], risk = "low" }
+class = "fast"
+
+[[class_rule]]
+id = "class-default"
+class = "balanced"
+
+# ---- a text answer (nothing written), read by critics only at max, for a high-risk question
+
+[[pattern_rule]]
+id = "answer-tier-no-review"
+tiers = ["standard", "high"]
+when = { answer_only = true }
+pattern = "single"
+reason = "{tier}: no review of a text answer"
+
+[[pattern_rule]]
+id = "answer-critique"
+tiers = ["max"]
+when = { answer_only = true, risk = "high", answer_chars_min = 200 }
+pattern = "critique"
+reason = "max: a high-risk answer is read by critics, the main corrects it in text"
+
+[[pattern_rule]]
+id = "answer-too-short"
+tiers = ["max"]
+when = { answer_only = true, risk = "high" }
+pattern = "single"
+reason = "answer of {answer_chars} character(s) (under {answer_chars_min}): no review"
+
+[[pattern_rule]]
+id = "answer-not-risky"
+tiers = ["max"]
+when = { answer_only = true }
+pattern = "single"
+reason = "nothing written, not a high-risk question: no review"
+
+# ---- a written change
+
+[[pattern_rule]]
+id = "tier-no-review"
+tiers = ["standard"]
+pattern = "single"
+reason = "{tier}: no review"
+
+[[pattern_rule]]
+id = "nothing-written"
+when = { wrote = false }
+pattern = "single"
+reason = "nothing written: no review"
+
+[[pattern_rule]]
+id = "review-max-cascade"
+tiers = ["max"]
+when = { main_class_below = "frontier" }
+pattern = "cascade"
+reason = "max: every written change is reviewed; {main_class} main: a judge reads, a stronger agent takes over if needed"
+
+[[pattern_rule]]
+id = "review-max-critique"
+tiers = ["max"]
+when = {  }
+pattern = "critique"
+reason = "max: every written change is reviewed; frontier main: critics read, the main revises"
+
+[[pattern_rule]]
+id = "review-lines-cascade"
+tiers = ["high"]
+when = { lines_min = "review_min_lines", main_class_below = "frontier" }
+pattern = "cascade"
+reason = "{lines} line(s) written (from {lines_min}); {main_class} main: a judge reads, a stronger agent takes over if needed"
+
+[[pattern_rule]]
+id = "review-lines-critique"
+tiers = ["high"]
+when = { lines_min = "review_min_lines" }
+pattern = "critique"
+reason = "{lines} line(s) written (from {lines_min}); frontier main: critics read, the main revises"
+
+[[pattern_rule]]
+id = "review-risk-cascade"
+tiers = ["high"]
+when = { risk = "high", main_class_below = "frontier" }
+pattern = "cascade"
+reason = "high risk; {main_class} main: a judge reads, a stronger agent takes over if needed"
+
+[[pattern_rule]]
+id = "review-risk-critique"
+tiers = ["high"]
+when = { risk = "high" }
+pattern = "critique"
+reason = "high risk; frontier main: critics read, the main revises"
+
+[[pattern_rule]]
+id = "review-files-cascade"
+tiers = ["high"]
+when = { files_min = 3, main_class_below = "frontier" }
+pattern = "cascade"
+reason = "{files} files written; {main_class} main: a judge reads, a stronger agent takes over if needed"
+
+[[pattern_rule]]
+id = "review-files-critique"
+tiers = ["high"]
+when = { files_min = 3 }
+pattern = "critique"
+reason = "{files} files written; frontier main: critics read, the main revises"
+
+[[pattern_rule]]
+id = "review-worth-cascade"
+tiers = ["high"]
+when = { review_worth = true, main_class_below = "frontier" }
+pattern = "cascade"
+reason = "the selector found it worth a review; {main_class} main: a judge reads, a stronger agent takes over if needed"
+
+[[pattern_rule]]
+id = "review-worth-critique"
+tiers = ["high"]
+when = { review_worth = true }
+pattern = "critique"
+reason = "the selector found it worth a review; frontier main: critics read, the main revises"
+
+[[pattern_rule]]
+id = "small-change"
+pattern = "single"
+reason = "small change ({lines} line(s), {files} file(s)): no review"

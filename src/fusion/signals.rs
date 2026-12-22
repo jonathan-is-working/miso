@@ -60,6 +60,27 @@ impl fmt::Display for Risk {
     }
 }
 
+impl Kind {
+    pub const ALL: [Kind; 8] =
+        [Kind::Question, Kind::Explain, Kind::Edit, Kind::Bugfix, Kind::Refactor, Kind::Feature, Kind::Review, Kind::Ops];
+    /// The kind named by its `Display` text.
+    pub fn parse(s: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.to_string() == s.trim())
+    }
+}
+
+impl Scope {
+    pub fn parse(s: &str) -> Option<Scope> {
+        [Scope::Small, Scope::Multi].into_iter().find(|k| k.to_string() == s.trim())
+    }
+}
+
+impl Risk {
+    pub fn parse(s: &str) -> Option<Risk> {
+        [Risk::Low, Risk::High].into_iter().find(|k| k.to_string() == s.trim())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signals {
     pub kind: Kind,

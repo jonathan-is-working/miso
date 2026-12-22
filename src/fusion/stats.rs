@@ -35,6 +35,19 @@ pub struct PatternStats {
     pub main_cost_usd: f64,
 }
 
+/// What one decision-table rule produced.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RuleStats {
+    /// "class" or "pattern".
+    pub list: String,
+    pub rule: String,
+    pub turns: usize,
+    /// Reviewer verdicts that accepted, over the verdicts that were understood (None: no verdict).
+    pub accept_pct: Option<f64>,
+    /// Cost of the passes after the main one.
+    pub extra_cost_usd: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct KindStats {
     pub kind: String,
@@ -49,6 +62,7 @@ pub struct Stats {
     pub tasks: usize,
     pub profiles: Vec<ProfileStats>,
     pub patterns: Vec<PatternStats>,
+    pub rules: Vec<RuleStats>,
     pub kinds: Vec<KindStats>,
 }
 
@@ -95,7 +109,14 @@ pub fn window<'a>(tasks: &'a [Task], now: u64, days: u64, project: Option<&str>)
 
 pub fn aggregate(tasks: &[Task], now: u64, days: u64, project: Option<&str>) -> Stats {
     let tasks = window(tasks, now, days, project);
-    Stats { days, tasks: tasks.len(), profiles: by_profile(&tasks), patterns: by_pattern(&tasks), kinds: by_kind(&tasks) }
+    Stats {
+        days,
+        tasks: tasks.len(),
+        profiles: by_profile(&tasks),
+        patterns: by_pattern(&tasks),
+        rules: by_rule(&tasks),
+        kinds: by_kind(&tasks),
+    }
 }
 
 fn by_profile(tasks: &[&Task]) -> Vec<ProfileStats> {
@@ -154,6 +175,50 @@ fn by_pattern(tasks: &[&Task]) -> Vec<PatternStats> {
             }
         })
         .collect()
+}
+
+/// Per decision-table rule. The passes of a reviewed turn share its chain, so they count under
+/// the rule recorded on the main task.
+fn by_rule(tasks: &[&Task]) -> Vec<RuleStats> {
+    let mut chain: BTreeMap<&str, (Option<&str>, Option<&str>)> = BTreeMap::new();
+    for t in tasks {
+        if let Some(c) = t.chain_id.as_deref() {
+            let e = chain.entry(c).or_default();
+            e.0 = e.0.or(t.class_rule.as_deref());
+            e.1 = e.1.or(t.pattern_rule.as_deref());
+        }
+    }
+    let mut groups: BTreeMap<(&str, &str), Vec<&Task>> = BTreeMap::new();
+    for t in tasks {
+        let c = t.chain_id.as_deref().and_then(|c| chain.get(c));
+        if let Some(r) = t.class_rule.as_deref().or(c.and_then(|c| c.0)) {
+            groups.entry(("class", r)).or_default().push(t);
+        }
+        if let Some(r) = t.pattern_rule.as_deref().or(c.and_then(|c| c.1)) {
+            groups.entry(("pattern", r)).or_default().push(t);
+        }
+    }
+    let mut out: Vec<RuleStats> = groups
+        .into_iter()
+        .map(|((list, rule), ts)| {
+            let runs: Vec<_> = ts.iter().flat_map(|t| &t.runs).collect();
+            let verdicts: Vec<&str> = runs
+                .iter()
+                .filter(|r| is_reviewer(r.role.as_deref()))
+                .filter_map(|r| r.verdict.as_deref())
+                .filter(|v| *v != "unknown")
+                .collect();
+            RuleStats {
+                list: list.into(),
+                rule: rule.into(),
+                turns: ts.iter().filter(|t| t.runs.iter().any(|r| is_main(r.role.as_deref()))).count(),
+                accept_pct: (!verdicts.is_empty()).then(|| pct(verdicts.iter().filter(|v| **v == "accept").count(), verdicts.len())),
+                extra_cost_usd: runs.iter().filter(|r| !is_main(r.role.as_deref())).filter_map(|r| r.usage.cost_usd).sum::<f64>() + 0.0,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.list.cmp(&b.list).then(b.turns.cmp(&a.turns)).then(a.rule.cmp(&b.rule)));
+    out
 }
 
 fn by_kind(tasks: &[&Task]) -> Vec<KindStats> {
@@ -239,6 +304,21 @@ pub fn render(s: &Stats, bold: &dyn Fn(&str) -> String) -> String {
             ));
         }
     }
+    if !s.rules.is_empty() {
+        o.push_str(&format!("\n{}\n", bold("Per decision rule")));
+        o.push_str(&format!("  {:<8} {:<28} {:>6} {:>8} {:>12}\n", "list", "rule", "turns", "accept", "extra cost"));
+        for r in &s.rules {
+            let accept = r.accept_pct.map(|a| format!("{a:.0}%")).unwrap_or_else(|| "—".into());
+            o.push_str(&format!(
+                "  {:<8} {:<28} {:>6} {:>8} {:>12}\n",
+                r.list,
+                r.rule,
+                r.turns,
+                accept,
+                format!("{:.4} USD", r.extra_cost_usd)
+            ));
+        }
+    }
     if !s.kinds.is_empty() {
         o.push_str(&format!("\n{}\n", bold("Per kind of request")));
         o.push_str(&format!("  {:<10} {:>6}  {:<22} {:>8}\n", "kind", "turns", "most used profile", "success"));
@@ -295,6 +375,8 @@ pub(crate) mod tests {
             chain_id: Some("c".into()),
             undone: false,
             overridden: false,
+            class_rule: None,
+            pattern_rule: None,
         }
     }
 
@@ -339,6 +421,31 @@ pub(crate) mod tests {
         assert_eq!(k.top_profile, all[0].profile.id);
         // old task outside the window
         assert!(aggregate(&all, NOW, 90, None).tasks == 9);
+    }
+
+    #[test]
+    fn rules_are_aggregated_with_the_passes_of_their_chain() {
+        let mut m1 = task(0, "main", Status::Finished, None, 0.10, 1);
+        m1.chain_id = Some("a".into());
+        m1.class_rule = Some("class-default".into());
+        m1.pattern_rule = Some("review-lines-cascade".into());
+        let mut j1 = task(1, "judge", Status::Finished, Some("accept"), 0.05, 1);
+        j1.chain_id = Some("a".into());
+        let mut m2 = task(0, "main", Status::Finished, None, 0.10, 1);
+        m2.chain_id = Some("b".into());
+        m2.pattern_rule = Some("review-lines-cascade".into());
+        let mut j2 = task(1, "judge", Status::Finished, Some("revise"), 0.07, 1);
+        j2.chain_id = Some("b".into());
+        let plain = task(0, "main", Status::Finished, None, 0.10, 1);
+        let s = aggregate(&[m1, j1, m2, j2, plain], NOW, 30, None);
+        let p = s.rules.iter().find(|r| r.rule == "review-lines-cascade").unwrap();
+        assert_eq!((p.list.as_str(), p.turns, p.accept_pct), ("pattern", 2, Some(50.0)));
+        assert!((p.extra_cost_usd - 0.12).abs() < 1e-9);
+        let c = s.rules.iter().find(|r| r.rule == "class-default").unwrap();
+        assert_eq!((c.list.as_str(), c.turns), ("class", 1));
+        let text = render(&s, &|t| t.to_string());
+        assert!(text.contains("Per decision rule") && text.contains("review-lines-cascade"), "{text}");
+        assert!(serde_json::to_value(&s).unwrap()["rules"][0]["rule"].is_string());
     }
 
     #[test]

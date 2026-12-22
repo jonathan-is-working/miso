@@ -381,6 +381,7 @@ mod tests {
             selector_usage: None,
             selector_called: true,
             review_worth: false,
+            class_rule: None,
         }
     }
 
