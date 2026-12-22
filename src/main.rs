@@ -793,6 +793,9 @@ fn apply_health(
             notes.push(format!("excluded: {} — it just failed on this message", agent_label(*k)));
         }
         *candidates = rest;
+        if !candidates.iter().any(|p| p.id == cfg.reference) {
+            cfg.reference = candidates[0].id.clone();
+        }
     }
     let cooling = |p: &registry::Profile| deps.health.cooling(p.agent, deps.now);
     let (cold, rest): (Vec<&registry::Profile>, Vec<&registry::Profile>) = candidates.iter().copied().partition(|p| cooling(p).is_some());
@@ -1620,6 +1623,18 @@ mod decide_tests {
         let h = cooling(&[(AgentKind::Claude, FailKind::Auth), (AgentKind::Codex, FailKind::RateLimit)]);
         let (_, notes) = route_health(&c, fusion::Tier::Eco, &h, vec![]).unwrap();
         assert!(notes.iter().any(|n| n.contains("every candidate is cooling down, cooldowns ignored")), "{notes:?}");
+    }
+
+    #[test]
+    fn the_reference_follows_an_excluded_agent_without_a_selector() {
+        let mut c = cfg();
+        c.selector = None;
+        assert!(c.profiles.iter().any(|p| p.id == c.reference && p.agent == AgentKind::Claude), "sample reference is claude");
+        let h = fusion::health::Health::default();
+        for tier in [fusion::Tier::Eco, fusion::Tier::Standard] {
+            let (d, _) = route_health(&c, tier, &h, vec![AgentKind::Claude]).unwrap();
+            assert_eq!(d.profile.agent, AgentKind::Codex, "{tier}");
+        }
     }
 
     #[test]
