@@ -86,7 +86,7 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 | `miso sessions [--all \| --list]` | Browse or list saved conversations across projects |
 | `miso embed` | Route once, then run the selected native CLI inside an embedded terminal |
 | `miso dash [--once] [--no-live]` | Open the interactive TUI dashboard (or print a text snapshot with `--once`) |
-| `miso run "<prompt>"` | Headless run with automatic routing (`--profile` or `--agent/--model/--effort` to override) |
+| `miso run "<prompt>"` | Headless run with automatic routing (`--profile` or `--agent/--model/--effort` to override). With `--tier high\|max` the change is reviewed like in the chat (see [Headless and CI](#headless-and-ci)) |
 | `miso continue "<prompt>"` | Continue the current project's task natively with zero selector calls |
 | `miso route "<prompt>"` | Preview routing decision and quota checks without launching an agent (also lists agents cooling down) |
 | `miso models [--refresh]` | List native models and supported reasoning efforts across all CLIs |
@@ -98,6 +98,28 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 An agent that hits a rate limit, a login failure or crashes is kept out of the routing for a while (`health.json` in the state directory, next to `tasks.json`). In the chat, if it fails before touching any file, the same message is re-run once on another agent; if files changed, miso leaves them and offers `/retry` (puts the failed attempt's files back, keeps your own edits, then re-routes). `miso run` does the same failover only when the agent called no tool.
 
 Inside `miso`, type `/help` for slash commands (`/agent`, `/worktree`, `/model`, `/lock`, `/usage`, `/review`, `/undo`, `/retry`, `/context`, `/compact`, `/theme`, `/companion`, `/vim`), `@` for fuzzy file completion, `$` for skills, `!` for inline shell commands, `Shift-Tab` to cycle permission modes, `Ctrl-S` for sessions, `Ctrl-D` for the dashboard, and `Ctrl-O` to jump into the active agent's native TUI.
+
+### Headless and CI
+
+`miso run` can review its own work without a terminal. At the `high` and `max` tiers (`miso run --tier high "..."`, or `[routing] tier`), a run that wrote files in a git repository is read by a judge (cascade) or by critics (critique, in parallel when `routing.parallel_critics` is on), then escalated to a stronger agent or revised, exactly as in the chat. Reviewers run read-only and miso checks the working tree afterwards. Outside a git repository there is nothing to read the change from: no review, with a note. Progress goes to stderr (`◆ judge codex-mid: revise · 2 issues`), the agent's text to stdout. Each pass is recorded in `tasks.json` with its role and verdict.
+
+| Flag | Effect |
+|---|---|
+| `--output-format text\|json` | `text` (default) streams the agent's output. `json` prints one object on stdout at the end and sends everything else to stderr: `tier`, `pattern`, `plan` (`main`, `judge`, `escalate`, `critics`), `passes` (`role`, `profile`, `status`, `verdict`, `issues`, `usage`, `duration_ms`), `final_text`, `changed_files`, `notes` |
+| `--usage-output-file <path>` | Write the token and cost totals, then those of each pass, as JSON |
+
+Exit codes, for CI:
+
+| Code | Meaning |
+|---|---|
+| `0` | Finished: accepted, nothing to review, or only remarks (nit, low, medium) that nobody acts on |
+| `1` | The main run failed |
+| `3` | Actionable issues remain: a critical or high issue, or a reject, that no revision or escalation fixed (it failed, or no agent was available) |
+| `130` | Interrupted (Ctrl-C) |
+
+```sh
+miso run --tier high --output-format json --usage-output-file usage.json "fix the flaky test" > result.json || echo "exit $?"
+```
 
 ---
 

@@ -80,6 +80,9 @@ fn apply_routing(cfg: &mut Config, eco: bool, tier: Option<&str>) -> Result<(), 
 #[derive(Subcommand)]
 enum Cmd {
     /// New task: pick a configuration, then run the agent
+    #[command(
+        after_long_help = "Review at the fusion tiers: with `--tier high|max` (or [routing] tier), a run that wrote files in a git\nrepository is read by a judge or by critics, then escalated or revised, as in the chat.\n\nExit codes:\n  0    finished: accepted, nothing to review, or only remarks (nit, low, medium)\n  1    the main run failed\n  3    actionable issues (critical or high, or a reject) remain: no revision or escalation ran or finished\n  130  interrupted (Ctrl-C)"
+    )]
     Run {
         /// Explicit profile (no selector call)
         #[arg(long)]
