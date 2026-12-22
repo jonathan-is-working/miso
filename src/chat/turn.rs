@@ -167,6 +167,18 @@ impl Chat {
                 let Some((_, specs)) = self.prepared_fan.take().filter(|(g, _)| *g == gen) else { return };
                 self.start_fan(entries, specs, guard, env);
             }
+            Msg::FanEnd(pass, end) => {
+                let settled = match &mut self.phase {
+                    Phase::Fan(f) => {
+                        f.book.set_end(pass, end);
+                        f.book.settled()
+                    }
+                    _ => false,
+                };
+                if settled {
+                    self.fan_complete(env);
+                }
+            }
             Msg::FanGuarded(gen, entries, before, r) => {
                 if !matches!(self.phase, Phase::Guard { gen: g } if g == gen) {
                     return;
@@ -842,7 +854,14 @@ impl Chat {
         // a review pass is checked for writes once the CLI has exited (see `Msg::Guarded`): the
         // calls it made, kept to know which files it named
         let tools: Vec<(String, serde_json::Value)> = if job.guard.is_some() || fan {
-            rep.parts.iter().filter_map(|p| if let Part::Tool(t) = p { Some((t.title.clone(), t.input.clone())) } else { None }).collect()
+            // a call the stream says failed (a denied write) wrote nothing: it names no file
+            rep.parts
+                .iter()
+                .filter_map(|p| match p {
+                    Part::Tool(t) if !matches!(t.result, Some((false, _))) => Some((t.title.clone(), t.input.clone())),
+                    _ => None,
+                })
+                .collect()
         } else {
             vec![]
         };

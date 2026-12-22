@@ -23,6 +23,11 @@ pub(super) struct Member {
     pub ended: bool,
     /// The calls it made (title, input), kept to know which files its write tools named.
     pub tools: Vec<(String, serde_json::Value)>,
+    /// Its place in the order the critics exited (the end checks run in that order).
+    pub seq: usize,
+    /// The tree when it exited: taken off the UI thread, so still awaited right after the exit.
+    pub awaiting: bool,
+    pub end: Option<Result<String, String>>,
 }
 
 /// The bookkeeping of a fan-out, without any process in it.
@@ -33,7 +38,7 @@ pub(super) struct Book {
 
 impl Book {
     pub fn add(&mut self, pass: u64, entry: usize, ended: bool) {
-        self.members.push(Member { pass, entry, ended, tools: vec![] });
+        self.members.push(Member { pass, entry, ended, tools: vec![], seq: 0, awaiting: false, end: None });
     }
 
     /// The entry a stream message with this pass id belongs to (None: not of this fan-out).
@@ -43,14 +48,30 @@ impl Book {
 
     /// A critic is over. False when the pass id is unknown or was already over.
     pub fn end(&mut self, pass: u64, tools: Vec<(String, serde_json::Value)>) -> bool {
+        let n = self.members.iter().filter(|m| m.ended).count();
         match self.members.iter_mut().find(|m| m.pass == pass && !m.ended) {
             Some(m) => {
                 m.ended = true;
                 m.tools = tools;
+                m.awaiting = true;
+                m.seq = n;
                 true
             }
             None => false,
         }
+    }
+
+    /// The snapshot taken when critic `pass` exited arrived.
+    pub fn set_end(&mut self, pass: u64, end: Result<String, String>) {
+        if let Some(m) = self.members.iter_mut().find(|m| m.pass == pass && m.awaiting) {
+            m.awaiting = false;
+            m.end = Some(end);
+        }
+    }
+
+    /// Every critic is over and every exit snapshot is in: the end check can run.
+    pub fn settled(&self) -> bool {
+        self.all_ended() && self.members.iter().all(|m| !m.awaiting)
     }
 
     pub fn all_ended(&self) -> bool {
@@ -88,15 +109,58 @@ pub(super) struct FanReport {
     pub wrote: Vec<bool>,
 }
 
-/// The end check, off the UI thread: one snapshot, the union of the paths the critics named
-/// put back, the rest reported. `tools` holds each critic's calls, in order.
-pub(super) fn fan_check(cwd: &Path, before: &str, tools: &[Vec<(String, serde_json::Value)>]) -> Result<FanReport, String> {
+/// What a critic left for the end check: its calls, the tree when it exited, its exit order.
+#[derive(Debug, Clone)]
+pub(super) struct Exit {
+    pub tools: Vec<(String, serde_json::Value)>,
+    /// The snapshot taken when it exited (None: take one now, which cannot tell later edits apart).
+    pub end: Option<String>,
+    pub seq: usize,
+}
+
+/// The end check, off the UI thread, critic by critic in exit order: what a critic's own write
+/// tools named is put back only if it still is as the critic left it (`before..its exit`), so a
+/// file the user edited after that exit is kept, exactly as if the critics had run one after
+/// the other. What changed and nobody named is reported as `left`. `wrote` follows `exits`.
+pub(super) fn fan_check(cwd: &Path, before: &str, exits: &[Exit]) -> Result<FanReport, String> {
     let root = snapshot::root(cwd).ok_or("not a git repository")?;
-    let named: Vec<Vec<String>> = tools.iter().map(|t| review::written_paths(t, &root, cwd)).collect();
-    let mut union: Vec<String> = named.iter().flatten().cloned().collect();
-    union.sort();
-    union.dedup();
-    let report = review::enforce_read_only(cwd, before, &union)?;
+    let named: Vec<Vec<String>> = exits.iter().map(|e| review::written_paths(&e.tools, &root, cwd)).collect();
+    let everyone: std::collections::HashSet<String> = named.iter().flatten().cloned().collect();
+    let mut order: Vec<usize> = (0..exits.len()).collect();
+    order.sort_by_key(|i| exits[*i].seq);
+    let (mut reverted, mut kept, mut left): (Vec<(char, String)>, Vec<String>, Vec<String>) = (vec![], vec![], vec![]);
+    let mut after = String::new();
+    for i in order {
+        let end = match &exits[i].end {
+            Some(e) => e.clone(),
+            None => snapshot::take(cwd)?,
+        };
+        // a path an earlier critic's check already put back is not an edit to keep
+        let todo: std::collections::HashSet<String> = named[i].iter().filter(|p| !reverted.iter().any(|(_, r)| r == *p)).cloned().collect();
+        for (_, p) in snapshot::files_between(cwd, before, &end)? {
+            if !everyone.contains(&p) && !left.contains(&p) {
+                left.push(p);
+            }
+        }
+        let u = snapshot::restore_turn_only(cwd, before, &end, false, Some(&todo))?;
+        for f in u.files {
+            if !reverted.iter().any(|(_, x)| *x == f.1) {
+                reverted.push(f);
+            }
+        }
+        for k in u.kept {
+            if !kept.contains(&k) {
+                kept.push(k);
+            }
+        }
+        after = end;
+    }
+    if after.is_empty() {
+        after = snapshot::take(cwd)?;
+    }
+    left.sort();
+    kept.retain(|k| !reverted.iter().any(|(_, r)| r == k));
+    let report = review::GuardReport { after, reverted, kept, left };
     let wrote = wrote_by(&named, &report);
     Ok(FanReport { report, wrote })
 }
@@ -166,14 +230,44 @@ impl Chat {
         }
     }
 
-    /// Quitting: every critic's process group is killed.
+    /// Quitting: every critic's process group is killed, then the end check runs (bounded to
+    /// 2 s: past that the snapshot to inspect is named instead).
     pub(super) fn fan_kill(&mut self, env: &Env) {
         let Phase::Fan(mut fan) = std::mem::replace(&mut self.phase, Phase::Idle) else { return };
-        for mut job in fan.jobs.drain(..) {
+        let mut exits = vec![];
+        for (seq, mut job) in fan.jobs.drain(..).enumerate() {
             job.interrupt.get_or_insert_with(Instant::now);
             signal_group(&job.child, libc::SIGKILL);
             job.exit = job.child.wait().ok().map(|s| (s, Instant::now()));
-            let _ = self.end_job(job, true, env);
+            if let Some(ended) = self.end_job(job, true, env) {
+                exits.push(Exit { tools: ended.tools, end: None, seq });
+            }
+        }
+        for m in &fan.book.members {
+            if m.ended && !m.tools.is_empty() {
+                exits.push(Exit { tools: m.tools.clone(), end: m.end.clone().and_then(|r| r.ok()), seq: m.seq });
+            }
+        }
+        let Some(before) = fan.before else { return };
+        let (cwd, tx) = (self.cwd(env), channel());
+        let b = before.clone();
+        std::thread::spawn(move || {
+            let _ = tx.0.send(fan_check(&cwd, &b, &exits));
+        });
+        let lines = match tx.1.recv_timeout(Duration::from_secs(2)) {
+            Ok(Ok(r)) => r.report.warnings("a critic"),
+            Ok(Err(e)) => vec![format!(
+                "⚠ could not check the critics' writes on quit ({}): tree before they started: snapshot {}",
+                adapters::short(&e, 120),
+                before.chars().take(12).collect::<String>()
+            )],
+            Err(_) => vec![format!(
+                "⚠ critics stopped on quit, end check not finished: tree before they started: snapshot {}",
+                before.chars().take(12).collect::<String>()
+            )],
+        };
+        if !lines.is_empty() {
+            self.info(lines.into_iter().map(|w| Line::styled(format!("  {w}"), Style::default().fg(th::due()))).collect());
         }
     }
 
@@ -206,12 +300,13 @@ impl Chat {
                 let ended = self.end_job(job, true, env);
                 if let (Phase::Fan(fan), Some(ended)) = (&mut self.phase, ended) {
                     fan.book.end(*pass, ended.tools);
+                    // the tree as this critic left it, off the UI thread (`Msg::FanEnd`)
+                    let (cwd, tx, pass) = (self.cwd(env), self.tx.clone(), *pass);
+                    std::thread::spawn(move || {
+                        let _ = tx.send(Msg::FanEnd(pass, snapshot::take(&cwd)));
+                    });
                 }
             }
-        }
-        if !ready.is_empty() && matches!(&self.phase, Phase::Fan(f) if f.book.all_ended()) {
-            self.fan_complete(env);
-            return true;
         }
         changed || !ready.is_empty()
     }
@@ -227,10 +322,11 @@ impl Chat {
         self.gen += 1;
         let gen = self.gen;
         self.phase = Phase::Guard { gen };
-        let tools: Vec<Vec<(String, serde_json::Value)>> = fan.book.members.iter().map(|m| m.tools.clone()).collect();
+        let exits: Vec<Exit> =
+            fan.book.members.iter().map(|m| Exit { tools: m.tools.clone(), end: m.end.clone().and_then(|r| r.ok()), seq: m.seq }).collect();
         let (cwd, tx) = (self.cwd(env), self.tx.clone());
         std::thread::spawn(move || {
-            let r = fan_check(&cwd, &before, &tools);
+            let r = fan_check(&cwd, &before, &exits);
             let _ = tx.send(Msg::FanGuarded(gen, entries, before, r));
         });
     }
@@ -281,9 +377,7 @@ impl Chat {
                 Some(Entry::Turn { user, .. }) => user.clone(),
                 _ => continue,
             };
-            if !self.reply_collapsed(*e) {
-                self.emit(vec![Line::raw(""), Line::styled(format!("  {label}"), dim())]);
-            }
+            self.emit(vec![Line::raw(""), Line::styled(format!("  {label}"), dim())]);
             self.sync(*e);
         }
         if !warnings.is_empty() {
@@ -413,8 +507,9 @@ mod tests {
         std::fs::write(dir.join("c.txt"), "critic 2\n").unwrap();
         std::fs::write(dir.join("mine.txt"), "the user\n").unwrap();
         let abs = |f: &str| dir.join(f).display().to_string();
-        let tools = vec![vec![call(&abs("a.txt"))], vec![call("c.txt")]];
-        let r = fan_check(&dir, &before, &tools).unwrap();
+        let exits =
+            vec![Exit { tools: vec![call(&abs("a.txt"))], end: None, seq: 0 }, Exit { tools: vec![call("c.txt")], end: None, seq: 1 }];
+        let r = fan_check(&dir, &before, &exits).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
         assert!(!dir.join("c.txt").exists());
         assert_eq!(std::fs::read_to_string(dir.join("mine.txt")).unwrap(), "the user\n");
@@ -425,10 +520,71 @@ mod tests {
     }
 
     #[test]
+    fn a_file_the_user_saves_after_an_early_critic_exited_is_kept() {
+        let dir = repo("late");
+        std::fs::write(dir.join("x.rs"), "fn x() {}\n").unwrap();
+        let before = snapshot::take(&dir).unwrap();
+        // critic A exits first: its write to x.rs was denied, the file is as it was
+        let end_a = snapshot::take(&dir).unwrap();
+        // the user saves x.rs while critic B still runs; B then writes c.txt and exits
+        std::fs::write(dir.join("x.rs"), "fn x() { user() }\n").unwrap();
+        std::fs::write(dir.join("c.txt"), "critic b\n").unwrap();
+        let end_b = snapshot::take(&dir).unwrap();
+        let exits = vec![
+            Exit { tools: vec![call("x.rs")], end: Some(end_a), seq: 0 },
+            Exit { tools: vec![call("c.txt")], end: Some(end_b), seq: 1 },
+        ];
+        let r = fan_check(&dir, &before, &exits).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("x.rs")).unwrap(), "fn x() { user() }\n", "the user's edit survives");
+        assert!(!dir.join("c.txt").exists(), "what critic B wrote is put back");
+        assert_eq!(r.wrote, vec![false, true]);
+        assert!(r.report.kept.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_path_two_critics_named_is_put_back_once_and_not_reported_kept() {
+        let dir = repo("both");
+        let before = snapshot::take(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "both\n").unwrap();
+        let end_a = snapshot::take(&dir).unwrap();
+        let end_b = snapshot::take(&dir).unwrap();
+        let exits = vec![
+            Exit { tools: vec![call("a.txt")], end: Some(end_a), seq: 0 },
+            Exit { tools: vec![call("a.txt")], end: Some(end_b), seq: 1 },
+        ];
+        let r = fan_check(&dir, &before, &exits).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        assert!(r.report.kept.is_empty(), "{:?}", r.report);
+        assert_eq!(r.wrote, vec![true, true]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_end_check_waits_for_every_exit_snapshot() {
+        let mut b = Book::default();
+        b.add(1, 0, false);
+        b.add(2, 1, false);
+        b.end(2, vec![]);
+        b.end(1, vec![]);
+        assert!(b.all_ended() && !b.settled());
+        // exit order, not entry order
+        assert_eq!((b.members[1].seq, b.members[0].seq), (0, 1));
+        b.set_end(2, Ok("s2".into()));
+        assert!(!b.settled());
+        b.set_end(1, Ok("s1".into()));
+        assert!(b.settled());
+    }
+
+    #[test]
     fn a_fan_out_of_readers_changes_nothing_and_reports_nothing() {
         let dir = repo("readers");
         let before = snapshot::take(&dir).unwrap();
-        let r = fan_check(&dir, &before, &[vec![("Read".into(), json!({ "file_path": "a.txt" }))], vec![]]).unwrap();
+        let exits = [
+            Exit { tools: vec![("Read".into(), json!({ "file_path": "a.txt" }))], end: None, seq: 0 },
+            Exit { tools: vec![], end: None, seq: 1 },
+        ];
+        let r = fan_check(&dir, &before, &exits).unwrap();
         assert!(!r.report.noteworthy());
         assert_eq!(r.wrote, vec![false, false]);
         let _ = std::fs::remove_dir_all(&dir);
