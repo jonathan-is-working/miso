@@ -71,7 +71,9 @@ impl Chat {
                     return;
                 }
                 self.phase = Phase::Idle;
-                if let Some(rep) = self.reply_mut(entry) {
+                // a turn that never started has nothing for /undo to put back: no snapshot, or
+                // /undo would stop at it (no end snapshot) instead of reaching the earlier turns
+                if let (Some(rep), true) = (self.reply_mut(entry), r.is_ok()) {
                     rep.snap = snap;
                 }
                 if let Some((_, why)) = self.failover_notice.take().filter(|(g, _)| *g == gen) {

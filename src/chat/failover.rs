@@ -19,6 +19,16 @@ pub(super) fn restore_attempt(cwd: &std::path::Path, start: &str, end: &str) -> 
     snapshot::restore_turn(cwd, start, end, false)
 }
 
+/// The start snapshot of a retry: taken now (not the failed attempt's), so that `/undo` of the
+/// retry puts back only what the retry does, never what `/retry` kept or the user edited since.
+pub(super) fn retry_snapshot(cwd: &std::path::Path, read_only: bool) -> Option<String> {
+    if read_only {
+        None
+    } else {
+        snapshot::take(cwd).ok()
+    }
+}
+
 impl Chat {
     /// A turn failed: look at what it left in the working tree (off the UI thread), then decide.
     pub(super) fn failover_check(&mut self, entry: usize, failure: Failure, env: &Env) {
@@ -58,7 +68,11 @@ impl Chat {
             _ => String::new(),
         };
         let why = format!("{label} failed ({})", failure.kind);
-        match failover_action(failure.kind, changed.unwrap_or(1), ctx.forced, ctx.retried) {
+        let tools = match self.entries.get(entry) {
+            Some(Entry::Turn { reply, .. }) => reply.parts.iter().any(|p| matches!(p, Part::Tool(_))),
+            _ => false,
+        };
+        match failover_action(failure.kind, crate::fusion::failover::effective_changes(changed, tools), ctx.forced, ctx.retried) {
             FailoverAction::None => {}
             FailoverAction::Auto => self.reroute(entry, env, why),
             FailoverAction::Offer => {
@@ -66,6 +80,7 @@ impl Chat {
                     (_, true, _) => "you chose this agent, so miso did not switch".to_string(),
                     (_, _, true) => "this message was already retried once".to_string(),
                     (None, ..) => "miso cannot tell whether files changed (no snapshot): left as they are".to_string(),
+                    (Some(0), ..) => "it had already run tools (miso cannot tell what they did): files left as they are".to_string(),
                     (Some(n), ..) => format!("it had changed {n} file(s): left as they are"),
                 };
                 self.retry_offer = Some((entry, why.clone()));
@@ -99,6 +114,8 @@ impl Chat {
         let Some(mut ctx) = self.route_ctx.clone().filter(|c| c.entry == from) else { return };
         let Some(Entry::Turn { user, skill, reply }) = self.entries.get_mut(from) else { return };
         reply.superseded = true;
+        // the retry has its own start snapshot: /undo must not target this attempt as well
+        reply.undone = true;
         if let Some(a) = reply.decision.as_ref().map(|d| d.profile.agent) {
             if !ctx.failed.contains(&a) {
                 ctx.failed.push(a);
@@ -109,7 +126,7 @@ impl Chat {
         next.aside = reply.aside;
         next.read_only = reply.read_only;
         next.display = reply.display.clone();
-        let (user, skill, snap) = (user.clone(), skill.clone(), reply.snap.clone());
+        let (user, skill, read_only) = (user.clone(), skill.clone(), reply.read_only);
         self.entries.push(Entry::Turn { user, skill, reply: next });
         let entry = self.entries.len() - 1;
         self.gen += 1;
@@ -126,6 +143,7 @@ impl Chat {
         self.retry_offer = None;
         self.failover_notice = Some((gen, why));
         std::thread::spawn(move || {
+            let snap = retry_snapshot(&cwd, read_only);
             let r = crate::decide_with(&cfg, &cwd, &request, &manual, false, prefer.as_ref(), tier, &input);
             let _ = tx.send(Msg::Routed(gen, r, snap));
         });
@@ -231,6 +249,44 @@ mod tests {
         let mut files: Vec<_> = u.files.iter().map(|(_, p)| p.clone()).collect();
         files.sort();
         assert_eq!(files, vec!["a.txt".to_string(), "new.txt".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn undoing_the_retry_keeps_what_retry_kept_and_the_users_edits() {
+        let dir = std::env::temp_dir().join(format!("miso-retry-undo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        for f in ["a.txt", "b.txt", "c.txt"] {
+            std::fs::write(dir.join(f), "one\n").unwrap();
+        }
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-qm", "init"]);
+
+        // the failed attempt, then a human edit of one of its files
+        let start = snapshot::take(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "agent\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "agent\n").unwrap();
+        let end = snapshot::take_end(&dir).unwrap();
+        std::fs::write(dir.join("b.txt"), "agent + human\n").unwrap();
+        // /retry: restore, then the retry entry gets its own start snapshot
+        restore_attempt(&dir, &start, &end).unwrap();
+        let retry_start = retry_snapshot(&dir, false).unwrap();
+        assert_ne!(retry_start, start);
+        assert!(retry_snapshot(&dir, true).is_none());
+        // the retry agent touches only c.txt
+        std::fs::write(dir.join("c.txt"), "retry\n").unwrap();
+        let retry_end = snapshot::take_end(&dir).unwrap();
+
+        let u = snapshot::restore_turn(&dir, &retry_start, &retry_end, false).unwrap();
+        assert_eq!(u.files, vec![('M', "c.txt".to_string())]);
+        assert_eq!(std::fs::read_to_string(dir.join("c.txt")).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "agent + human\n", "the human edit survives /undo of the retry");
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        // with the failed attempt's snapshot instead (the old behaviour) b.txt would be reverted
+        let wrong = snapshot::restore_turn(&dir, &start, &retry_end, true).unwrap();
+        assert!(wrong.files.iter().any(|(_, p)| p == "b.txt"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

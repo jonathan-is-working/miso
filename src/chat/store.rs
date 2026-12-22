@@ -54,6 +54,9 @@ pub enum SavedEntry {
         undone: bool,
         #[serde(default)]
         aside: bool,
+        /// a failed attempt that was retried on another agent: not handed to the next agent
+        #[serde(default)]
+        superseded: bool,
         /// one line about a finished review, handed to later agents instead of its text
         #[serde(default, skip_serializing_if = "Option::is_none")]
         review_note: Option<String>,
@@ -254,6 +257,7 @@ mod tests {
                     snap_v2: false,
                     undone: false,
                     aside: false,
+                    superseded: false,
                     review_note: None,
                     display: None,
                 },

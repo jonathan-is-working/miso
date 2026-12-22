@@ -34,6 +34,7 @@ impl Chat {
                     snap_v2: reply.snap_v2,
                     undone: reply.undone,
                     aside: reply.aside,
+                    superseded: reply.superseded,
                     review_note: reply.review_note.clone(),
                     display: reply.display.clone(),
                 }),
@@ -164,6 +165,7 @@ impl Chat {
                     snap_v2,
                     undone,
                     aside,
+                    superseded,
                     review_note,
                     display,
                 } => {
@@ -187,6 +189,7 @@ impl Chat {
                     r.snap_v2 = *snap_v2 || any_end_snap;
                     r.undone = *undone;
                     r.aside = *aside;
+                    r.superseded = *superseded;
                     r.review_note = review_note.clone();
                     r.display = display.clone();
                     let skill = skill.as_ref().map(|n| {

@@ -26,11 +26,30 @@ pub fn failover_action(kind: FailKind, changed_files: usize, manual_lock: bool, 
     FailoverAction::Auto
 }
 
+/// What the failover decision counts as "changed": the files the working-tree comparison found
+/// (`None`: it could not tell, counted as one), plus one when the agent ran any tool. A snapshot
+/// sees neither ignored files, other directories, git refs nor network actions (git push,
+/// migrations, curl), so an agent that did anything is never re-run on its own.
+pub fn effective_changes(files: Option<usize>, tools_used: bool) -> usize {
+    files.unwrap_or(1) + usize::from(tools_used)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use FailKind::*;
     use FailoverAction::*;
+
+    #[test]
+    fn any_tool_use_counts_as_a_change() {
+        assert_eq!(effective_changes(Some(0), false), 0);
+        assert_eq!(effective_changes(Some(0), true), 1);
+        assert_eq!(effective_changes(Option::None, false), 1);
+        assert_eq!(effective_changes(Some(2), true), 3);
+        // a crash after a tool call (a `git push`, say) is offered, never re-run
+        assert_eq!(failover_action(FailKind::Crash, effective_changes(Some(0), true), false, false), Offer);
+        assert_eq!(failover_action(FailKind::Crash, effective_changes(Some(0), false), false, false), Auto);
+    }
 
     #[test]
     fn failover_table() {

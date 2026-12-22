@@ -506,7 +506,8 @@ fn main_loop(terminal: &mut DefaultTerminal, env: &Env) -> Result<(), String> {
             dirty = true;
         }
         // the agent is done: send the next queued message
-        if !c.busy() && c.approvals.is_empty() && c.pending.is_empty() {
+        if !c.busy() && c.approvals.is_empty() && c.pending.is_empty() && c.retry_offer.is_none() {
+            // (queued messages wait while a /retry is on offer: sending one would drop the offer)
             if let Some(next) = c.queue.pop_front() {
                 let keep = c.input_str();
                 c.set_input(&next);

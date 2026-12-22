@@ -94,7 +94,7 @@ pub(super) struct Reply {
     /// The message as typed, when it differs from what was sent (large pastes as markers).
     pub(super) display: Option<String>,
     /// This failed attempt was retried on another agent (a later entry holds the new attempt):
-    /// the next agent is not handed it. Not saved.
+    /// the next agent is not handed it.
     pub(super) superseded: bool,
     /// A review pass: its text (the verdict JSON) is not shown as it streams, the formatted
     /// verdict is. Not saved.
