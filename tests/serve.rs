@@ -1087,3 +1087,78 @@ fn a_codex_shell_command_that_deletes_and_creates_files_shows_them() {
     let thread = handshake(&mut ws, &f.project);
     assert_shell_swap(&run_turn(&mut ws, &thread, "t1", "do it with the shell"));
 }
+
+/// A server whose only agent is the fake `bin` (codex or agy), working in the fixture's repository.
+fn single_agent_fixture(tag: &str, agent: &str, bin: &str) -> Fixture {
+    let cfg = |_: &Path| {
+        let exe = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake").join(bin);
+        let other = |a: &str| if a == agent { exe.display().to_string() } else { format!("/nonexistent/{a}") };
+        format!(
+            "reference = \"x\"\n[cli]\nclaude = \"/nonexistent/claude\"\ncodex = \"{}\"\nantigravity = \"{}\"\n[chat]\npermissions = \"edits\"\n[[profile]]\nid = \"x\"\nagent = \"{agent}\"\nmodel = \"m\"\neffort = \"low\"\n",
+            other("codex"),
+            other("antigravity")
+        )
+    };
+    let dir = std::env::temp_dir().join(format!("miso-serve-{tag}-{}", std::process::id()));
+    let f = fixture_with(tag, &cfg, &[("FAKE_TARGET", dir.join("proj").display().to_string())]);
+    commit_old(&f);
+    f
+}
+
+fn all_changes(notes: &[Value], method: &str) -> Vec<Value> {
+    notes
+        .iter()
+        .filter(|n| n["method"] == method && n["params"]["item"]["type"] == "fileChange")
+        .flat_map(|n| n["params"]["item"]["changes"].as_array().unwrap().clone())
+        .collect()
+}
+
+#[test]
+fn a_codex_shell_command_in_another_repository_than_the_threads_folder_shows_its_files() {
+    // the thread is open in a folder that is no repository: the command says where it works (`cd repo && …`)
+    let f = single_agent_fixture("codex-cd", "codex", "codex-files");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.dir);
+    assert_shell_swap(&run_turn(&mut ws, &thread, "t1", "do it with the shell"));
+}
+
+#[test]
+fn a_renamed_and_edited_file_is_a_rename_with_hunks() {
+    let f = single_agent_fixture("codex-rename", "codex", "codex-files");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.dir);
+    let notes = run_turn(&mut ws, &thread, "t1", "shell rename");
+    let ch = all_changes(
+        &shell_file_items(&notes).iter().map(|i| json!({"method": "item/started", "params": {"item": i}})).collect::<Vec<_>>(),
+        "item/started",
+    );
+    assert_eq!(ch.len(), 1, "{ch:?}");
+    assert!(ch[0]["path"].as_str().unwrap().ends_with("old.py"));
+    assert!(ch[0]["kind"]["move_path"].as_str().unwrap().ends_with("game.py"), "{}", ch[0]);
+    assert!(ch[0]["diff"].as_str().unwrap().contains("+print('more')"), "{}", ch[0]);
+}
+
+#[test]
+fn agy_write_edit_and_delete_steps_show_their_changes() {
+    for (tag, cwd_of) in [("agy-repo", false), ("agy-parent", true)] {
+        let f = single_agent_fixture(tag, "antigravity", "agy-files");
+        let mut ws = client(&f);
+        let thread = handshake(&mut ws, &if cwd_of { f.dir.clone() } else { f.project.clone() });
+        let notes = run_turn(&mut ws, &thread, "t1", "replace the game");
+        let ch = all_changes(&notes, "item/started");
+        let of = |file: &str| {
+            ch.iter().find(|c| c["path"].as_str().unwrap().ends_with(file)).unwrap_or_else(|| panic!("{tag}: {file} in {ch:?}"))
+        };
+        assert_eq!(
+            (of("snake.py")["kind"]["type"].as_str(), of("snake.py")["diff"].as_str()),
+            (Some("add"), Some("print(1)\nprint(2)\n")),
+            "{tag}"
+        );
+        assert!(of("README")["diff"].as_str().unwrap().contains("+y"), "{tag}: {}", of("README"));
+        assert_eq!(
+            (of("old.py")["kind"]["type"].as_str(), of("old.py")["diff"].as_str()),
+            (Some("delete"), Some("print('pendu')\nprint('bye')\n")),
+            "{tag}"
+        );
+    }
+}

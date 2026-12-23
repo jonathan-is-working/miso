@@ -167,6 +167,43 @@ pub struct GitDiffer {
     /// The snapshot of the previous check, and what changed since the one before.
     prev: Option<String>,
     incr: String,
+    /// Other repositories the turn works in (the thread's folder may be `~`), least recent first.
+    watched: Vec<Watched>,
+}
+
+/// Most repositories snapshotted besides the thread's own.
+const WATCH_MAX: usize = 8;
+
+struct Watched {
+    root: std::path::PathBuf,
+    base: String,
+    prev: String,
+}
+
+impl Watched {
+    /// The unified diffs since the turn's first look and since the previous check; moves the check on.
+    fn refresh(&mut self) -> (String, String) {
+        let Ok(now) = snapshot::take(&self.root) else { return Default::default() };
+        let since_base = snapshot::diff(&self.root, &self.base, &now).map(|(d, _)| d).unwrap_or_default();
+        let incr = if now == self.prev { String::new() } else { snapshot::diff_renames(&self.root, &self.prev, &now).unwrap_or_default() };
+        self.prev = now;
+        (since_base, incr)
+    }
+}
+
+fn git_changes(root: &Path, diff: &str) -> Vec<translate::Change> {
+    translate::split_git_diff_full(diff)
+        .into_iter()
+        .map(|(f, from, kind, diff)| match from {
+            Some(old) => translate::Change {
+                path: root.join(old).display().to_string(),
+                kind,
+                diff,
+                moved_to: Some(root.join(f).display().to_string()),
+            },
+            None => translate::Change { path: root.join(f).display().to_string(), kind, diff, moved_to: None },
+        })
+        .collect()
 }
 
 impl GitDiffer {
@@ -175,7 +212,7 @@ impl GitDiffer {
     pub fn start(cwd: &Path) -> Option<GitDiffer> {
         Some({
             let base = snapshot::take(cwd).ok();
-            GitDiffer { cwd: cwd.to_path_buf(), prev: base.clone(), base, last: String::new(), incr: String::new() }
+            GitDiffer { cwd: cwd.to_path_buf(), prev: base.clone(), base, last: String::new(), incr: String::new(), watched: vec![] }
         })
     }
 
@@ -186,7 +223,7 @@ impl GitDiffer {
                 self.last = d;
             }
             self.incr = match &self.prev {
-                Some(p) if *p != now => snapshot::diff(&self.cwd, p, &now).map(|(d, _)| d).unwrap_or_default(),
+                Some(p) if *p != now => snapshot::diff_renames(&self.cwd, p, &now).unwrap_or_default(),
                 _ => String::new(),
             };
             self.prev = Some(now);
@@ -206,10 +243,21 @@ impl translate::Differ for GitDiffer {
                 let hit = rel.as_ref().and_then(|rel| files.iter().find(|(f, _, _)| f == rel));
                 match (hit, &root) {
                     (Some((f, kind, body)), Some(r)) => {
-                        translate::Change { path: r.join(f).display().to_string(), kind, diff: body.clone() }
+                        translate::Change { path: r.join(f).display().to_string(), kind, diff: body.clone(), moved_to: None }
                     }
                     // in the thread's repository and unchanged
-                    _ if rel.is_some() => translate::Change { path: p.clone(), kind: "update", diff: String::new() },
+                    _ if rel.is_some() => translate::Change { path: p.clone(), kind: "update", diff: String::new(), moved_to: None },
+                    // a repository watched since the turn started: its snapshots know
+                    _ if self.watched.iter().any(|w| Path::new(p).starts_with(&w.root)) => {
+                        let w = self.watched.iter_mut().find(|w| Path::new(p).starts_with(&w.root)).unwrap();
+                        let (since_base, _) = w.refresh();
+                        let rel = Path::new(p).strip_prefix(&w.root).unwrap().to_string_lossy().into_owned();
+                        translate::split_git_diff(&since_base)
+                            .into_iter()
+                            .find(|(f, _, _)| *f == rel)
+                            .map(|(_, kind, diff)| translate::Change { path: p.clone(), kind, diff, moved_to: None })
+                            .unwrap_or_else(|| translate::vs_head(p))
+                    }
                     // out of it: HEAD of its own repository is the baseline
                     _ => translate::vs_head(p),
                 }
@@ -224,11 +272,42 @@ impl translate::Differ for GitDiffer {
 
     fn shell_changes(&mut self) -> Vec<translate::Change> {
         self.refresh();
-        let Some(root) = snapshot::root(&self.cwd) else { return vec![] };
-        translate::split_git_diff(&self.incr)
-            .into_iter()
-            .map(|(f, kind, diff)| translate::Change { path: root.join(f).display().to_string(), kind, diff })
-            .collect()
+        let mut out = match snapshot::root(&self.cwd) {
+            Some(root) => git_changes(&root, &self.incr),
+            None => vec![],
+        };
+        for w in &mut self.watched {
+            let (_, incr) = w.refresh();
+            out.extend(git_changes(&w.root, &incr));
+        }
+        out
+    }
+
+    fn watch(&mut self, dirs: &[String]) {
+        let own = snapshot::root(&self.cwd).and_then(|r| std::fs::canonicalize(r).ok());
+        for d in dirs {
+            let mut dir = Path::new(d);
+            while !dir.is_dir() {
+                match dir.parent() {
+                    Some(p) => dir = p,
+                    None => break,
+                }
+            }
+            let Some(root) = snapshot::root(dir).and_then(|r| std::fs::canonicalize(r).ok()) else { continue };
+            if own.as_ref() == Some(&root) {
+                continue;
+            }
+            if let Some(i) = self.watched.iter().position(|w| w.root == root) {
+                // most recent last
+                let w = self.watched.remove(i);
+                self.watched.push(w);
+            } else if let Ok(base) = snapshot::take(&root) {
+                self.watched.push(Watched { root, prev: base.clone(), base });
+                if self.watched.len() > WATCH_MAX {
+                    self.watched.remove(0);
+                }
+            }
+        }
     }
 }
 

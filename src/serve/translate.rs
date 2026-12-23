@@ -24,6 +24,8 @@ pub struct Change {
     /// add | delete | update
     pub kind: &'static str,
     pub diff: String,
+    /// Set when the file was renamed: `path` is the old name, this the new one.
+    pub moved_to: Option<String>,
 }
 
 /// Where the file diffs come from (git snapshots in production, a stub in tests).
@@ -37,6 +39,8 @@ pub trait Differ: Send {
     fn shell_changes(&mut self) -> Vec<Change> {
         vec![]
     }
+    /// Folders (or files) a tool call is about to touch: their repositories are watched.
+    fn watch(&mut self, _dirs: &[String]) {}
 }
 
 /// Past this size a changed file is named, not drawn.
@@ -55,7 +59,7 @@ pub struct NoDiff;
 
 impl Differ for NoDiff {
     fn changes(&mut self, paths: &[String]) -> Vec<Change> {
-        paths.iter().map(|p| Change { path: p.clone(), kind: "update", diff: String::new() }).collect()
+        paths.iter().map(|p| Change { path: p.clone(), kind: "update", diff: String::new(), moved_to: None }).collect()
     }
     fn turn_diff(&mut self) -> String {
         String::new()
@@ -300,6 +304,8 @@ impl Translator {
                 // reported after the fact: the files are already written, so the diff is known
                 let paths: Vec<String> = crate::guard::tool_paths(&t, &Value::Null).iter().map(|p| self.abs(p)).collect();
                 let hints = kind_hints(&t);
+                self.differ.watch(&watch_dirs(&self.cwd, &t, &Value::Null));
+                self.differ.watch(&paths);
                 let early = (!paths.is_empty()).then(|| {
                     let mut changes = self.differ.changes(&paths);
                     // nothing known of the file: what the agent says it did (codex names add | delete | update)
@@ -405,6 +411,7 @@ impl Translator {
         }
         if paths.is_empty() {
             let (command, actions) = command_of(title, input);
+            self.differ.watch(&watch_dirs(&self.cwd, &command, input));
             let item = json!({
                 "type": "commandExecution", "id": item_id, "command": command, "cwd": self.cwd.display().to_string(),
                 "processId": null, "source": "agent", "status": "inProgress", "commandActions": actions,
@@ -476,7 +483,7 @@ impl Translator {
             // the file is already as the call leaves it (it ran before we looked): the snapshots know
             let known =
                 diff.is_empty().then(|| self.differ.changes(std::slice::from_ref(p)).pop()).flatten().filter(|c| !c.diff.is_empty());
-            out.push(known.unwrap_or(Change { path: p.clone(), kind, diff }));
+            out.push(known.unwrap_or(Change { path: p.clone(), kind, diff, moved_to: None }));
         }
         changes_json(out)
     }
@@ -652,7 +659,7 @@ pub fn vs_head(path: &str) -> Change {
         (Some(h), Some(n)) => ("update", udiff::hunks(&h, &n)),
         (None, None) => ("update", String::new()),
     };
-    Change { path: path.to_string(), kind, diff }
+    Change { path: path.to_string(), kind, diff, moved_to: None }
 }
 
 fn read_text(path: &str) -> Option<String> {
@@ -697,6 +704,9 @@ fn changes_json(changes: Vec<Change>) -> Vec<Value> {
         .enumerate()
         .filter(|(i, _)| !target.contains(i))
         .map(|(i, c)| match moves.get(&i) {
+            _ if c.moved_to.is_some() => {
+                json!({"path": c.path, "kind": {"type": "update", "move_path": c.moved_to}, "diff": c.diff})
+            }
             Some(j) => json!({"path": c.path, "kind": {"type": "update", "move_path": changes[*j].path}, "diff": ""}),
             None => json!({"path": c.path, "kind": kind_json(c.kind), "diff": c.diff}),
         })
@@ -734,10 +744,16 @@ fn command_of(title: &str, input: &Value) -> (String, Value) {
 /// Splits a git diff into `(path, kind, body)` per file; `body` is the content for an added or
 /// deleted file and the hunks for an update, as the real server sends them.
 pub fn split_git_diff(diff: &str) -> Vec<(String, &'static str, String)> {
+    split_git_diff_full(diff).into_iter().map(|(p, _, k, b)| (p, k, b)).collect()
+}
+
+/// As `split_git_diff`, with the old name of a renamed file (`diff -M`): `(path, renamed_from, kind, body)`.
+pub fn split_git_diff_full(diff: &str) -> Vec<(String, Option<String>, &'static str, String)> {
     let mut out = vec![];
     for section in diff.split("diff --git ").skip(1) {
         let head = section.lines().next().unwrap_or("");
         let Some(path) = head.rsplit_once(" b/").map(|(_, b)| b.to_string()) else { continue };
+        let from = section.lines().find_map(|l| l.strip_prefix("rename from ")).map(String::from);
         let kind = if section.contains("\nnew file mode") {
             "add"
         } else if section.contains("\ndeleted file mode") {
@@ -746,7 +762,7 @@ pub fn split_git_diff(diff: &str) -> Vec<(String, &'static str, String)> {
             "update"
         };
         if section.contains("\nBinary files ") {
-            out.push((path, kind, "Binary file\n".to_string()));
+            out.push((path, from, kind, "Binary file\n".to_string()));
             continue;
         }
         let hunks = section.find("\n@@").map(|i| &section[i + 1..]).unwrap_or("");
@@ -754,8 +770,43 @@ pub fn split_git_diff(diff: &str) -> Vec<(String, &'static str, String)> {
             "update" => hunks.to_string(),
             _ => hunks.lines().skip(1).map(|l| format!("{}\n", l.get(1..).unwrap_or(""))).collect::<String>(),
         };
-        out.push((path, kind, body));
+        out.push((path, from, kind, body));
     }
+    out
+}
+
+/// The commands' hints of where a tool call works: its own folder fields, a `cd` and the
+/// absolute or `~` paths of its arguments (relative to `cwd`).
+pub fn watch_dirs(cwd: &Path, command: &str, input: &Value) -> Vec<String> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let abs = |raw: &str| -> Option<String> {
+        let raw = raw.trim_matches(|c| c == '"' || c == '\'' || c == ';' || c == '(' || c == ')');
+        let p = if let Some(r) = raw.strip_prefix("~/") {
+            Path::new(&home).join(r)
+        } else if raw == "~" {
+            PathBuf::from(&home)
+        } else if raw.starts_with('/') {
+            PathBuf::from(raw)
+        } else {
+            return None;
+        };
+        Some(p.display().to_string())
+    };
+    let mut out: Vec<String> =
+        ["workdir", "cwd", "working_directory", "dir"].iter().filter_map(|k| input[*k].as_str()).filter_map(abs).collect();
+    let toks: Vec<&str> = command.split_whitespace().collect();
+    for (i, t) in toks.iter().enumerate() {
+        if *t == "cd" {
+            if let Some(d) = toks.get(i + 1) {
+                let d = d.trim_matches(|c| c == '"' || c == '\'' || c == ';');
+                out.extend(abs(d).or_else(|| (!d.starts_with('-')).then(|| cwd.join(d).display().to_string())));
+            }
+        } else {
+            out.extend(abs(t));
+        }
+    }
+    out.sort();
+    out.dedup();
     out
 }
 
@@ -783,7 +834,7 @@ mod tests {
     struct Stub;
     impl Differ for Stub {
         fn changes(&mut self, paths: &[String]) -> Vec<Change> {
-            paths.iter().map(|p| Change { path: p.clone(), kind: "add", diff: "hi\n".into() }).collect()
+            paths.iter().map(|p| Change { path: p.clone(), kind: "add", diff: "hi\n".into(), moved_to: None }).collect()
         }
         fn turn_diff(&mut self) -> String {
             "diff --git a/n.txt b/n.txt\n".into()
@@ -800,8 +851,8 @@ mod tests {
         }
         fn shell_changes(&mut self) -> Vec<Change> {
             vec![
-                Change { path: "/work/old.py".into(), kind: "delete", diff: "a\n".into() },
-                Change { path: "/work/snake.py".into(), kind: "add", diff: "b\n".into() },
+                Change { path: "/work/old.py".into(), kind: "delete", diff: "a\n".into(), moved_to: None },
+                Change { path: "/work/snake.py".into(), kind: "add", diff: "b\n".into(), moved_to: None },
             ]
         }
     }
@@ -997,7 +1048,7 @@ mod tests {
 
     #[test]
     fn a_deleted_and_an_added_file_with_the_same_content_are_one_move() {
-        let ch = |path: &str, kind, diff: &str| Change { path: path.into(), kind, diff: diff.into() };
+        let ch = |path: &str, kind, diff: &str| Change { path: path.into(), kind, diff: diff.into(), moved_to: None };
         let v = changes_json(vec![ch("/w/new.rs", "add", "x\n"), ch("/w/old.rs", "delete", "x\n"), ch("/w/o.rs", "add", "y\n")]);
         assert_eq!(
             v,

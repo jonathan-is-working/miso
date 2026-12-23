@@ -3,10 +3,20 @@
 # does: one `file_change` item with `changes:[{path,kind}]` and no diff, after the files were written.
 prompt=$(cat)
 cd "$FAKE_TARGET" || exit 1
+case "$prompt" in *"shell rename"*)  # moves a file and edits it: more than half alike
+  echo '{"type":"thread.started","thread_id":"fake-codex-files"}'
+  echo "{\"type\":\"item.started\",\"item\":{\"id\":\"c1\",\"type\":\"command_execution\",\"command\":\"cd $FAKE_TARGET && mv old.py game.py\",\"status\":\"in_progress\"}}"
+  sleep 1
+  mv old.py game.py; printf "print('more')\n" >> game.py
+  echo "{\"type\":\"item.completed\",\"item\":{\"id\":\"c1\",\"type\":\"command_execution\",\"command\":\"x\",\"aggregated_output\":\"\",\"exit_code\":0,\"status\":\"completed\"}}"
+  echo '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'
+  exit 0 ;;
+esac
 case "$prompt" in *shell*)  # the agent edits through the shell: the commands are the only report
   echo '{"type":"thread.started","thread_id":"fake-codex-files"}'
   echo '{"type":"turn.started"}'
-  echo '{"type":"item.started","item":{"id":"c1","type":"command_execution","command":"rm old.py && cat > snake.py","status":"in_progress"}}'
+  echo "{\"type\":\"item.started\",\"item\":{\"id\":\"c1\",\"type\":\"command_execution\",\"command\":\"cd $FAKE_TARGET && rm old.py && cat > snake.py\",\"status\":\"in_progress\"}}"
+  sleep 1
   rm old.py; printf 'print(1)\nprint(2)\n' > snake.py
   echo '{"type":"item.completed","item":{"id":"c1","type":"command_execution","command":"rm old.py && cat > snake.py","aggregated_output":"","exit_code":0,"status":"completed"}}'
   echo '{"type":"item.completed","item":{"id":"c2","type":"agent_message","text":"done"}}'

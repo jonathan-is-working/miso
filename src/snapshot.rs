@@ -154,6 +154,13 @@ pub fn diff(cwd: &Path, from: &str, to: &str) -> Result<(String, String), String
     Ok((d, st))
 }
 
+/// The unified diff between two snapshots with renames detected (`-M50%`): a deleted and an
+/// added file that are at least half alike are one rename.
+pub fn diff_renames(cwd: &Path, from: &str, to: &str) -> Result<String, String> {
+    let root = root(cwd).ok_or("not a git repository")?;
+    git(&root, None, &["diff", "--no-color", "--no-ext-diff", "-M50%", from, to])
+}
+
 /// What putting a turn's changes back did.
 pub struct Undone {
     /// Files put back (A: created by the turn, so removed).
