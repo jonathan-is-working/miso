@@ -287,12 +287,18 @@ impl Reader {
             }
             (Some("response_item"), Some("custom_tool_call")) => {
                 let input = p["input"].as_str().unwrap_or("");
-                let title =
-                    format!("{} {}", p["name"].as_str().unwrap_or("tool"), crate::adapters::short(input.lines().next().unwrap_or(""), 120));
+                let title = format!("{} {}", p["name"].as_str().unwrap_or("tool"), crate::adapters::codex_rollout::call_text(input));
                 o.push(out(Kind::Tool, format!("▸ {}", title.trim_end())));
             }
             (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
-                let raw = p["output"].as_str().unwrap_or("");
+                // a function call gives a string, a code-mode call a list of `input_text` parts
+                // (the first one is the "Script completed ... Output:" header)
+                let parts: Vec<&str> = p["output"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
+                let joined = match parts.as_slice() {
+                    [h, rest @ ..] if !rest.is_empty() && h.starts_with("Script ") => rest.concat(),
+                    all => all.concat(),
+                };
+                let raw = p["output"].as_str().unwrap_or(&joined);
                 let text = serde_json::from_str::<Value>(raw)
                     .ok()
                     .and_then(|j| j["output"].as_str().map(String::from))
@@ -821,8 +827,10 @@ mod tests {
         let o: Vec<Out> = include_str!("../tests/fixtures/codex/subagent_rollout.jsonl").lines().flat_map(|l| r.feed(l)).collect();
         let t = plain(&o);
         assert_eq!(t[0], "task: count the files");
-        assert!(t.contains(&"▸ exec_command rg --files | wc -l".to_string()), "{t:?}");
-        assert!(t.contains(&"  │ 4".to_string()), "{t:?}");
+        assert!(t.contains(&"▸ exec rg --files | wc -l".to_string()), "{t:?}");
+        assert!(t.contains(&"▸ exec_command ls".to_string()), "{t:?}");
+        assert!(t.contains(&"  │ 4".to_string()), "a code-mode result is a list of parts: {t:?}");
+        assert!(t.contains(&"  │ a.rs".to_string()), "{t:?}");
         assert_eq!(t.last().unwrap(), "4 files.");
         assert_eq!((r.tokens, r.model.as_deref()), (17000, Some("gpt-6-luna")));
     }

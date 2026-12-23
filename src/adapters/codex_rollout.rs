@@ -79,8 +79,10 @@ pub fn parse(text: &str) -> SubInfo {
         let p = &v["payload"];
         match (v["type"].as_str(), p["type"].as_str()) {
             (Some("session_meta"), _) => {
-                info.role = p["agent_role"].as_str().map(String::from);
-                info.nickname = p["agent_nickname"].as_str().map(String::from);
+                // the role and nickname are on the payload and, as well, under `source.subagent.thread_spawn`
+                let spawn = &p["source"]["subagent"]["thread_spawn"];
+                info.role = p["agent_role"].as_str().or(spawn["agent_role"].as_str()).map(String::from);
+                info.nickname = p["agent_nickname"].as_str().or(spawn["agent_nickname"].as_str()).map(String::from);
             }
             (Some("turn_context"), _) => {
                 if let Some(m) = p["model"].as_str() {
@@ -106,7 +108,7 @@ pub fn parse(text: &str) -> SubInfo {
 }
 
 /// The command of a code-mode call (`tools.exec_command({cmd:"ls"})`), else its first line.
-fn call_text(input: &str) -> String {
+pub fn call_text(input: &str) -> String {
     let cmd = input.split_once("cmd:").map(|(_, rest)| rest.trim_start()).and_then(|rest| {
         let q = rest.chars().next().filter(|c| matches!(c, '"' | '\'' | '`'))?;
         let body = &rest[1..];
@@ -144,6 +146,18 @@ not json
         assert_eq!((i.model.as_deref(), i.tokens, i.activity.as_deref()), (Some("gpt-6-luna"), Some(17000), Some("shell")));
         let c = parse(ROLLOUT.lines().take(3).collect::<Vec<_>>().join("\n").as_str());
         assert_eq!(c.activity.as_deref(), Some("exec rg --files | wc -l"));
+    }
+
+    #[test]
+    fn the_real_shape_of_a_rollout_is_read() {
+        let i = parse(include_str!("../../tests/fixtures/codex/subagent_rollout.jsonl"));
+        assert_eq!(i.name().as_deref(), Some("fast_explorer Ohm"));
+        assert_eq!((i.model.as_deref(), i.tokens), (Some("gpt-6-luna"), Some(17000)));
+        assert_eq!(i.activity.as_deref(), Some("exec_command"));
+        // only the nested `source.subagent.thread_spawn` names the role
+        let nested =
+            r#"{"type":"session_meta","payload":{"source":{"subagent":{"thread_spawn":{"agent_role":"r","agent_nickname":"N"}}}}}"#;
+        assert_eq!(parse(nested).name().as_deref(), Some("r N"));
     }
 
     #[test]
