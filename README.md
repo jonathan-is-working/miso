@@ -82,6 +82,9 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 | `miso resume [id]` (or `miso --resume [id]`) · `miso sessions` | `codex resume`: the latest (or the given) Codex session · the session picker |
 | `miso serve` | Only the app-server, for any Codex TUI (see [Codex UI front-end](#%EF%B8%8F-codex-ui-front-end)) |
 | `miso embed` | Route once, then run the selected native CLI inside an embedded terminal |
+| `miso view <path>[:N]` | Full-screen viewer for a PDF, picture (SVG, GIF, WebP, HEIC...), markdown, CSV/TSV, source file or folder, in [kitty](#kitty-integration) |
+| `miso diff [--staged] [<path>...]` | Uncommitted changes side by side with `kitten diff` |
+| `miso kitty-setup [--dry-run]` | Write the kitty config the two above and the drop-down terminal use (with backups) |
 | `miso dash [--once] [--no-live]` | Open the interactive TUI dashboard (or print a text snapshot with `--once`) |
 | `miso --tier <standard\|high\|max\|eco>` · `miso --eco` | Start at that routing tier for this invocation, whatever `[routing]` says |
 | `miso run "<prompt>"` | Headless run with automatic routing (`--profile` or `--agent/--model/--effort` to override). With `--tier high\|max` the change is reviewed, and `--output-format json` / `--usage-output-file` give a machine-readable result (see [Headless and CI](#headless-and-ci)) |
@@ -130,6 +133,37 @@ Exit codes, for CI:
 ```sh
 miso run --tier high --output-format json --usage-output-file usage.json "fix the flaky test" > result.json || echo "exit $?"
 ```
+
+---
+
+## kitty integration
+
+Miso uses [kitty](https://sw.kovidgoyal.net/kitty/) features to keep a whole workflow in the terminal. Everything degrades to plain text or `git` elsewhere.
+
+**`miso view <path>[:N]`** is a full-screen viewer (`q` / `Esc` quits, `y` copies the path, `/` searches text, `:N` jumps).
+
+| Kind | What you get | Keys |
+| :--- | :--- | :--- |
+| PDF | pages rendered by `pdftoppm` (poppler) and drawn with the kitty graphics protocol; cached under the state directory by path and modification time | `j`/`k` or `PgDn`/`PgUp` page, `g`/`G` first/last, `:N` page, `+` fit width (then `j`/`k` scroll), `-` fit page |
+| Pictures | PNG as is; JPEG, SVG, GIF (first frame), WebP, HEIC... converted by ImageMagick (`magick`) | `+` / `-` zoom |
+| Markdown | headings, lists, quotes, code blocks, links and emphasis, wrapped to the width | `j`/`k`, `/`, `n`/`N` |
+| CSV / TSV | aligned table with a pinned header and row numbers | `h`/`l` scroll columns |
+| Source and text | line numbers; `file:12` or `file#L12` opens at that line | `h`/`l` scroll sideways |
+| Folders | list; `Enter` opens, `Backspace` goes up | `j`/`k` |
+
+Outside kitty, PDFs and pictures print a notice naming the export command; text, tables and folders still work, and a pipe (`miso view notes.md | less`) gets plain text.
+
+**Export, for scripts and the TUI.** `miso view --export-pages doc.pdf --dir out [--first N --last M] [--width PX]` writes one PNG per page and prints one absolute path per line (cached: an unchanged PDF is not rendered again). `miso view --export logo.svg --dir out` converts a picture to PNG and prints its path.
+
+**`miso diff [--staged] [<path>...]`** copies the changed files (HEAD on the left, the working tree or, with `--staged`, the index on the right; untracked files, deletions and renames included) into a temporary folder pair and opens `kitten diff` on it. Renames show as an edit under the new name. Outside kitty, or without `kitten`, it runs `git diff --color` through git's pager.
+
+**`miso kitty-setup [--dry-run]`** writes into the kitty config folder (`$KITTY_CONFIG_DIRECTORY`, else `~/.config/kitty`), after a timestamped `.bak-` copy of any file it changes, and does nothing when run again:
+
+- `open-actions.conf`: a managed block that opens `file://` links with a `#12` fragment in `nvim +12` in an overlay, `#L12` links, PDFs, pictures, markdown and CSV in `miso view`. Put your own entries after it; the first match wins.
+- `kitty.conf`: only the lines not set yet, `allow_remote_control socket-only`, `listen_on unix:@kitty` (needed by tools that drive kitty windows; the trade-off is explained in the output: any process of yours on the machine can then control kitty) and a `ctrl+shift+p>n` mapping that opens `path:line` hits in nvim.
+- `miso-quick.sh`: `kitten quick-access-terminal --detach --instance-group miso -o edge=top -o lines=30 miso`, a drop-down Miso toggled by running it again. The output prints the `gsettings` commands that bind it to a global shortcut on GNOME; they are not run.
+
+Reload with `ctrl+shift+F5` or restart kitty.
 
 ---
 
