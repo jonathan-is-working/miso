@@ -42,6 +42,22 @@ pub fn root(cwd: &Path) -> Option<PathBuf> {
     git(cwd, None, &["rev-parse", "--show-toplevel"]).ok().filter(|s| !s.is_empty()).map(PathBuf::from)
 }
 
+/// A file as the HEAD of the git repository holding it has it, whatever the thread's folder is:
+/// `None` when no repository holds it; `Some(None)` when HEAD does not know it (new file).
+pub fn head_text(path: &Path) -> Option<Option<String>> {
+    let mut dir = path.parent()?;
+    while !dir.is_dir() {
+        dir = dir.parent()?;
+    }
+    let dir = std::fs::canonicalize(dir).ok()?;
+    let root = std::fs::canonicalize(root(&dir)?).ok()?;
+    let name = path.file_name()?;
+    let rel = std::fs::canonicalize(path.parent()?).unwrap_or_else(|_| dir.clone()).join(name);
+    let rel = rel.strip_prefix(&root).ok()?.to_string_lossy().into_owned();
+    let o = Command::new("git").args(["show", &format!("HEAD:{rel}")]).current_dir(&root).output().ok()?;
+    Some(o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned()))
+}
+
 /// Snapshots are serialised in this process: `git add -A` on one index at a time.
 static TREE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static INDEX_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

@@ -161,19 +161,22 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
 /// The unified diff of the turn from git snapshots; the files of the turn are read from it.
 pub struct GitDiffer {
     cwd: std::path::PathBuf,
-    base: String,
+    /// The snapshot the turn started from; none outside a git repository.
+    base: Option<String>,
     last: String,
 }
 
 impl GitDiffer {
-    /// None outside a git repository (no snapshots there).
+    /// Outside a git repository there are no snapshots: the files are read against the HEAD of
+    /// the repository that holds each of them (the folder of the thread may be `~`).
     pub fn start(cwd: &Path) -> Option<GitDiffer> {
-        snapshot::take(cwd).ok().map(|base| GitDiffer { cwd: cwd.to_path_buf(), base, last: String::new() })
+        Some(GitDiffer { cwd: cwd.to_path_buf(), base: snapshot::take(cwd).ok(), last: String::new() })
     }
 
     fn refresh(&mut self) {
+        let Some(base) = &self.base else { return };
         if let Ok(now) = snapshot::take(&self.cwd) {
-            if let Ok((d, _)) = snapshot::diff(&self.cwd, &self.base, &now) {
+            if let Ok((d, _)) = snapshot::diff(&self.cwd, base, &now) {
                 self.last = d;
             }
         }
@@ -194,7 +197,10 @@ impl translate::Differ for GitDiffer {
                     (Some((f, kind, body)), Some(r)) => {
                         translate::Change { path: r.join(f).display().to_string(), kind, diff: body.clone() }
                     }
-                    _ => translate::Change { path: p.clone(), kind: "update", diff: String::new() },
+                    // in the thread's repository and unchanged
+                    _ if rel.is_some() => translate::Change { path: p.clone(), kind: "update", diff: String::new() },
+                    // out of it: HEAD of its own repository is the baseline
+                    _ => translate::vs_head(p),
                 }
             })
             .collect()

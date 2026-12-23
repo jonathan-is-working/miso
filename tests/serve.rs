@@ -964,3 +964,68 @@ fn a_native_subagent_can_be_listed_and_followed_while_miso_logs_the_pass() {
     assert!(!attach(&f, &["--thread", "nope", "--list"]).status.success());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A codex turn that deletes a tracked file, creates one and edits one, reported as codex does
+/// (kinds, no diff): the changes the client draws, with the thread opened in `cwd_of(project)`.
+fn codex_file_changes(tag: &str, cwd_of: &dyn Fn(&Fixture) -> PathBuf) -> Vec<Value> {
+    let cfg = |_: &Path| {
+        let codex = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/codex-files");
+        format!(
+            "reference = \"cx\"\n[cli]\nclaude = \"/nonexistent/claude\"\ncodex = \"{}\"\nantigravity = \"/nonexistent/agy\"\n[chat]\npermissions = \"edits\"\n[[profile]]\nid = \"cx\"\nagent = \"codex\"\nmodel = \"m\"\neffort = \"low\"\n",
+            codex.display()
+        )
+    };
+    let dir = std::env::temp_dir().join(format!("miso-serve-{tag}-{}", std::process::id()));
+    let target = dir.join("proj");
+    let f = fixture_with(tag, &cfg, &[("FAKE_TARGET", target.display().to_string())]);
+    let git = |args: &[&str]| assert!(Command::new("git").args(args).current_dir(&f.project).status().unwrap().success());
+    std::fs::write(f.project.join("old.py"), "print('pendu')\nprint('bye')\n").unwrap();
+    git(&["add", "."]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "old"]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &cwd_of(&f));
+    let notes = run_turn(&mut ws, &thread, "t1", "replace the game");
+    notes
+        .iter()
+        .filter(|n| n["method"] == "item/started" && n["params"]["item"]["type"] == "fileChange")
+        .flat_map(|n| n["params"]["item"]["changes"].as_array().unwrap().clone())
+        .collect()
+}
+
+fn assert_codex_changes(changes: &[Value]) {
+    let of = |file: &str| {
+        changes.iter().find(|c| c["path"].as_str().unwrap().ends_with(file)).unwrap_or_else(|| panic!("{file} in {changes:?}"))
+    };
+    let (old, snake, readme) = (of("old.py"), of("snake.py"), of("README"));
+    // the client draws the content of a file deleted or created, hunks for an edit: never `+0 -0`
+    assert_eq!((old["kind"]["type"].as_str(), old["diff"].as_str()), (Some("delete"), Some("print('pendu')\nprint('bye')\n")), "{old}");
+    assert_eq!((snake["kind"]["type"].as_str(), snake["diff"].as_str()), (Some("add"), Some("print(1)\nprint(2)\n")), "{snake}");
+    assert_eq!(readme["kind"]["type"], "update");
+    assert!(readme["diff"].as_str().unwrap().contains("+y"), "{readme}");
+}
+
+#[test]
+fn a_codex_patch_in_the_threads_repository_shows_its_real_diff() {
+    assert_codex_changes(&codex_file_changes("codex-in-repo", &|f| f.project.clone()));
+}
+
+#[test]
+fn a_codex_patch_in_a_repository_below_the_threads_folder_shows_its_real_diff() {
+    // the thread was opened in a folder that is no repository (`~`): the file's own repository is the baseline
+    assert_codex_changes(&codex_file_changes("codex-parent", &|f| f.dir.clone()));
+}
+
+#[test]
+fn a_claude_write_from_a_folder_that_is_no_repository_shows_the_new_file() {
+    let f = fixture("write-parent", None, None);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.dir);
+    let notes = run_turn(&mut ws, &thread, "t1", "write the greeting");
+    let started = notes
+        .iter()
+        .filter(|n| n["method"] == "item/started" && n["params"]["item"]["type"] == "fileChange")
+        .flat_map(|n| n["params"]["item"]["changes"].as_array().unwrap().clone())
+        .find(|c| c["path"].as_str().unwrap().ends_with("hello.txt"))
+        .expect("hello.txt");
+    assert_eq!((started["kind"]["type"].as_str(), started["diff"].as_str()), (Some("add"), Some("hello\n")), "{started}");
+}

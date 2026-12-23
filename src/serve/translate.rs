@@ -3,6 +3,7 @@
 //! `thread/tokenUsage/updated`, `turn/completed`...). Pure: no I/O besides the [`Differ`].
 
 use crate::adapters::Event;
+use crate::snapshot;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -282,7 +283,21 @@ impl Translator {
                 let id = self.next_id("tool");
                 // reported after the fact: the files are already written, so the diff is known
                 let paths: Vec<String> = crate::guard::tool_paths(&t, &Value::Null).iter().map(|p| self.abs(p)).collect();
-                let early = (!paths.is_empty()).then(|| self.differ.changes(&paths));
+                let hints = kind_hints(&t);
+                let early = (!paths.is_empty()).then(|| {
+                    let mut changes = self.differ.changes(&paths);
+                    // nothing known of the file: what the agent says it did (codex names add | delete | update)
+                    for (c, h) in changes.iter_mut().zip(hints) {
+                        if c.diff.is_empty() {
+                            match h {
+                                Some("add") => (c.kind, c.diff) = ("add", read_text(&c.path).unwrap_or_default()),
+                                Some("delete") => c.kind = "delete",
+                                _ => {}
+                            }
+                        }
+                    }
+                    changes
+                });
                 out.extend(self.tool_start(&id, &t, &Value::Null, early));
                 out.extend(self.tool_end(&id, true, ""));
                 out
@@ -498,9 +513,13 @@ impl Translator {
                     let known = item["changes"].as_array().cloned().unwrap_or_default();
                     let mut changes = self.differ.changes(&paths);
                     for (c, k) in changes.iter_mut().zip(&known) {
-                        if c.diff.is_empty() && k["kind"]["type"] != "delete" {
+                        if c.diff.is_empty() {
                             c.diff = k["diff"].as_str().unwrap_or_default().to_string();
-                            c.kind = if k["kind"]["type"] == "add" { "add" } else { "update" };
+                            c.kind = match k["kind"]["type"].as_str() {
+                                Some("add") => "add",
+                                Some("delete") => "delete",
+                                _ => "update",
+                            };
                         }
                     }
                     item["changes"] = Value::Array(changes_json(changes));
@@ -586,6 +605,20 @@ fn edit_diff(old: &str, new: &str) -> String {
 }
 
 /// The file as text, if it exists and is small enough to diff.
+/// A file against the HEAD of the git repository holding it: deleted, added or updated, with
+/// the content a client draws (the old text of a deleted file, the new text of an added one).
+pub fn vs_head(path: &str) -> Change {
+    let now = read_text(path);
+    let head = snapshot::head_text(Path::new(path)).flatten();
+    let (kind, diff) = match (head, now) {
+        (Some(h), None) => ("delete", h),
+        (None, Some(n)) => ("add", n),
+        (Some(h), Some(n)) => ("update", udiff::hunks(&h, &n)),
+        (None, None) => ("update", String::new()),
+    };
+    Change { path: path.to_string(), kind, diff }
+}
+
 fn read_text(path: &str) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
     (meta.is_file() && meta.len() <= 2_000_000)
@@ -596,6 +629,23 @@ fn read_text(path: &str) -> Option<String> {
 
 /// The `changes` of a file item as the real server sends them. A file deleted and one added with
 /// the same content are one move: an update of the old path with `move_path`.
+/// The kinds a `files: a (add), b (delete)` title (codex exec) announces, in path order.
+fn kind_hints(title: &str) -> Vec<Option<&'static str>> {
+    let Some(body) = title.strip_prefix("files:") else { return vec![] };
+    let mut items: Vec<&str> = body.trim().split(", ").collect();
+    if body.ends_with('…') {
+        items.pop();
+    }
+    items
+        .iter()
+        .map(|i| match i.rsplit_once(" (").map(|(_, k)| k.trim_end_matches(')')) {
+            Some("add") => Some("add"),
+            Some("delete") => Some("delete"),
+            _ => None,
+        })
+        .collect()
+}
+
 fn changes_json(changes: Vec<Change>) -> Vec<Value> {
     // delete index -> add index
     let mut moves: HashMap<usize, usize> = HashMap::new();

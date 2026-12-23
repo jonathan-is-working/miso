@@ -105,7 +105,8 @@ impl Adapter for Codex {
                             .flatten()
                             .map(|c| format!("{} ({})", c["path"].as_str().unwrap_or("?"), c["kind"].as_str().unwrap_or("?")))
                             .collect();
-                        ev.push(Event::Tool(format!("files: {}", short(&files.join(", "), 160))));
+                        // one event per file: a long list would be cut, and its last paths lost
+                        ev.extend(files.iter().map(|f| Event::Tool(format!("files: {}", short(f, 400)))));
                     }
                     // `codex exec --json` reports an image the agent looked at (and every other tool
                     // without a richer item) as `{"type":"tool_call","tool":"view_image"}`: the

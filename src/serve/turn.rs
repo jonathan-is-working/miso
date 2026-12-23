@@ -511,10 +511,8 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
         _ => None,
     };
     let start = if in_git { snapshot::take(cwd).ok() } else { None };
-    if in_git {
-        if let Some(d) = exec::GitDiffer::start(cwd) {
-            lock(tr).set_differ(Box::new(d));
-        }
+    if let Some(d) = exec::GitDiffer::start(cwd) {
+        lock(tr).set_differ(Box::new(d));
     }
     let resume = lock(&sh.threads).get(id).and_then(|t| t.sessions[kind as usize].clone());
     let profile = exec::headless_profile(&sh.cfg, &decision.profile);
