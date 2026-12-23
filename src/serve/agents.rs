@@ -82,7 +82,16 @@ impl Agents {
     pub fn end(&mut self, id: &str, ok: bool) -> Option<Value> {
         let now = Instant::now();
         let mut any = false;
-        for r in self.rows.iter_mut().filter(|r| r.state == State::Running && (id == crate::adapters::ALL_SUBAGENTS || r.id == id)) {
+        // a handback that names nobody ends the longest-running one only
+        let oldest = (id == crate::adapters::OLDEST_SUBAGENT)
+            .then(|| self.rows.iter().find(|r| r.state == State::Running).map(|r| r.id.clone()))
+            .flatten();
+        let target = oldest.as_deref().unwrap_or(id);
+        if id == crate::adapters::OLDEST_SUBAGENT && oldest.is_none() {
+            return None;
+        }
+        for r in self.rows.iter_mut().filter(|r| r.state == State::Running && (target == crate::adapters::ALL_SUBAGENTS || r.id == target))
+        {
             r.state = if ok { State::Done } else { State::Failed };
             r.ended = Some(now);
             any = true;
@@ -159,6 +168,19 @@ mod tests {
         let s = a.end("*", true).unwrap();
         assert!(s["agents"].as_array().unwrap().iter().all(|r| r["state"] == "done"));
         assert!(a.end("*", true).is_none());
+    }
+
+    #[test]
+    fn an_unnamed_handback_ends_only_the_oldest_running_agent() {
+        let mut a = Agents::default();
+        a.start("1", "research", "first");
+        a.start("2", "research", "second");
+        let s = a.end(crate::adapters::OLDEST_SUBAGENT, true).unwrap();
+        let states: Vec<&str> = s["agents"].as_array().unwrap().iter().map(|r| r["state"].as_str().unwrap()).collect();
+        assert_eq!(states, ["done", "running"]);
+        let s = a.end(crate::adapters::OLDEST_SUBAGENT, true).unwrap();
+        assert!(s["agents"].as_array().unwrap().iter().all(|r| r["state"] == "done"));
+        assert!(a.end(crate::adapters::OLDEST_SUBAGENT, true).is_none(), "nobody left to end");
     }
 
     #[test]

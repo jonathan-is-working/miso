@@ -83,9 +83,22 @@ fn agy_subagent() {
     let start = ev
         .iter()
         .position(|e| matches!(e, Event::SubagentStart { name, task, .. } if name == "research" && task == "Workspace File Lister"));
-    let end = ev.iter().position(|e| matches!(e, Event::SubagentEnd { id, ok: true } if id == "*"));
+    let end = ev.iter().position(|e| matches!(e, Event::SubagentEnd { id, ok: true } if id == "<oldest>"));
     assert!(start.is_some() && end.is_some() && start < end, "{ev:?}");
     assert!(matches!(result(&ev), Some((true, Some(t))) if t.contains("4 files")));
+}
+
+/// Two parallel agy subagents (the real `subagent` shape with a second one): each handback ends
+/// one agent, the first handback leaves the other one working.
+#[test]
+fn agy_parallel_subagents_end_one_by_one() {
+    let ev = replay(AgentKind::Antigravity, "antigravity", "subagent_parallel");
+    let starts = ev.iter().filter(|e| matches!(e, Event::SubagentStart { .. })).count();
+    let ends: Vec<usize> =
+        ev.iter().enumerate().filter(|(_, e)| matches!(e, Event::SubagentEnd { id, .. } if id == "<oldest>")).map(|(i, _)| i).collect();
+    assert_eq!((starts, ends.len()), (2, 2), "{ev:?}");
+    assert!(!ev.iter().any(|e| matches!(e, Event::SubagentEnd { id, .. } if id == "*")));
+    assert!(ends[0] < ends[1]);
 }
 
 /// A real turn where codex 0.179 (luna) spawned its `fast_explorer`: `codex exec --json` only

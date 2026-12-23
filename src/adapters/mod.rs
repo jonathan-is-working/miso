@@ -14,6 +14,9 @@ use std::process::Command;
 
 /// `SubagentEnd` id for a CLI that does not say which subagent came back: every running one ends.
 pub const ALL_SUBAGENTS: &str = "*";
+/// `SubagentEnd` id for a CLI that reports a handback without saying whose: the one running the
+/// longest ends (agy's `system_message` step), the others keep working.
+pub const OLDEST_SUBAGENT: &str = "<oldest>";
 
 /// Normalized events extracted from a CLI's output.
 #[derive(Debug, Clone, PartialEq)]

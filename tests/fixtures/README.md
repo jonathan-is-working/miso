@@ -80,3 +80,6 @@ printed. They show what each CLI reports about its subagents:
   state, no end).
 - agy: a `subagent` step (`type_name`, `role`, `initial_prompt`), acknowledged at once; its answer
   comes back as a `system_message` step.
+- agy `subagent_parallel.jsonl` is not a recording: it is the real `subagent` turn with a second
+  parallel subagent (hand-edited, same step shapes). The `system_message` steps carry no subagent
+  id, so each one ends the oldest running agent only.

@@ -86,7 +86,7 @@ impl Adapter for Antigravity {
                         }
                     }
                     Some("system_message") if state == "DONE" => {
-                        ev.push(Event::SubagentEnd { id: crate::adapters::ALL_SUBAGENTS.into(), ok: true })
+                        ev.push(Event::SubagentEnd { id: crate::adapters::OLDEST_SUBAGENT.into(), ok: true })
                     }
                     Some("tool") => {
                         let name = s["tool_name"].as_str().unwrap_or("outil");
@@ -191,7 +191,7 @@ mod tests {
         assert!(a.parse_line(done).is_empty());
         let back =
             r#"{"event":"step_update","step_update":{"conversation_id":"c","step_index":4,"state":"DONE","step_type":"system_message"}}"#;
-        assert_eq!(a.parse_line(back), vec![Event::SubagentEnd { id: "*".into(), ok: true }]);
+        assert_eq!(a.parse_line(back), vec![Event::SubagentEnd { id: "<oldest>".into(), ok: true }]);
     }
 
     #[test]
