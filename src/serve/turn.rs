@@ -651,6 +651,9 @@ fn review(
     for n in driven.notes.iter().filter(|n| !n.starts_with("rejected draft put back") && !n.starts_with("rejected draft partly put back")) {
         say(&format!("◆ {n}"));
     }
+    if let Some(text) = rejection_text(&driven.passes, driven.restored) {
+        send(lock(tr).judge_rejected(&text));
+    }
     if driven.restored {
         let files: Vec<String> = snapshot::files_between(cwd, start, &end)
             .map(|f| f.into_iter().filter(|(s, p)| *s != 'D' && runner.main_paths.contains(p)).map(|(_, p)| p).collect())
@@ -666,6 +669,13 @@ fn review(
     passes.extend(driven.passes.iter().cloned());
     say(&fusion_summary(tier, plan.pattern, &decision.profile.id, &passes, driven.restored, !driven.left.is_empty()));
     Reviewed { interrupted: driven.interrupted || run.interrupt.load(std::sync::atomic::Ordering::SeqCst) }
+}
+
+/// What the client's notification says when a reviewer (judge or critic) rejected the draft.
+fn rejection_text(passes: &[PassJson], restored: bool) -> Option<String> {
+    let p = passes.iter().find(|p| p.verdict.as_deref() == Some("reject"))?;
+    let what = if restored { "rejected the draft; it was put back" } else { "rejected the draft" };
+    Some(format!("{} ({}) {what}", p.role, p.profile))
 }
 
 #[cfg(test)]
@@ -687,6 +697,15 @@ mod tests {
 
     fn issue(sev: Severity, file: &str, msg: &str) -> Issue {
         Issue { severity: sev, file: Some(file.into()), line: Some(3), message: msg.into() }
+    }
+
+    #[test]
+    fn only_a_rejecting_reviewer_makes_a_notification() {
+        let accepted = vec![pass("judge", "opus", "done", Some("accept"), vec![])];
+        assert_eq!(rejection_text(&accepted, false), None);
+        let rejected = vec![pass("critic", "haiku", "done", Some("revise"), vec![]), pass("judge", "opus", "done", Some("reject"), vec![])];
+        assert_eq!(rejection_text(&rejected, true).as_deref(), Some("judge (opus) rejected the draft; it was put back"));
+        assert_eq!(rejection_text(&rejected, false).as_deref(), Some("judge (opus) rejected the draft"));
     }
 
     #[test]

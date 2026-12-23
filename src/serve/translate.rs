@@ -11,6 +11,9 @@ use super::agents::{self, Agents};
 use super::udiff;
 
 /// Output of a tool kept in an item, characters at most (the TUI folds it anyway).
+/// `fromModel` of a `model/rerouted` that is a notification for the client, not a route.
+pub const NOTIFY_MARKER: &str = "miso:notify";
+
 const OUTPUT_MAX: usize = 4000;
 
 /// One file touched by the turn, as the client shows it.
@@ -195,6 +198,16 @@ impl Translator {
     /// display text for its status line ("GPT-6.2-Sol · low"), not a model id.
     pub fn routed(&self, from: &str, label: &str) -> Vec<Value> {
         vec![note("model/rerouted", self.with_ids(json!({"fromModel": from, "toModel": label, "reason": "highRiskCyberActivity"})))]
+    }
+
+    /// A reviewer rejected the draft: the client shows a notification (`fromModel` is
+    /// [`NOTIFY_MARKER`], `toModel` the JSON of the kind and its text).
+    pub fn judge_rejected(&self, text: &str) -> Vec<Value> {
+        let payload = json!({"kind": "judge_rejected", "text": text}).to_string();
+        vec![note(
+            "model/rerouted",
+            self.with_ids(json!({"fromModel": NOTIFY_MARKER, "toModel": payload, "reason": "highRiskCyberActivity"})),
+        )]
     }
 
     /// A whole assistant message (started, one delta, completed): the route line, a warning.
@@ -879,6 +892,16 @@ mod tests {
         let n = t.event(Event::ToolCall { id: "x".into(), title: "Grep foo".into(), input: json!({"pattern": "foo"}) });
         assert_eq!(methods(&n), ["item/completed", "item/started"]);
         assert_eq!(n[0]["params"]["item"]["text"], "let me look");
+    }
+
+    #[test]
+    fn a_rejected_draft_goes_out_as_a_notification() {
+        let t = tr();
+        let n = t.judge_rejected("the judge rejected the draft");
+        assert_eq!(n[0]["method"], "model/rerouted");
+        assert_eq!(n[0]["params"]["fromModel"], "miso:notify");
+        let payload: Value = serde_json::from_str(n[0]["params"]["toModel"].as_str().unwrap()).unwrap();
+        assert_eq!((payload["kind"].as_str(), payload["text"].as_str()), (Some("judge_rejected"), Some("the judge rejected the draft")));
     }
 
     #[test]
