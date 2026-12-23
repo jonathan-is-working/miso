@@ -1,7 +1,7 @@
 From e408532f0ad664d663abbc0648643b6fc2454fd4 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:24:20 +0100
-Subject: [PATCH 01/35] feat(tui): add Miso branding and a family model picker
+Subject: [PATCH 01/39] feat(tui): add Miso branding and a family model picker
 
 ---
  NOTICE                                      |   2 +
@@ -323,7 +323,7 @@ index bcda59d..3cea20a 100644
 From 348596f724ed00129dc7a098b1e96aa9d4211a32 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 09:51:25 +0100
-Subject: [PATCH 02/35] feat(tui): add /usage listing the quota left on every
+Subject: [PATCH 02/39] feat(tui): add /usage listing the quota left on every
  provider
 
 ---
@@ -729,7 +729,7 @@ index 5abfb9a..1bc087e 100644
 From e4a07f725f382e92d8f2b7ad7ca0b6da8210b654 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:28:19 +0100
-Subject: [PATCH 03/35] feat(tui): show viewed-image thumbnails inline when the
+Subject: [PATCH 03/39] feat(tui): show viewed-image thumbnails inline when the
  app server shares local files
 
 ---
@@ -823,7 +823,7 @@ index b108aeb..b11c6d8 100644
 From 6a1cf4b13d790829293f884dcc94c476b794cb01 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH 04/35] feat(tui): show the routed model, ~/ path and branch in
+Subject: [PATCH 04/39] feat(tui): show the routed model, ~/ path and branch in
  the status line
 
 ---
@@ -1304,7 +1304,7 @@ index 0000000..a67443c
 From 91f71a9db3218b457233dbe6dafb3481ff36f07c Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH 05/35] feat(tui): draw hex colour literals as colour chips
+Subject: [PATCH 05/39] feat(tui): draw hex colour literals as colour chips
 
 ---
  codex-rs/tui/src/hex_chips.rs       | 206 ++++++++++++++++++++++++++++
@@ -1561,7 +1561,7 @@ index 86ed758..5a70801 100644
 From 031ca9105abc44a54e18cbeefd023689a42584db Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:00:51 +0100
-Subject: [PATCH 06/35] feat(tui): open file diffs in full, foldable
+Subject: [PATCH 06/39] feat(tui): open file diffs in full, foldable
 
 ---
  codex-rs/tui/src/transcript_view/disclosure.rs | 3 +++
@@ -1616,7 +1616,7 @@ index b11c6d8..383fd16 100644
 From 6fdbd75612376a76542f747acfb96c16d941dd0c Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 07/35] feat(tui): show working subagents and review passes
+Subject: [PATCH 07/39] feat(tui): show working subagents and review passes
  under the prompt bar
 
 ---
@@ -2014,7 +2014,7 @@ index 0000000..8f5b97a
 From 8f27abdc4f1db54e108a5c0646de9585bd181f19 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 08/35] feat(tui): add /refresh-models to re-read the models of
+Subject: [PATCH 08/39] feat(tui): add /refresh-models to re-read the models of
  every CLI
 
 ---
@@ -2271,7 +2271,7 @@ index 1bc087e..3a85637 100644
 From 7277b88f73ab5d63296c585134312e2047f274b2 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 09/35] feat(tui): show the vim mode as a badge at the left of
+Subject: [PATCH 09/39] feat(tui): show the vim mode as a badge at the left of
  the status line
 
 ---
@@ -2539,7 +2539,7 @@ index 0000000..9977b24
 From 5dca87dc8ef72ef6dbea81ceb103898446aa9909 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:25:56 +0100
-Subject: [PATCH 10/35] feat(tui): default to GitHub Dark or Light when the
+Subject: [PATCH 10/39] feat(tui): default to GitHub Dark or Light when the
  themes are installed
 
 ---
@@ -2572,7 +2572,7 @@ index 463cee7..0885dc2 100644
 From af55b00c4cad236d9c61b5a84c562f4e902d305b Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:25:56 +0100
-Subject: [PATCH 11/35] feat(tui): colour the vim badge from the active theme
+Subject: [PATCH 11/39] feat(tui): colour the vim badge from the active theme
 
 ---
  codex-rs/tui/src/miso_vim.rs | 36 ++++++++++++++++++++++++++++++++++++
@@ -2642,7 +2642,7 @@ index 9977b24..80e8b71 100644
 From 86d1108a0f07b9746b1d2147f95d8b4b21644ee9 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:37:47 +0100
-Subject: [PATCH 12/35] feat(tui): pin a file diff's header while its body
+Subject: [PATCH 12/39] feat(tui): pin a file diff's header while its body
  scrolls
 
 ---
@@ -2783,7 +2783,7 @@ index 0000000..95cc423
 From 21b95d7efe6cb50422981423f9eb94bcbfb3ba50 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:50:38 +0100
-Subject: [PATCH 13/35] test(tui): refresh snapshots for the Miso branding and
+Subject: [PATCH 13/39] test(tui): refresh snapshots for the Miso branding and
  pickers
 
 ---
@@ -6812,7 +6812,7 @@ index c57faf1..5ff5965 100644
 From 20ef0e1b41e7053288d05f752dbfdb34683f9fae Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:39:02 +0100
-Subject: [PATCH 14/35] fix(tui): start the searchable model list on the
+Subject: [PATCH 14/39] fix(tui): start the searchable model list on the
  current model
 
 ---
@@ -6990,7 +6990,7 @@ index ed44aa9..0000000
 From 53a083102ded4756038d3b3144377d4219bdc5c7 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:39:02 +0100
-Subject: [PATCH 15/35] test(tui): adapt the picker, patch approval and
+Subject: [PATCH 15/39] test(tui): adapt the picker, patch approval and
  snapshot tests to Miso
 
 ---
@@ -7618,7 +7618,7 @@ index 30b74bd..c54d4e8 100644
 From 537bbfce8986146b5d3a249183b34e02b867bf26 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:42:58 +0100
-Subject: [PATCH 16/35] test(tui): update the inline snapshots for the Miso
+Subject: [PATCH 16/39] test(tui): update the inline snapshots for the Miso
  branding
 
 ---
@@ -7725,7 +7725,7 @@ index d633f0f..5e87cb9 100644
 From 244bfb4e70cd781a0fdace7c60784276008d92a1 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:49 +0100
-Subject: [PATCH 17/35] feat(tui): link existing file paths with line numbers
+Subject: [PATCH 17/39] feat(tui): link existing file paths with line numbers
  through OSC 8
 
 ---
@@ -9025,7 +9025,7 @@ index d87ff78..b09ae8f 100644
 From 001a5b6cd83eab93998e411c588c6a40bbe81601 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:54 +0100
-Subject: [PATCH 18/35] feat(tui): notify through kitty OSC 99 with a Show
+Subject: [PATCH 18/39] feat(tui): notify through kitty OSC 99 with a Show
  action
 
 ---
@@ -9288,7 +9288,7 @@ index 577d328..479a4ad 100644
 From de0b652fc1f6b9fff02c731fca6ff3a16aa21f11 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:54 +0100
-Subject: [PATCH 19/35] feat(tui): add /open, /kdiff and a focusable agents
+Subject: [PATCH 19/39] feat(tui): add /open, /kdiff and a focusable agents
  panel for kitty overlays
 
 ---
@@ -9749,7 +9749,7 @@ index 3a85637..cebe017 100644
 From 10e3b43f6079d5334120548350d73e0d0489b2dd Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:48:14 +0100
-Subject: [PATCH 20/35] feat(tui): add OSC 133 prompt marks and curly failure
+Subject: [PATCH 20/39] feat(tui): add OSC 133 prompt marks and curly failure
  underlines
 
 ---
@@ -10259,7 +10259,7 @@ index 8d6f4b6..6db84e0 100644
 From 45ac38c4f736828acc6d3763eacf2c4d61154db8 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:03:45 +0100
-Subject: [PATCH 21/35] feat(tui): draw headings with kitty text sizing when
+Subject: [PATCH 21/39] feat(tui): draw headings with kitty text sizing when
  supported
 
 ---
@@ -10812,7 +10812,7 @@ index d8c4bb9..caf6017 100644
 From 872f576e3b399a0b51db1c5ed647c758be745d5a Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:03:45 +0100
-Subject: [PATCH 22/35] feat(tui): complete paths with Tab in /open
+Subject: [PATCH 22/39] feat(tui): complete paths with Tab in /open
 
 ---
  codex-rs/tui/src/bottom_pane/chat_composer.rs | 10 +++++++
@@ -10921,7 +10921,7 @@ index d7bd412..e0160c9 100644
 From 0044157855b25ee6fcb52c336f2e982d03fda129 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:32:59 +0100
-Subject: [PATCH 23/35] fix(tui): show /open paths relative to the thread cwd
+Subject: [PATCH 23/39] fix(tui): show /open paths relative to the thread cwd
 
 ---
  codex-rs/tui/src/insert_history.rs  | 14 ++++++++++++++
@@ -11021,7 +11021,7 @@ index e0160c9..cee24c7 100644
 From 95aa662866085cf57d7669efb79e6097e40a6050 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:34:03 +0100
-Subject: [PATCH 24/35] style(tui): format the kitty modules
+Subject: [PATCH 24/39] style(tui): format the kitty modules
 
 ---
  codex-rs/tui/src/miso_kitty/app.rs       |  17 ++-
@@ -11965,7 +11965,7 @@ index b47f165..3cfaf41 100644
 From 8b0c2e3b2d2dfa1243ca04c0c8e064d1a63c6dc4 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:58:15 +0100
-Subject: [PATCH 25/35] feat(tui): link paths in notice, diff header and tool
+Subject: [PATCH 25/39] feat(tui): link paths in notice, diff header and tool
  rows, even when wrapped
 
 ---
@@ -12157,7 +12157,7 @@ index 0b08779..4128c50 100644
 From 4ddb754ce0d4e43f59e08e57abdc16cc3d52e9d1 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:59:45 +0100
-Subject: [PATCH 26/35] feat(tui): underline review lead words in agent
+Subject: [PATCH 26/39] feat(tui): underline review lead words in agent
  messages
 
 ---
@@ -12273,7 +12273,7 @@ index d14e73b..484f311 100644
 From be2877f4dda8aa252909b989dea14f4366ec80b4 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:01:21 +0100
-Subject: [PATCH 27/35] feat(tui): show the current hunk's line next to the
+Subject: [PATCH 27/39] feat(tui): show the current hunk's line next to the
  pinned diff header
 
 ---
@@ -12373,7 +12373,7 @@ index 95cc423..16bba68 100644
 From 8e296e0d98b2caaeb1c3a67e94d649414a5c3e35 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:03:35 +0100
-Subject: [PATCH 28/35] fix(tui): keep typed keys and the kitty remote probe
+Subject: [PATCH 28/39] fix(tui): keep typed keys and the kitty remote probe
  off the startup path
 
 ---
@@ -12560,7 +12560,7 @@ index bd0abdf..aece30f 100644
 From 9b20c7851944090647a6290003303c72cb0ab4fc Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:05:10 +0100
-Subject: [PATCH 29/35] feat(tui): colour the agents panel and the route from
+Subject: [PATCH 29/39] feat(tui): colour the agents panel and the route from
  the active theme
 
 ---
@@ -12691,7 +12691,7 @@ index 80e8b71..5c7a3ce 100644
 From 050e1babb379490cbc662836e145ad544af25b64 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:15:54 +0100
-Subject: [PATCH 30/35] style(tui): drop an unneeded mut in the kitty remote
+Subject: [PATCH 30/39] style(tui): drop an unneeded mut in the kitty remote
  probe
 
 ---
@@ -12718,7 +12718,7 @@ index f1e28c1..75bc92f 100644
 From b72a01e2ea0236d4bc5de6590d58ca78274fa2c0 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:28:34 +0100
-Subject: [PATCH 31/35] feat(tui): link the file headers and hunks of the /diff
+Subject: [PATCH 31/39] feat(tui): link the file headers and hunks of the /diff
  view
 
 ---
@@ -13074,7 +13074,7 @@ index 7721f58..65eefe2 100644
 From 47fe0d979da489badf5079b4d663ca0de8353570 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:36:50 +0100
-Subject: [PATCH 32/35] test(tui): let the two cloud navigation tests share
+Subject: [PATCH 32/39] test(tui): let the two cloud navigation tests share
  their inline snapshots
 
 ---
@@ -13818,7 +13818,7 @@ index 0000000..8a5131e
 From 7a5b7b6f897a86d63df83dd52ccd0511ddd73963 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:44:13 +0100
-Subject: [PATCH 33/35] feat(tui): caption a viewed image with its name, path
+Subject: [PATCH 33/39] feat(tui): caption a viewed image with its name, path
  and size, linked to miso view
 
 ---
@@ -14341,7 +14341,7 @@ index d7280f6..514f477 100644
 From e98d362e89eb5598a0ae90db0cbbaf1d3974b42a Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:46:23 +0100
-Subject: [PATCH 34/35] test(tui): keep the kitty features off in unit tests
+Subject: [PATCH 34/39] test(tui): keep the kitty features off in unit tests
  whatever terminal they run in
 
 ---
@@ -14371,7 +14371,7 @@ index 17cbf69..acc8f19 100644
 From 4cf4aa7b80310c8c3cd3c92621632aeb48138c9b Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 17:37:14 +0100
-Subject: [PATCH 35/35] feat(tui): say so when /kdiff falls back to /diff
+Subject: [PATCH 35/39] feat(tui): say so when /kdiff falls back to /diff
 
 ---
  codex-rs/tui/src/miso_kitty/app.rs | 18 +++++++++++++++++-
@@ -14417,6 +14417,1654 @@ index 66b766d..c132e54 100644
 +        assert!(super::DIFF_FALLBACK_NOTICE.contains("/diff"));
 +    }
 +}
+-- 
+2.56.1
+
+
+From bc15777b5a13c64d50ad8551fed7ffa02b00515b Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:07:06 +0100
+Subject: [PATCH 36/39] feat(tui): add collapsed, grouped and detailed levels
+ for tool activity
+
+---
+ codex-rs/tui/src/transcript_view.rs           |   2 +
+ .../tui/src/transcript_view/detail_level.rs   | 118 ++++++++++++++++++
+ .../tui/src/transcript_view/disclosure.rs     |   9 ++
+ .../tui/src/transcript_view/turn_details.rs   |  51 +++++++-
+ codex-rs/tui/src/transcript_view_tests.rs     | 106 ++++++++++++++++
+ 5 files changed, 285 insertions(+), 1 deletion(-)
+ create mode 100644 codex-rs/tui/src/transcript_view/detail_level.rs
+
+diff --git a/codex-rs/tui/src/transcript_view.rs b/codex-rs/tui/src/transcript_view.rs
+index 988a33e..142c547 100644
+--- a/codex-rs/tui/src/transcript_view.rs
++++ b/codex-rs/tui/src/transcript_view.rs
+@@ -9,6 +9,8 @@ mod activity;
+ mod bookmark;
+ mod composer_gap;
+ mod copy_mode;
++mod detail_level;
++pub(crate) use detail_level::DetailLevel;
+ mod disclosure;
+ mod document;
+ pub(crate) use document::DocumentPosition;
+diff --git a/codex-rs/tui/src/transcript_view/detail_level.rs b/codex-rs/tui/src/transcript_view/detail_level.rs
+new file mode 100644
+index 0000000..fc7e1e1
+--- /dev/null
++++ b/codex-rs/tui/src/transcript_view/detail_level.rs
+@@ -0,0 +1,118 @@
++//! How much of a turn's tool activity the transcript shows, switched from the keyboard.
++//! The level only decides which stock disclosure state applies: collapsed folds each finished
++//! turn into one row, grouped keeps one row per run of tool calls, detailed opens every group.
++
++use super::*;
++
++#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
++pub(crate) enum DetailLevel {
++    /// One row per finished turn ("Worked for 12s"), the stock folding.
++    #[default]
++    Collapsed,
++    /// One row per run of tool calls, each with its own chevron.
++    Grouped,
++    /// Every group open, with the commands that ran and their output.
++    Detailed,
++}
++
++impl DetailLevel {
++    pub(crate) fn next(self) -> Self {
++        match self {
++            Self::Grouped => Self::Detailed,
++            Self::Detailed => Self::Collapsed,
++            Self::Collapsed => Self::Grouped,
++        }
++    }
++
++    pub(crate) fn as_str(self) -> &'static str {
++        match self {
++            Self::Collapsed => "collapsed",
++            Self::Grouped => "grouped",
++            Self::Detailed => "detailed",
++        }
++    }
++
++    pub(crate) fn parse(text: &str) -> Option<Self> {
++        match text.trim() {
++            "collapsed" => Some(Self::Collapsed),
++            "grouped" => Some(Self::Grouped),
++            "detailed" => Some(Self::Detailed),
++            _ => None,
++        }
++    }
++
++    /// What the hint tells the reader about the level just picked.
++    pub(crate) fn description(self) -> &'static str {
++        match self {
++            Self::Collapsed => "one row per turn",
++            Self::Grouped => "one row per run of tool calls",
++            Self::Detailed => "every command open",
++        }
++    }
++
++    /// The level a config without a saved choice starts at.
++    pub(crate) fn from_collapse_setting(collapse_turn_details: bool) -> Self {
++        if collapse_turn_details {
++            Self::Collapsed
++        } else {
++            Self::Grouped
++        }
++    }
++}
++
++const LEVEL_FILE: &str = "miso-detail-level";
++
++impl DetailLevel {
++    /// The level saved by an earlier session, if any.
++    pub(crate) fn load_saved(codex_home: &std::path::Path) -> Option<Self> {
++        Self::parse(&std::fs::read_to_string(codex_home.join(LEVEL_FILE)).ok()?)
++    }
++
++    pub(crate) fn save(self, codex_home: &std::path::Path) {
++        let _ = std::fs::write(codex_home.join(LEVEL_FILE), self.as_str());
++    }
++}
++
++impl TranscriptView {
++    pub(crate) fn detail_level(&self) -> DetailLevel {
++        self.disclosure.level
++    }
++
++    /// Applies a level; returns whether anything changed. Finished turns fold only when
++    /// collapsed, and the detailed level opens groups through the ordinary expanded set.
++    pub(crate) fn set_detail_level(&mut self, level: DetailLevel) -> bool {
++        let previous = self.disclosure.level;
++        if previous == level {
++            return false;
++        }
++        self.disclosure.level = level;
++        if previous == DetailLevel::Detailed {
++            let opened = std::mem::take(&mut self.disclosure.detail_opened);
++            self.disclosure.expanded.retain(|id| !opened.contains(id));
++            self.disclosure.detail_seen.clear();
++            self.disclosure.detail_rev = 0;
++        }
++        self.disclosure.focused = None;
++        if let Some(details) = &mut self.turn_details {
++            details.reset_for_level(level != DetailLevel::Collapsed);
++        }
++        // Keep the reader at the top row they were looking at rather than at a stale offset.
++        if let Position::Reading(_) = self.position
++            && let Some(top) = self.visible.first()
++        {
++            self.position = Position::Reading(Anchor {
++                key: top.key,
++                index: top.index,
++                offset: 0,
++                row_bias: 0,
++            });
++        }
++        self.disclosure.clamp_after_collapse = true;
++        self.disclosure.anchor_control = None;
++        self.discard_retained_selection();
++        self.cache.clear();
++        self.live_key = None;
++        self.live_separated = None;
++        true
++    }
++}
+diff --git a/codex-rs/tui/src/transcript_view/disclosure.rs b/codex-rs/tui/src/transcript_view/disclosure.rs
+index fcca5c7..3ab6e12 100644
+--- a/codex-rs/tui/src/transcript_view/disclosure.rs
++++ b/codex-rs/tui/src/transcript_view/disclosure.rs
+@@ -26,6 +26,11 @@ pub(super) struct Disclosure {
+     pub(super) clamp_after_collapse: bool,
+     pub(super) live_ids: Vec<String>,
+     pub(super) keymap: RuntimeKeymap,
++    // What the keyboard-selected level shows; the detailed level opens rows by filling `expanded`.
++    pub(super) level: super::detail_level::DetailLevel,
++    pub(super) detail_seen: HashSet<String>,
++    pub(super) detail_opened: HashSet<String>,
++    pub(super) detail_rev: u64,
+ }
+ 
+ impl Default for Disclosure {
+@@ -39,6 +44,10 @@ impl Default for Disclosure {
+             clamp_after_collapse: false,
+             live_ids: Vec::new(),
+             keymap: RuntimeKeymap::defaults(),
++            level: super::detail_level::DetailLevel::default(),
++            detail_seen: HashSet::new(),
++            detail_opened: HashSet::new(),
++            detail_rev: 0,
+         }
+     }
+ }
+diff --git a/codex-rs/tui/src/transcript_view/turn_details.rs b/codex-rs/tui/src/transcript_view/turn_details.rs
+index 2089dc0..f8b57cd 100644
+--- a/codex-rs/tui/src/transcript_view/turn_details.rs
++++ b/codex-rs/tui/src/transcript_view/turn_details.rs
+@@ -116,6 +116,10 @@ pub(super) struct TurnDetails {
+     live: (Vec<String>, Vec<String>, bool),
+     pending: Vec<(usize, DynamicToolCallCell)>,
+     indexed_snapshot: bool,
++    // Keep every finished turn's rows in place instead of folding them under the prompt.
++    unfolded: bool,
++    // Bumped on each reindex, so the detailed level opens new rows only when there are some.
++    rev: u64,
+     // Counts before the mutable tail, which is rebuilt whenever live activity changes.
+     prior_activity_counts: std::collections::HashMap<String, usize>,
+ }
+@@ -213,6 +217,12 @@ impl ToolGroup {
+ }
+ 
+ impl TurnDetails {
++    pub(super) fn reset_for_level(&mut self, unfolded: bool) {
++        self.unfolded = unfolded;
++        self.source = None;
++        self.start = 0;
++    }
++
+     pub(super) fn child_keys(&self, parent: usize) -> impl Iterator<Item = EntryKey> + '_ {
+         self.rows
+             .iter()
+@@ -294,6 +304,7 @@ impl TurnDetails {
+                 // An answer item can finish before its turn succeeds.
+                 fold |= separator.is_some();
+             } else if fold
++                && !self.unfolded
+                 && phase != Some(&MessagePhase::PartialAnswer)
+                 && has_prompt
+                 && (!calls.is_empty()
+@@ -409,6 +420,7 @@ impl TranscriptView {
+         active: Option<&dyn HistoryCell>,
+     ) -> (Option<TurnRow>, bool) {
+         self.sync_turn_details(cells, enabled, active);
++        self.open_detailed_rows();
+         let summary = self.turn_row(cells, cells.len());
+         let ids = summary.as_ref().map_or_else(
+             || active.map_or_else(Vec::new, HistoryCell::activity_ids),
+@@ -418,6 +430,38 @@ impl TranscriptView {
+         (summary, expanded)
+     }
+ 
++    /// At the detailed level, open each group and command once, so a later manual fold sticks.
++    fn open_detailed_rows(&mut self) {
++        let Some(details) = &self.turn_details else {
++            return;
++        };
++        if self.disclosure.level != DetailLevel::Detailed || self.disclosure.detail_rev == details.rev {
++            return;
++        }
++        let mut ids: Vec<&String> = Vec::new();
++        for entry in &details.rows {
++            match &entry.row {
++                Some(TurnRow::Tools(group)) => ids.extend(group.ids.iter().chain(group.command.iter())),
++                Some(TurnRow::Member { command: Some(id), .. }) => ids.push(id),
++                _ => {}
++            }
++        }
++        let mut changed = false;
++        for id in ids {
++            if self.disclosure.detail_seen.insert(id.clone()) {
++                changed = true;
++                if self.disclosure.expanded.insert(id.clone()) {
++                    self.disclosure.detail_opened.insert(id.clone());
++                }
++            }
++        }
++        self.disclosure.detail_rev = details.rev;
++        if changed {
++            self.cache.clear();
++            self.live_key = None;
++        }
++    }
++
+     pub(crate) fn invalidate_turn_details_from(&mut self, index: usize) {
+         if let Some(details) = &mut self.turn_details {
+             details.source = None;
+@@ -441,7 +485,11 @@ impl TranscriptView {
+             self.live_key = None;
+             self.cache.clear();
+             self.release_live_reading();
+-            self.turn_details = enabled.then(TurnDetails::default);
++            let unfolded = self.disclosure.level != DetailLevel::Collapsed;
++            self.turn_details = enabled.then(|| TurnDetails {
++                unfolded,
++                ..TurnDetails::default()
++            });
+         }
+         let snapshot = self
+             .selection
+@@ -500,6 +548,7 @@ impl TranscriptView {
+         }
+         details.indexed_snapshot = held.is_some();
+         details.source = Some(source);
++        details.rev += 1;
+         // A standalone command gaining a sibling adds a second control at offset zero.
+         if let Some(top) = self.visible.first()
+             && top.layout.disclosure_row() == Some(top.row)
+diff --git a/codex-rs/tui/src/transcript_view_tests.rs b/codex-rs/tui/src/transcript_view_tests.rs
+index 3596bd7..ae99db1 100644
+--- a/codex-rs/tui/src/transcript_view_tests.rs
++++ b/codex-rs/tui/src/transcript_view_tests.rs
+@@ -1967,6 +1967,112 @@ fn tool_groups_expand_independently_inside_a_completed_turn() {
+     assert!(disabled.contains("output sentinel"));
+ }
+ 
++fn finished_turn_with_commands() -> Vec<Arc<dyn HistoryCell>> {
++    use crate::exec_cell::CommandOutput;
++    use crate::exec_cell::new_active_exec_command;
++    use codex_app_server_protocol::CommandExecutionSource;
++    use codex_protocol::models::MessagePhase::Commentary;
++    use codex_protocol::models::MessagePhase::FinalAnswer;
++    let mut cells = vec![
++        prompt("Check the service."),
++        assistant_message("Checking stderr.", Some(Commentary)),
++    ];
++    for id in ["hello", "world"] {
++        let mut command = new_active_exec_command(
++            id.into(),
++            vec!["echo".into(), id.into()],
++            Vec::new(),
++            CommandExecutionSource::Agent,
++            /*interaction_input*/ None,
++            /*animations_enabled*/ false,
++        );
++        command.complete_call(
++            id,
++            CommandOutput::new(/*exit_code*/ 0, "output sentinel".into()),
++            std::time::Duration::ZERO,
++        );
++        cells.push(Arc::new(command));
++    }
++    cells.push(assistant_message("The fixture is missing.", Some(FinalAnswer)));
++    cells.push(Arc::new(crate::history_cell::FinalMessageSeparator::new(
++        /*elapsed_seconds*/ None, /*runtime_metrics*/ None,
++    )));
++    cells
++}
++
++#[test]
++fn detail_levels_fold_group_and_open_a_finished_turn() {
++    use super::DetailLevel;
++    let cells = finished_turn_with_commands();
++    let mut view = TranscriptView::default();
++    let screen = |view: &mut TranscriptView, level| {
++        view.set_detail_level(level);
++        view.sync_live_tool_summary(&cells, /*enabled*/ true, /*active*/ None);
++        turn_screen(view, &cells)
++    };
++    let collapsed = screen(&mut view, DetailLevel::Collapsed);
++    assert!(collapsed.contains("previous messages") && !collapsed.contains("Ran 2 commands"));
++
++    let grouped = screen(&mut view, DetailLevel::Grouped);
++    assert!(grouped.contains("Checking stderr.") && grouped.contains("▸ Ran 2 commands"), "{grouped}");
++    assert!(grouped.contains("The fixture is missing.") && !grouped.contains("previous messages"));
++    assert!(!grouped.contains("output sentinel"));
++
++    let detailed = screen(&mut view, DetailLevel::Detailed);
++    assert!(detailed.contains("▾ Ran 2 commands"), "{detailed}");
++    assert!(detailed.contains("Ran echo hello") && detailed.contains("output sentinel"), "{detailed}");
++
++    // back out of the detailed level: the rows it opened close again
++    let grouped = screen(&mut view, DetailLevel::Grouped);
++    assert!(grouped.contains("▸ Ran 2 commands") && !grouped.contains("output sentinel"), "{grouped}");
++}
++
++#[test]
++fn detailed_level_lets_one_row_be_closed_by_hand_and_opens_new_rows() {
++    use super::DetailLevel;
++    let mut cells = finished_turn_with_commands();
++    let mut view = TranscriptView::default();
++    view.set_detail_level(DetailLevel::Detailed);
++    view.sync_live_tool_summary(&cells, /*enabled*/ true, /*active*/ None);
++    assert!(turn_screen(&mut view, &cells).contains("▾ Ran 2 commands"));
++    view.handle_key(KeyCode::F(4).into(), &cells);
++    view.handle_key(KeyCode::Enter.into(), &cells);
++    view.handle_key(KeyCode::Esc.into(), &cells);
++    view.sync_live_tool_summary(&cells, /*enabled*/ true, /*active*/ None);
++    let closed = turn_screen(&mut view, &cells);
++    // F4 lands on the last command: it closes by hand while the other stays open
++    assert_eq!(closed.matches("output sentinel").count(), 1, "{closed}");
++    // a later prompt's commands still open at this level
++    cells.extend(finished_turn_with_commands());
++    view.sync_live_tool_summary(&cells, /*enabled*/ true, /*active*/ None);
++    view.jump_to_latest();
++    let second = text(&render(&mut view, &cells, /*width*/ 52, /*height*/ 60));
++    assert_eq!(second.matches("output sentinel").count(), 3, "{second}");
++}
++
++#[test]
++fn detail_level_cycles_and_round_trips_through_its_name() {
++    use super::DetailLevel;
++    let mut level = DetailLevel::Grouped;
++    let mut seen = Vec::new();
++    for _ in 0..3 {
++        level = level.next();
++        seen.push(level);
++    }
++    assert_eq!(seen, [DetailLevel::Detailed, DetailLevel::Collapsed, DetailLevel::Grouped]);
++    for level in seen {
++        assert_eq!(DetailLevel::parse(level.as_str()), Some(level));
++    }
++    assert_eq!(DetailLevel::parse("nonsense"), None);
++    assert_eq!(DetailLevel::from_collapse_setting(true), DetailLevel::Collapsed);
++    assert_eq!(DetailLevel::from_collapse_setting(false), DetailLevel::Grouped);
++    let dir = tempfile::tempdir().unwrap();
++    assert_eq!(DetailLevel::load_saved(dir.path()), None);
++    DetailLevel::Detailed.save(dir.path());
++    assert_eq!(DetailLevel::load_saved(dir.path()), Some(DetailLevel::Detailed));
++    assert_eq!(TranscriptView::default().detail_level(), DetailLevel::Collapsed);
++}
++
+ #[test]
+ fn legacy_progress_stays_visible_until_a_final_answer() {
+     use codex_protocol::models::MessagePhase::FinalAnswer;
+-- 
+2.56.1
+
+
+From c00bdf0f7d1561b39ba0d41066888a470520be01 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:07:06 +0100
+Subject: [PATCH 37/39] feat(tui): cycle the activity level with ctrl+o and
+ move copy to alt+c
+
+---
+ codex-rs/config/src/tui_keymap.rs             |  2 +
+ codex-rs/core/config.schema.json              | 35 ++++++++++++---
+ codex-rs/tui/src/app.rs                       |  2 +
+ codex-rs/tui/src/app/owned_transcript.rs      | 45 ++++++++++++++++++-
+ .../tui/src/app/owned_transcript_tests.rs     | 26 +++++++++++
+ codex-rs/tui/src/app/startup.rs               |  1 +
+ codex-rs/tui/src/app/test_support.rs          |  1 +
+ codex-rs/tui/src/app/tests.rs                 |  2 +
+ codex-rs/tui/src/bottom_pane/chat_composer.rs |  3 ++
+ .../bottom_pane/chat_composer/footer_state.rs |  2 +
+ ...les_without_restarting_their_deadline.snap | 18 ++++----
+ ...kle_but_literal_question_marks_do_not.snap |  9 ++--
+ ...shortcut_help_follows_runtime_binding.snap | 16 +++----
+ ...ce__tests__shortcut_help_above_narrow.snap |  1 +
+ ...face__tests__shortcut_help_above_wide.snap |  6 +--
+ codex-rs/tui/src/bottom_pane/footer.rs        |  2 +
+ .../tui/src/bottom_pane/shortcut_overlay.rs   |  1 +
+ ...mposer__tests__agents_navigation_help.snap |  7 +--
+ ...ts__footer_mode_configured_key_chords.snap |  6 +--
+ ...__tests__footer_mode_shortcut_overlay.snap |  6 +--
+ ...de_shortcut_overlay_queue_submissions.snap |  6 +--
+ ...shortcuts_collaboration_modes_enabled.snap |  5 ++-
+ ...oter__tests__footer_shortcuts_running.snap |  7 +--
+ ...tests__footer_shortcuts_shift_and_esc.snap |  7 +--
+ ...verlay__tests__shortcut_keyboard_ctrl.snap |  1 +
+ ...sts__shortcut_keyboard_remapped_chord.snap |  2 +-
+ ...ests__shortcut_overlay_customized_wsl.snap |  3 +-
+ ...ngs_view__tests__warnings_wrapped_url.snap |  2 +-
+ codex-rs/tui/src/chatwidget/interaction.rs    |  5 +++
+ .../src/chatwidget/tests/slash_commands.rs    |  8 ++--
+ codex-rs/tui/src/clipboard_copy.rs            |  2 +-
+ codex-rs/tui/src/keymap.rs                    | 41 ++++++++++++++++-
+ codex-rs/tui/src/keymap/bindings.rs           |  1 +
+ codex-rs/tui/src/keymap_setup/actions.rs      |  1 +
+ ...ap_setup__tests__keymap_picker_custom.snap |  6 +--
+ ...ests__keymap_picker_fast_mode_enabled.snap |  6 +--
+ ...p__tests__keymap_picker_first_actions.snap |  8 ++--
+ ...up__tests__keymap_picker_global_chord.snap |  6 +--
+ ...ap_setup__tests__keymap_picker_narrow.snap |  6 +--
+ ...ymap_setup__tests__keymap_picker_wide.snap |  6 +--
+ ..._shortcut_tips_render_at_narrow_width.snap |  2 +-
+ codex-rs/utils/cli/src/legacy_fields.rs       |  2 +-
+ 42 files changed, 243 insertions(+), 81 deletions(-)
+
+diff --git a/codex-rs/config/src/tui_keymap.rs b/codex-rs/config/src/tui_keymap.rs
+index 36f21ca..a77c082 100644
+--- a/codex-rs/config/src/tui_keymap.rs
++++ b/codex-rs/config/src/tui_keymap.rs
+@@ -193,6 +193,8 @@ pub struct TuiGlobalKeymap {
+     pub select_transcript: Option<KeybindingsSpec>,
+     /// Focus activity groups in the owned transcript to inspect their details.
+     pub focus_activity: Option<KeybindingsSpec>,
++    /// Cycle tool activity in the owned transcript between collapsed, grouped and detailed.
++    pub cycle_details: Option<KeybindingsSpec>,
+     /// Open the external editor for the current draft.
+     pub open_external_editor: Option<KeybindingsSpec>,
+     /// Copy the last agent response to the clipboard.
+diff --git a/codex-rs/core/config.schema.json b/codex-rs/core/config.schema.json
+index 5a2f642..d797e92 100644
+--- a/codex-rs/core/config.schema.json
++++ b/codex-rs/core/config.schema.json
+@@ -4191,13 +4191,24 @@
+       ]
+     },
+     "NotificationMethod": {
+-      "enum": [
+-        "auto",
+-        "osc9",
+-        "osc777",
+-        "bel"
+-      ],
+-      "type": "string"
++      "oneOf": [
++        {
++          "enum": [
++            "auto",
++            "osc9",
++            "osc777",
++            "bel"
++          ],
++          "type": "string"
++        },
++        {
++          "description": "Miso: kitty's OSC 99 (title, body, a \"Show\" button that focuses the window).",
++          "enum": [
++            "osc99"
++          ],
++          "type": "string"
++        }
++      ]
+     },
+     "Notifications": {
+       "anyOf": [
+@@ -5897,6 +5908,7 @@
+               "clear_terminal": null,
+               "close_sidebar_tab": null,
+               "copy": null,
++              "cycle_details": null,
+               "equalize_pane_widths": null,
+               "find_transcript": null,
+               "focus_activity": null,
+@@ -6825,6 +6837,14 @@
+           ],
+           "description": "Copy the last agent response to the clipboard."
+         },
++        "cycle_details": {
++          "allOf": [
++            {
++              "$ref": "#/definitions/KeybindingsSpec"
++            }
++          ],
++          "description": "Cycle tool activity in the owned transcript between collapsed, grouped and detailed."
++        },
+         "equalize_pane_widths": {
+           "allOf": [
+             {
+@@ -7188,6 +7208,7 @@
+             "clear_terminal": null,
+             "close_sidebar_tab": null,
+             "copy": null,
++            "cycle_details": null,
+             "equalize_pane_widths": null,
+             "find_transcript": null,
+             "focus_activity": null,
+diff --git a/codex-rs/tui/src/app.rs b/codex-rs/tui/src/app.rs
+index e0c2610..49385ca 100644
+--- a/codex-rs/tui/src/app.rs
++++ b/codex-rs/tui/src/app.rs
+@@ -728,6 +728,8 @@ pub(crate) struct App {
+     // Serialize hook enablement writes per hook so stale completions cannot
+     // persist an older toggle after a newer one.
+     pending_hook_enabled_writes: HashMap<String, Option<bool>>,
++    // The tool-activity level picked with the keyboard; read from the saved choice or the config on first use.
++    detail_level: Option<crate::transcript_view::DetailLevel>,
+     // App fixtures keep their home alive across widget replacement; drop it last.
+     #[cfg(test)]
+     _test_codex_home: Option<tempfile::TempDir>,
+diff --git a/codex-rs/tui/src/app/owned_transcript.rs b/codex-rs/tui/src/app/owned_transcript.rs
+index e32043c..89b01f2 100644
+--- a/codex-rs/tui/src/app/owned_transcript.rs
++++ b/codex-rs/tui/src/app/owned_transcript.rs
+@@ -193,7 +193,8 @@ impl ThreadView {
+         let active = chat_widget.active_activity_cell();
+         let summary = view.sync_live_tool_summary(
+             &self.transcript_cells,
+-            settings.tui.collapse_turn_details,
++            // Grouped and detailed levels need the grouping; only collapsed folds finished turns.
++            /*enabled*/ true,
+             active,
+         );
+         let active_key = chat_widget.active_cell_transcript_key();
+@@ -300,7 +301,38 @@ impl App {
+         true
+     }
+ 
++    /// The level of tool activity shown: the saved choice, else what the config's
++    /// `collapse_turn_details` implies (false: grouped, true: collapsed).
++    fn detail_level(&mut self) -> crate::transcript_view::DetailLevel {
++        use crate::transcript_view::DetailLevel;
++        if let Some(level) = self.detail_level {
++            return level;
++        }
++        let level = DetailLevel::load_saved(&self.config.codex_home).unwrap_or_else(|| {
++            DetailLevel::from_collapse_setting(self.config.tui_collapse_turn_details)
++        });
++        self.detail_level = Some(level);
++        level
++    }
++
++    /// Ctrl+O: collapsed, grouped, detailed, back to collapsed. Remembered for the next session.
++    pub(super) fn cycle_detail_level(&mut self, tui: &mut tui::Tui) {
++        let level = self.detail_level().next();
++        self.detail_level = Some(level);
++        level.save(&self.config.codex_home);
++        let hint = format!(
++            "Details: {} ({}) · ctrl+o to cycle, F4 to open one row",
++            level.as_str(),
++            level.description()
++        );
++        self.chat_widget
++            .show_footer_notice(ratatui::text::Line::from(hint).dim(), std::time::Duration::from_secs(4));
++        tui.frame_requester().schedule_frame();
++    }
++
+     pub(super) fn sync_owned_transcript(&mut self, width: u16) -> bool {
++        let level = self.detail_level();
++        self.thread_views.current_mut().transcript_view.set_detail_level(level);
+         self.thread_views.current_mut().sync_owned_transcript(
+             width,
+             &self.local_settings,
+@@ -1551,6 +1583,17 @@ impl App {
+                 return Ok(false);
+             }
+         }
++        // Cycle the tool-activity level without needing focus on a row first.
++        if let TuiEvent::Key(key) = event
++            && key.kind != KeyEventKind::Release
++            && self.keymap.app.cycle_details.is_pressed(*key)
++            && !self.transcript_view.is_detailed()
++            && !self.transcript_view.is_select_mode()
++            && !self.transcript_view.is_search_editing()
++        {
++            self.cycle_detail_level(tui);
++            return Ok(true);
++        }
+         // Raw pastes can arrive as thousands of Char/Enter/Tab events. Honor the composer's
+         // paste batching instead of rendering the entire screen before each buffered key.
+         // Keys owned by the transcript and non-text keys still need fresh geometry immediately.
+diff --git a/codex-rs/tui/src/app/owned_transcript_tests.rs b/codex-rs/tui/src/app/owned_transcript_tests.rs
+index ff585e0..b0a064a 100644
+--- a/codex-rs/tui/src/app/owned_transcript_tests.rs
++++ b/codex-rs/tui/src/app/owned_transcript_tests.rs
+@@ -1982,6 +1982,32 @@ async fn double_escape_browses_prompts_without_reverting_and_explains_editing()
+ #[path = "owned_transcript_browsing_tests.rs"]
+ mod browsing;
+ 
++#[tokio::test]
++async fn ctrl_o_cycles_the_detail_level_without_focus_and_remembers_it() -> Result<()> {
++    use crate::transcript_view::DetailLevel;
++    let mut app = crate::app::test_support::make_test_app().await;
++    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
++    let mut tui = crate::tui::test_support::make_test_tui()?;
++    tui.set_owned_screen(/*owned*/ true)?;
++    let home = app.config.codex_home.to_path_buf();
++    // no saved choice: the config decides (stock true means collapsed; Miso writes false)
++    assert_eq!(app.detail_level(), DetailLevel::from_collapse_setting(app.config.tui_collapse_turn_details));
++    app.detail_level = Some(DetailLevel::Grouped);
++    let ctrl_o = || TuiEvent::Key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
++    for expected in [DetailLevel::Detailed, DetailLevel::Collapsed, DetailLevel::Grouped] {
++        app.handle_tui_event(&mut tui, &mut app_server, ctrl_o()).await?;
++        assert_eq!(app.detail_level, Some(expected));
++        assert_eq!(DetailLevel::load_saved(&home), Some(expected));
++        app.render_owned_transcript(&mut tui, Size::new(/*width*/ 80, /*height*/ 24))?;
++        assert_eq!(app.transcript_view.detail_level(), expected);
++    }
++    // the copy key is Alt+C now: ctrl+o never copies
++    assert!(app.keymap.app.copy.iter().all(|b| !b.is_press(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL))));
++    app_server.shutdown().await?;
++    tui.set_owned_screen(/*owned*/ false)?;
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn find_refreshes_live_details_before_searching_the_first_query() -> Result<()> {
+     let mut app = crate::app::test_support::make_test_app().await;
+diff --git a/codex-rs/tui/src/app/startup.rs b/codex-rs/tui/src/app/startup.rs
+index dcac29a..b3169c8 100644
+--- a/codex-rs/tui/src/app/startup.rs
++++ b/codex-rs/tui/src/app/startup.rs
+@@ -1461,6 +1461,7 @@ See the Codex keymap documentation for supported actions and examples."
+             active_mcp_login_ids: HashMap::new(),
+             pending_plugin_enabled_writes: HashMap::new(),
+             pending_hook_enabled_writes: HashMap::new(),
++            detail_level: None,
+             #[cfg(test)]
+             _test_codex_home: None,
+         };
+diff --git a/codex-rs/tui/src/app/test_support.rs b/codex-rs/tui/src/app/test_support.rs
+index 43f63e4..cfc7a79 100644
+--- a/codex-rs/tui/src/app/test_support.rs
++++ b/codex-rs/tui/src/app/test_support.rs
+@@ -251,6 +251,7 @@ pub(crate) async fn make_test_app() -> Box<App> {
+         active_mcp_login_ids: HashMap::new(),
+         pending_plugin_enabled_writes: HashMap::new(),
+         pending_hook_enabled_writes: HashMap::new(),
++        detail_level: None,
+         _test_codex_home: test_codex_home,
+     })
+ }
+diff --git a/codex-rs/tui/src/app/tests.rs b/codex-rs/tui/src/app/tests.rs
+index 2319480..86ba3b7 100644
+--- a/codex-rs/tui/src/app/tests.rs
++++ b/codex-rs/tui/src/app/tests.rs
+@@ -9249,6 +9249,7 @@ async fn make_test_app() -> Box<App> {
+         active_mcp_login_ids: HashMap::new(),
+         pending_plugin_enabled_writes: HashMap::new(),
+         pending_hook_enabled_writes: HashMap::new(),
++        detail_level: None,
+         _test_codex_home: test_codex_home,
+     })
+ }
+@@ -9362,6 +9363,7 @@ pub(super) async fn make_test_app_with_channels() -> (
+             active_mcp_login_ids: HashMap::new(),
+             pending_plugin_enabled_writes: HashMap::new(),
+             pending_hook_enabled_writes: HashMap::new(),
++            detail_level: None,
+             _test_codex_home: test_codex_home,
+         }),
+         rx,
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer.rs b/codex-rs/tui/src/bottom_pane/chat_composer.rs
+index 5d2cc83..a7f512b 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer.rs
++++ b/codex-rs/tui/src/bottom_pane/chat_composer.rs
+@@ -833,6 +833,8 @@ impl ChatComposer {
+                     .primary_hint(KeymapContext::Global, "find_transcript"),
+                 focus_activity_key: default_keymap
+                     .primary_hint(KeymapContext::Global, "focus_activity"),
++                cycle_details_key: default_keymap
++                    .primary_hint(KeymapContext::Global, "cycle_details"),
+                 insert_newline_key: footer_insert_newline_key(
+                     &default_keymap.editor.insert_newline,
+                     use_shift_enter_hint,
+@@ -1142,6 +1144,7 @@ impl ChatComposer {
+             keymap.primary_hint(KeymapContext::Global, "find_transcript");
+         self.footer.focus_activity_key =
+             keymap.primary_hint(KeymapContext::Global, "focus_activity");
++        self.footer.cycle_details_key = keymap.primary_hint(KeymapContext::Global, "cycle_details");
+         self.footer.insert_newline_key =
+             match keymap.primary_hint(KeymapContext::Editor, "insert_newline") {
+                 hint @ Some(ShortcutHint::Chord { .. }) => hint,
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer/footer_state.rs b/codex-rs/tui/src/bottom_pane/chat_composer/footer_state.rs
+index f5c5bcb..cff9c04 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer/footer_state.rs
++++ b/codex-rs/tui/src/bottom_pane/chat_composer/footer_state.rs
+@@ -126,6 +126,7 @@ impl super::ChatComposer {
+                 show_transcript: self.footer.show_transcript_key,
+                 find_transcript: self.footer.find_transcript_key,
+                 focus_activity: self.footer.focus_activity_key,
++                cycle_details: self.footer.cycle_details_key,
+                 history_search: self.footer.history_search_key,
+                 reasoning_down: self.footer.reasoning_down_key,
+                 reasoning_up: self.footer.reasoning_up_key,
+@@ -456,6 +457,7 @@ pub(super) struct FooterState {
+     pub(super) selection_revision: std::cell::Cell<(usize, bool)>,
+     pub(super) find_transcript_key: Option<ShortcutHint>,
+     pub(super) focus_activity_key: Option<ShortcutHint>,
++    pub(super) cycle_details_key: Option<ShortcutHint>,
+     pub(super) insert_newline_key: Option<ShortcutHint>,
+     pub(super) queue_key: Option<ShortcutHint>,
+     pub(super) toggle_shortcuts_key: Option<ShortcutHint>,
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__sparkle__tests__shortcut_help_hides_visible_sparkles_without_restarting_their_deadline.snap b/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__sparkle__tests__shortcut_help_hides_visible_sparkles_without_restarting_their_deadline.snap
+index 804c722..c468f82 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__sparkle__tests__shortcut_help_hides_visible_sparkles_without_restarting_their_deadline.snap
++++ b/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__sparkle__tests__shortcut_help_hides_visible_sparkles_without_restarting_their_deadline.snap
+@@ -16,10 +16,11 @@ shortcut help:
+   @        Mention files        ⌥,       Less reasoning
+   !        Shell command        ⌥.       More reasoning
+   ⌃j       New line             ⌥← / ⌥→  Subagents (empty prompt)
+-  ⌃v       Paste image          f4       Inspect activity
+-  ⌃g       External editor      ⌃c       Quit
+-  ⌃r       Search history
+-  esc esc  Edit last message    Transcript (open first)
++  ⌃v       Paste image          ⌃o       Cycle details
++  ⌃g       External editor      f4       Inspect activity
++  ⌃r       Search history       ⌃c       Quit
++  esc esc  Edit last message
++                                Transcript (open first)
+                                 ⌃t            Open transcript
+                                 f3            Find text
+                                 pgup / pgdn   Scroll
+@@ -52,10 +53,11 @@ shortcut help:
+   @        Mention files        ⌥,       Less reasoning
+   !        Shell command        ⌥.       More reasoning
+   ⌃j       New line             ⌥← / ⌥→  Subagents (empty prompt)
+-  ⌃v       Paste image          f4       Inspect activity
+-  ⌃g       External editor      ⌃c       Quit
+-  ⌃r       Search history
+-  esc esc  Edit last message    Transcript (open first)
++  ⌃v       Paste image          ⌃o       Cycle details
++  ⌃g       External editor      f4       Inspect activity
++  ⌃r       Search history       ⌃c       Quit
++  esc esc  Edit last message
++                                Transcript (open first)
+                                 ⌃t            Open transcript
+                                 f3            Find text
+                                 pgup / pgdn   Scroll
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__sparkle__tests__shortcut_help_preserves_an_unused_sparkle_but_literal_question_marks_do_not.snap b/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__sparkle__tests__shortcut_help_preserves_an_unused_sparkle_but_literal_question_marks_do_not.snap
+index d4d66f5..442ebaf 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__sparkle__tests__shortcut_help_preserves_an_unused_sparkle_but_literal_question_marks_do_not.snap
++++ b/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__sparkle__tests__shortcut_help_preserves_an_unused_sparkle_but_literal_question_marks_do_not.snap
+@@ -10,10 +10,11 @@ shortcut help:
+   @        Mention files        ⌥,       Less reasoning
+   !        Shell command        ⌥.       More reasoning
+   ⌃j       New line             ⌥← / ⌥→  Subagents (empty prompt)
+-  ⌃v       Paste image          f4       Inspect activity
+-  ⌃g       External editor      ⌃c       Quit
+-  ⌃r       Search history
+-  esc esc  Edit last message    Transcript (open first)
++  ⌃v       Paste image          ⌃o       Cycle details
++  ⌃g       External editor      f4       Inspect activity
++  ⌃r       Search history       ⌃c       Quit
++  esc esc  Edit last message
++                                Transcript (open first)
+                                 ⌃t            Open transcript
+                                 f3            Find text
+                                 pgup / pgdn   Scroll
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__status_surface__tests__activity_shortcut_help_follows_runtime_binding.snap b/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__status_surface__tests__activity_shortcut_help_follows_runtime_binding.snap
+index e9f84b7..82be25e 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__status_surface__tests__activity_shortcut_help_follows_runtime_binding.snap
++++ b/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__status_surface__tests__activity_shortcut_help_follows_runtime_binding.snap
+@@ -18,9 +18,9 @@ expression: "snapshots.join(\"\\n---\\n\")"
+   @        Mention files        ⌥,       Less reasoning              f3            Find text
+   !        Shell command        ⌥.       More reasoning              pgup / pgdn   Scroll
+   ⌃j       New line             ⌥← / ⌥→  Subagents (empty prompt)    ⌃space        Start selection
+-  ⌃v       Paste image          f4       Inspect activity            ⌃home / ⌃end  Top / latest
+-  ⌃g       External editor      ⌃c       Quit                        ⇧⌥, / ⇧⌥.     Top / latest
+-  ⌃r       Search history
++  ⌃v       Paste image          ⌃o       Cycle details               ⌃home / ⌃end  Top / latest
++  ⌃g       External editor      f4       Inspect activity            ⇧⌥, / ⇧⌥.     Top / latest
++  ⌃r       Search history       ⌃c       Quit
+   esc esc  Edit last message
+ 
+   /keymap customize
+@@ -46,9 +46,9 @@ expression: "snapshots.join(\"\\n---\\n\")"
+   @        Mention files        ⌥,       Less reasoning              f3            Find text
+   !        Shell command        ⌥.       More reasoning              pgup / pgdn   Scroll
+   ⌃j       New line             ⌥← / ⌥→  Subagents (empty prompt)    ⌃space        Start selection
+-  ⌃v       Paste image          ⌃x t     Inspect activity            ⌃home / ⌃end  Top / latest
+-  ⌃g       External editor      ⌃c       Quit                        ⇧⌥, / ⇧⌥.     Top / latest
+-  ⌃r       Search history
++  ⌃v       Paste image          ⌃o       Cycle details               ⌃home / ⌃end  Top / latest
++  ⌃g       External editor      ⌃x t     Inspect activity            ⇧⌥, / ⇧⌥.     Top / latest
++  ⌃r       Search history       ⌃c       Quit
+   esc esc  Edit last message
+ 
+   /keymap customize
+@@ -74,8 +74,8 @@ expression: "snapshots.join(\"\\n---\\n\")"
+   @        Mention files        ⌥,       Less reasoning              f3            Find text
+   !        Shell command        ⌥.       More reasoning              pgup / pgdn   Scroll
+   ⌃j       New line             ⌥← / ⌥→  Subagents (empty prompt)    ⌃space        Start selection
+-  ⌃v       Paste image          ⌃c       Quit                        ⌃home / ⌃end  Top / latest
+-  ⌃g       External editor                                           ⇧⌥, / ⇧⌥.     Top / latest
++  ⌃v       Paste image          ⌃o       Cycle details               ⌃home / ⌃end  Top / latest
++  ⌃g       External editor      ⌃c       Quit                        ⇧⌥, / ⇧⌥.     Top / latest
+   ⌃r       Search history
+   esc esc  Edit last message
+ 
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__status_surface__tests__shortcut_help_above_narrow.snap b/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__status_surface__tests__shortcut_help_above_narrow.snap
+index 9b136be..848a97a 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__status_surface__tests__shortcut_help_above_narrow.snap
++++ b/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__status_surface__tests__shortcut_help_above_narrow.snap
+@@ -27,6 +27,7 @@ expression: text
+   ⌥,       Less reasoning
+   ⌥.       More reasoning
+   ⌥← / ⌥→  Subagents (empty prompt)
++  ⌃o       Cycle details
+   f4       Inspect activity
+   ⌃c       Quit
+ 
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__status_surface__tests__shortcut_help_above_wide.snap b/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__status_surface__tests__shortcut_help_above_wide.snap
+index a752c74..81a2a35 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__status_surface__tests__shortcut_help_above_wide.snap
++++ b/codex-rs/tui/src/bottom_pane/chat_composer/snapshots/codex_tui__bottom_pane__chat_composer__status_surface__tests__shortcut_help_above_wide.snap
+@@ -17,9 +17,9 @@ expression: text
+   @        Mention files        ⌥,       Less reasoning              f3            Find text
+   !        Shell command        ⌥.       More reasoning              pgup / pgdn   Scroll
+   ⌃j       New line             ⌥← / ⌥→  Subagents (empty prompt)    ⌃space        Start selection
+-  ⌃v       Paste image          f4       Inspect activity            ⌃home / ⌃end  Top / latest
+-  ⌃g       External editor      ⌃c       Quit                        ⇧⌥, / ⇧⌥.     Top / latest
+-  ⌃r       Search history
++  ⌃v       Paste image          ⌃o       Cycle details               ⌃home / ⌃end  Top / latest
++  ⌃g       External editor      f4       Inspect activity            ⇧⌥, / ⇧⌥.     Top / latest
++  ⌃r       Search history       ⌃c       Quit
+   esc esc  Edit last message
+ 
+   /keymap customize
+diff --git a/codex-rs/tui/src/bottom_pane/footer.rs b/codex-rs/tui/src/bottom_pane/footer.rs
+index 58340ac..5606ae3 100644
+--- a/codex-rs/tui/src/bottom_pane/footer.rs
++++ b/codex-rs/tui/src/bottom_pane/footer.rs
+@@ -104,6 +104,7 @@ pub(crate) struct FooterKeyHints {
+     pub(crate) show_transcript: Option<ShortcutHint>,
+     pub(crate) find_transcript: Option<ShortcutHint>,
+     pub(crate) focus_activity: Option<ShortcutHint>,
++    pub(crate) cycle_details: Option<ShortcutHint>,
+     pub(crate) history_search: Option<ShortcutHint>,
+     pub(crate) reasoning_down: Option<ShortcutHint>,
+     pub(crate) reasoning_up: Option<ShortcutHint>,
+@@ -127,6 +128,7 @@ impl FooterKeyHints {
+             show_transcript: Some(key_hint::ctrl(KeyCode::Char('t')).into()),
+             find_transcript: Some(key_hint::plain(KeyCode::F(3)).into()),
+             focus_activity: Some(key_hint::plain(KeyCode::F(4)).into()),
++            cycle_details: Some(key_hint::ctrl(KeyCode::Char('o')).into()),
+             history_search: Some(key_hint::ctrl(KeyCode::Char('r')).into()),
+             reasoning_down: Some(key_hint::alt(KeyCode::Char(',')).into()),
+             reasoning_up: Some(key_hint::alt(KeyCode::Char('.')).into()),
+diff --git a/codex-rs/tui/src/bottom_pane/shortcut_overlay.rs b/codex-rs/tui/src/bottom_pane/shortcut_overlay.rs
+index edf169f..7f39283 100644
+--- a/codex-rs/tui/src/bottom_pane/shortcut_overlay.rs
++++ b/codex-rs/tui/src/bottom_pane/shortcut_overlay.rs
+@@ -280,6 +280,7 @@ fn bindings(props: &FooterProps) -> [(&'static str, Vec<Entry>); 3] {
+                 (next_agent_shortcut(), "Next subagent"),
+             ],
+         ),
++        Entry::hint(hints.cycle_details, "Cycle details"),
+         Entry::hint(hints.focus_activity, "Inspect activity"),
+         Entry::key(
+             key_hint::ctrl(K::Char('c')),
+diff --git a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__agents_navigation_help.snap b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__agents_navigation_help.snap
+index 255ecb4..d409aca 100644
+--- a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__agents_navigation_help.snap
++++ b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__agents_navigation_help.snap
+@@ -10,9 +10,10 @@ expression: terminal.backend()
+ "  !        Shell command        ⌥.       More reasoning                         "
+ "  ⌃j       New line             ←        Agents (empty prompt)                  "
+ "  ⌃v       Paste image          ⌥← / ⌥→  Subagents (empty prompt)               "
+-"  ⌃g       External editor      f4       Inspect activity                       "
+-"  ⌃r       Search history       ⌃c       Quit                                   "
+-"  esc esc  Edit last message                                                    "
++"  ⌃g       External editor      ⌃o       Cycle details                          "
++"  ⌃r       Search history       f4       Inspect activity                       "
++"  esc esc  Edit last message    ⌃c       Quit                                   "
++"                                                                                "
+ "                                Transcript (open first)                         "
+ "                                ⌃t            Open transcript                   "
+ "                                f3            Find text                         "
+diff --git a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__footer_mode_configured_key_chords.snap b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__footer_mode_configured_key_chords.snap
+index aaebd77..2b6fc20 100644
+--- a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__footer_mode_configured_key_chords.snap
++++ b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__footer_mode_configured_key_chords.snap
+@@ -9,9 +9,9 @@ expression: terminal.backend()
+ "  @         Mention files        ⌥,       Less reasoning              f3            Find text       "
+ "  !         Shell command        ⌥.       More reasoning              pgup / pgdn   Scroll          "
+ "  ⌃x enter  New line             ⌥← / ⌥→  Subagents (empty prompt)    ⌃space        Start selection "
+-"  ⌃v        Paste image          f4       Inspect activity            ⌃home / ⌃end  Top / latest    "
+-"  ⌃g ⌃g     External editor      ⌃c       Quit                        ⇧⌥, / ⇧⌥.     Top / latest    "
+-"  ⌃r        Search history                                                                          "
++"  ⌃v        Paste image          ⌃o       Cycle details               ⌃home / ⌃end  Top / latest    "
++"  ⌃g ⌃g     External editor      f4       Inspect activity            ⇧⌥, / ⇧⌥.     Top / latest    "
++"  ⌃r        Search history       ⌃c       Quit                                                      "
+ "  esc esc   Edit last message                                                                       "
+ "                                                                                                    "
+ "  /keymap customize                                                                                 "
+diff --git a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__footer_mode_shortcut_overlay.snap b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__footer_mode_shortcut_overlay.snap
+index d7b6dd8..42abf70 100644
+--- a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__footer_mode_shortcut_overlay.snap
++++ b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__footer_mode_shortcut_overlay.snap
+@@ -9,9 +9,9 @@ expression: terminal.backend()
+ "  @       Mention files        ⌥,       Less reasoning              f3            Find text         "
+ "  !       Shell command        ⌥.       More reasoning              pgup / pgdn   Scroll            "
+ "  ⇧enter  New line             ⌥← / ⌥→  Subagents (empty prompt)    ⌃space        Start selection   "
+-"  ⌃v      Paste image          f4       Inspect activity            ⌃home / ⌃end  Top / latest      "
+-"  ⌃g      External editor      ⌃c       Quit                        ⇧⌥, / ⇧⌥.     Top / latest      "
+-"  ⌃r      Search history                                                                            "
++"  ⌃v      Paste image          ⌃o       Cycle details               ⌃home / ⌃end  Top / latest      "
++"  ⌃g      External editor      f4       Inspect activity            ⇧⌥, / ⇧⌥.     Top / latest      "
++"  ⌃r      Search history       ⌃c       Quit                                                        "
+ "  esc     Edit last message                                                                         "
+ "                                                                                                    "
+ "  /keymap customize                                                                                 "
+diff --git a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__footer_mode_shortcut_overlay_queue_submissions.snap b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__footer_mode_shortcut_overlay_queue_submissions.snap
+index 67a7929..7e1c843 100644
+--- a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__footer_mode_shortcut_overlay_queue_submissions.snap
++++ b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__chat_composer__tests__footer_mode_shortcut_overlay_queue_submissions.snap
+@@ -9,9 +9,9 @@ expression: terminal.backend()
+ "  @        Mention files        ⌥,       Less reasoning              f3            Find text        "
+ "  !        Shell command        ⌥.       More reasoning              pgup / pgdn   Scroll           "
+ "  ⇧enter   New line             ⌥← / ⌥→  Subagents (empty prompt)    ⌃space        Start selection  "
+-"  ⌃v       Paste image          f4       Inspect activity            ⌃home / ⌃end  Top / latest     "
+-"  ⌃g       External editor      ⌃c       Quit                        ⇧⌥, / ⇧⌥.     Top / latest     "
+-"  ⌃r       Search history                                                                           "
++"  ⌃v       Paste image          ⌃o       Cycle details               ⌃home / ⌃end  Top / latest     "
++"  ⌃g       External editor      f4       Inspect activity            ⇧⌥, / ⇧⌥.     Top / latest     "
++"  ⌃r       Search history       ⌃c       Quit                                                       "
+ "  esc esc  Edit last message                                                                        "
+ "                                                                                                    "
+ "  /keymap customize                                                                                 "
+diff --git a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__footer__tests__footer_shortcuts_collaboration_modes_enabled.snap b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__footer__tests__footer_shortcuts_collaboration_modes_enabled.snap
+index 6555093..2f19c74 100644
+--- a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__footer__tests__footer_shortcuts_collaboration_modes_enabled.snap
++++ b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__footer__tests__footer_shortcuts_collaboration_modes_enabled.snap
+@@ -11,8 +11,9 @@ expression: terminal.backend()
+ "  ⌃j       New line             ⌥.       More reasoning                         "
+ "  ⌃v       Paste image          f8       Voice                                  "
+ "  ⌃g       External editor      ⌥← / ⌥→  Subagents (empty prompt)               "
+-"  ⌃r       Search history       f4       Inspect activity                       "
+-"  esc esc  Edit last message    ⌃c       Quit                                   "
++"  ⌃r       Search history       ⌃o       Cycle details                          "
++"  esc esc  Edit last message    f4       Inspect activity                       "
++"                                ⌃c       Quit                                   "
+ "                                                                                "
+ "                                Transcript (open first)                         "
+ "                                ⌃t            Open transcript                   "
+diff --git a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__footer__tests__footer_shortcuts_running.snap b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__footer__tests__footer_shortcuts_running.snap
+index d52abf8..2912c5c 100644
+--- a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__footer__tests__footer_shortcuts_running.snap
++++ b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__footer__tests__footer_shortcuts_running.snap
+@@ -10,9 +10,10 @@ expression: terminal.backend()
+ "  !        Shell command        ⌥.       More reasoning                         "
+ "  ⌃j       New line             f8       Voice                                  "
+ "  ⌃v       Paste image          ⌥← / ⌥→  Subagents (empty prompt)               "
+-"  ⌃g       External editor      f4       Inspect activity                       "
+-"  ⌃r       Search history       ⌃c       Interrupt                              "
+-"  esc esc  Edit last message                                                    "
++"  ⌃g       External editor      ⌃o       Cycle details                          "
++"  ⌃r       Search history       f4       Inspect activity                       "
++"  esc esc  Edit last message    ⌃c       Interrupt                              "
++"                                                                                "
+ "                                Transcript (open first)                         "
+ "                                ⌃t            Open transcript                   "
+ "                                f3            Find text                         "
+diff --git a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__footer__tests__footer_shortcuts_shift_and_esc.snap b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__footer__tests__footer_shortcuts_shift_and_esc.snap
+index 7a21635..fb58633 100644
+--- a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__footer__tests__footer_shortcuts_shift_and_esc.snap
++++ b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__footer__tests__footer_shortcuts_shift_and_esc.snap
+@@ -10,9 +10,10 @@ expression: terminal.backend()
+ "  !       Shell command        ⌥.       More reasoning                          "
+ "  ⇧enter  New line             f8       Voice                                   "
+ "  ⌃v      Paste image          ⌥← / ⌥→  Subagents (empty prompt)                "
+-"  ⌃g      External editor      f4       Inspect activity                        "
+-"  ⌃r      Search history       ⌃c       Quit                                    "
+-"  esc     Edit last message                                                     "
++"  ⌃g      External editor      ⌃o       Cycle details                           "
++"  ⌃r      Search history       f4       Inspect activity                        "
++"  esc     Edit last message    ⌃c       Quit                                    "
++"                                                                                "
+ "                               Transcript (open first)                          "
+ "                               ⌃t            Open transcript                    "
+ "                               f3            Find text                          "
+diff --git a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__shortcut_overlay__tests__shortcut_keyboard_ctrl.snap b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__shortcut_overlay__tests__shortcut_keyboard_ctrl.snap
+index 9c7e25a..5a8cd83 100644
+--- a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__shortcut_overlay__tests__shortcut_keyboard_ctrl.snap
++++ b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__shortcut_overlay__tests__shortcut_keyboard_ctrl.snap
+@@ -9,6 +9,7 @@ expression: terminal.backend()
+ "  │ `  1  2  3  4  5  6  7  8  9  0  -  =    Bksp       Ins  Home  PgU   │      "
+ "  │                                        Top of transcript ──┘         │      "
+ "  │  Tab  Q  W  E  R  T  Y  U  I  O  P  [  ]    \       Del   End  PgD   │      "
++"  │                │  │           └── Cycle details            │         │      "
+ "  │                │  └── Open transcript                      │         │      "
+ "  │                └── Search history   Latest in transcript ──┘         │      "
+ "  │  Caps  A  S  D  F  G  H  J  K  L  ;  '   Enter                       │      "
+diff --git a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__shortcut_overlay__tests__shortcut_keyboard_remapped_chord.snap b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__shortcut_overlay__tests__shortcut_keyboard_remapped_chord.snap
+index 7b5fe96..409e7ff 100644
+--- a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__shortcut_overlay__tests__shortcut_keyboard_remapped_chord.snap
++++ b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__shortcut_overlay__tests__shortcut_keyboard_remapped_chord.snap
+@@ -9,7 +9,7 @@ expression: terminal.backend()
+ "  │ `  1  2  3  4  5  6  7  8  9  0  -  =    Bksp       Ins  Home  PgU   │      "
+ "  │                └── Inspect activity    Top of transcript ──┘         │      "
+ "  │  Tab  Q  W  E  R  T  Y  U  I  O  P  [  ]    \       Del   End  PgD   │      "
+-"  │                   └── Open transcript                      │         │      "
++"  │ Open transcript ──┘           └── Cycle details            │         │      "
+ "  │                                     Latest in transcript ──┘         │      "
+ "  │  Caps  A  S  D  F  G  H  J  K  L  ;  '   Enter                       │      "
+ "  │  Shift  Z  X  C  V  B  N  M  ,  .  /    Shift              ↑         │      "
+diff --git a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__shortcut_overlay__tests__shortcut_overlay_customized_wsl.snap b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__shortcut_overlay__tests__shortcut_overlay_customized_wsl.snap
+index 0ff6848..1e0acf3 100644
+--- a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__shortcut_overlay__tests__shortcut_overlay_customized_wsl.snap
++++ b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__shortcut_overlay__tests__shortcut_overlay_customized_wsl.snap
+@@ -11,7 +11,8 @@ expression: terminal.backend()
+ "  ⇧enter  New line             f8       Voice                       "
+ "  ⌥v      Paste image          ←        Agents (empty prompt)       "
+ "  ⌃x ⌃e   External editor      ⌥← / ⌥→  Subagents (empty prompt)    "
+-"  esc     Edit last message    ⌃5       Inspect activity            "
++"  esc     Edit last message    ⌃o       Cycle details               "
++"                               ⌃5       Inspect activity            "
+ "                               ⌃c       Quit                        "
+ "                                                                    "
+ "                               Transcript (open first)              "
+diff --git a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__warnings_view__tests__warnings_wrapped_url.snap b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__warnings_view__tests__warnings_wrapped_url.snap
+index 8038021..afdbfc0 100644
+--- a/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__warnings_view__tests__warnings_wrapped_url.snap
++++ b/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__warnings_view__tests__warnings_wrapped_url.snap
+@@ -10,4 +10,4 @@ expression: "draw(&view, 32, 9)"
+   diff=split before
+   continuing.
+ 
+-  k keep & next · ⌃o copy
++  k keep & next · ⌥c copy
+diff --git a/codex-rs/tui/src/chatwidget/interaction.rs b/codex-rs/tui/src/chatwidget/interaction.rs
+index 6e92e75..81c8930 100644
+--- a/codex-rs/tui/src/chatwidget/interaction.rs
++++ b/codex-rs/tui/src/chatwidget/interaction.rs
+@@ -197,6 +197,11 @@ impl ChatWidget {
+         .then_some((cycle, environment))
+     }
+ 
++    /// A short line in the footer, gone after `duration`.
++    pub(crate) fn show_footer_notice(&mut self, line: ratatui::text::Line<'static>, duration: Duration) {
++        self.bottom_pane.show_footer_flash(line, duration);
++    }
++
+     pub(crate) fn interrupts_acknowledged_steer(&self, key: KeyEvent) -> bool {
+         self.turn_lifecycle.steer_hint == SteerHint::Acknowledged
+             && self.bottom_pane.should_interrupt_running_task(key)
+diff --git a/codex-rs/tui/src/chatwidget/tests/slash_commands.rs b/codex-rs/tui/src/chatwidget/tests/slash_commands.rs
+index 25026a8..09d6930 100644
+--- a/codex-rs/tui/src/chatwidget/tests/slash_commands.rs
++++ b/codex-rs/tui/src/chatwidget/tests/slash_commands.rs
+@@ -2810,7 +2810,7 @@ async fn keymap_capture_can_capture_current_copy_shortcut() {
+         &runtime_keymap,
+     );
+ 
+-    chat.handle_key_event(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
++    chat.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::ALT));
+ 
+     let AppEvent::KeymapCaptured {
+         context,
+@@ -2823,7 +2823,7 @@ async fn keymap_capture_can_capture_current_copy_shortcut() {
+     };
+     assert_eq!(context, "composer");
+     assert_eq!(action, "submit");
+-    assert_eq!(key, "ctrl-o");
++    assert_eq!(key, "alt-c");
+     assert_eq!(intent, crate::app_event::KeymapEditIntent::ReplaceAll);
+     assert!(
+         drain_insert_history(&mut rx).is_empty(),
+@@ -2997,7 +2997,7 @@ async fn copy_shortcut_can_be_remapped() {
+         crate::keymap::RuntimeKeymap::from_config(&keymap_config).expect("valid copy remap");
+     chat.apply_keymap_update(keymap_config, &runtime_keymap);
+ 
+-    chat.handle_key_event(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
++    chat.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::ALT));
+     assert!(
+         drain_insert_history(&mut rx).is_empty(),
+         "old copy shortcut should no longer copy"
+@@ -3056,7 +3056,7 @@ async fn copy_shortcut_submits_markdown_and_reports_completion_once() {
+     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+     chat.transcript.last_agent_markdown = Some("copy me".to_string());
+     assert_matches!(
+-        chat.handle_key_event(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL)),
++        chat.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::ALT)),
+         crate::chatwidget::KeyEventAction::CopyLastResponse(text) if &*text == "copy me"
+     );
+     assert_matches!(rx.try_recv(), Ok(AppEvent::FollowTranscript));
+diff --git a/codex-rs/tui/src/clipboard_copy.rs b/codex-rs/tui/src/clipboard_copy.rs
+index 9b01848..d5b6279 100644
+--- a/codex-rs/tui/src/clipboard_copy.rs
++++ b/codex-rs/tui/src/clipboard_copy.rs
+@@ -1,4 +1,4 @@
+-//! Clipboard copy backend for the TUI's `/copy` command and `Ctrl+O` hotkey.
++//! Clipboard copy backend for the TUI's `/copy` command and `Alt+C` hotkey (Alt+C).
+ //!
+ //! Local copying uses the native clipboard, or the Windows clipboard directly on WSL.
+ //! WSL sessions over SSH with a forwarded X11 display use the native clipboard instead.
+diff --git a/codex-rs/tui/src/keymap.rs b/codex-rs/tui/src/keymap.rs
+index 11f3319..f2bdc96 100644
+--- a/codex-rs/tui/src/keymap.rs
++++ b/codex-rs/tui/src/keymap.rs
+@@ -165,6 +165,8 @@ pub(crate) struct AppKeymap {
+     pub(crate) select_transcript: Vec<KeyBinding>,
+     /// Focus activity groups in the owned transcript to inspect their details.
+     pub(crate) focus_activity: Vec<KeyBinding>,
++    /// Cycle the transcript's tool activity between collapsed, grouped and detailed.
++    pub(crate) cycle_details: Vec<KeyBinding>,
+     /// Open retained warnings without replacing the composer.
+     pub(crate) open_warnings: Vec<KeyBinding>,
+     /// Open external editor for the current draft.
+@@ -1011,6 +1013,11 @@ impl RuntimeKeymap {
+                 &focus_activity_defaults,
+                 "tui.keymap.global.focus_activity",
+             )?,
++            cycle_details: resolve_bindings(
++                keymap.global.cycle_details.as_ref(),
++                &defaults.app.cycle_details,
++                "tui.keymap.global.cycle_details",
++            )?,
+             open_warnings: open_warnings_defaults,
+             open_external_editor: resolve_bindings(
+                 keymap.global.open_external_editor.as_ref(),
+@@ -1786,6 +1793,10 @@ impl RuntimeKeymap {
+                 keymap.global.focus_activity.as_ref(),
+                 app.focus_activity.as_slice(),
+             ),
++            (
++                keymap.global.cycle_details.as_ref(),
++                app.cycle_details.as_slice(),
++            ),
+             (
+                 keymap.global.open_external_editor.as_ref(),
+                 app.open_external_editor.as_slice(),
+@@ -2100,9 +2111,10 @@ impl RuntimeKeymapData {
+                 find_transcript: default_bindings![plain(KeyCode::F(3))],
+                 select_transcript: default_bindings![],
+                 focus_activity: default_bindings![plain(KeyCode::F(4))],
++                cycle_details: default_bindings![ctrl(KeyCode::Char('o'))],
+                 open_warnings: default_bindings![plain(KeyCode::F(2))],
+                 open_external_editor: default_bindings![ctrl(KeyCode::Char('g'))],
+-                copy: default_bindings![ctrl(KeyCode::Char('o'))],
++                copy: default_bindings![alt(KeyCode::Char('c'))],
+                 clear_terminal: default_bindings![ctrl(KeyCode::Char('l'))],
+                 toggle_vim_mode: default_bindings![],
+                 toggle_fast_mode: default_bindings![],
+@@ -2642,6 +2654,7 @@ on another keyboard layout. Choose an ASCII key for consent actions."
+             ("find_transcript", self.app.find_transcript.as_slice()),
+             ("select_transcript", self.app.select_transcript.as_slice()),
+             ("focus_activity", self.app.focus_activity.as_slice()),
++            ("cycle_details", self.app.cycle_details.as_slice()),
+             ("open_warnings", self.app.open_warnings.as_slice()),
+             (
+                 "open_external_editor",
+@@ -2754,6 +2767,7 @@ on another keyboard layout. Choose an ASCII key for consent actions."
+                 ("find_transcript", self.app.find_transcript.as_slice()),
+                 ("select_transcript", self.app.select_transcript.as_slice()),
+                 ("focus_activity", self.app.focus_activity.as_slice()),
++                ("cycle_details", self.app.cycle_details.as_slice()),
+                 ("open_warnings", self.app.open_warnings.as_slice()),
+                 (
+                     "open_external_editor",
+@@ -2836,6 +2850,7 @@ on another keyboard layout. Choose an ASCII key for consent actions."
+                 ("find_transcript", self.app.find_transcript.as_slice()),
+                 ("select_transcript", self.app.select_transcript.as_slice()),
+                 ("focus_activity", self.app.focus_activity.as_slice()),
++                ("cycle_details", self.app.cycle_details.as_slice()),
+                 ("open_warnings", self.app.open_warnings.as_slice()),
+                 (
+                     "open_external_editor",
+@@ -3072,6 +3087,7 @@ on another keyboard layout. Choose an ASCII key for consent actions."
+                 ("global.sidebar_up", self.app.sidebar_up.as_slice()),
+                 ("global.sidebar_down", self.app.sidebar_down.as_slice()),
+                 ("global.focus_activity", self.app.focus_activity.as_slice()),
++                ("global.cycle_details", self.app.cycle_details.as_slice()),
+                 (
+                     "global.find_transcript",
+                     self.app.find_transcript.as_slice(),
+@@ -4368,6 +4384,29 @@ mod tests {
+         expect_conflict(&keymap, "list.cancel", "approval.cancel");
+     }
+ 
++    #[test]
++    fn ctrl_o_cycles_details_and_copy_moved_to_alt_c() {
++        let runtime = RuntimeKeymap::defaults();
++        assert_eq!(runtime.app.cycle_details, vec![key_hint::ctrl(KeyCode::Char('o'))]);
++        assert_eq!(runtime.app.copy, vec![key_hint::alt(KeyCode::Char('c'))]);
++        assert!(RuntimeKeymap::from_config(&TuiKeymap::default()).is_ok());
++    }
++
++    #[test]
++    fn cycle_details_and_copy_can_be_remapped_and_still_conflict() {
++        let mut keymap = TuiKeymap::default();
++        keymap.global.cycle_details = Some(one("f6"));
++        let runtime = RuntimeKeymap::from_config(&keymap).expect("free key");
++        assert_eq!(runtime.app.cycle_details, vec![key_hint::plain(KeyCode::F(6))]);
++        assert_eq!(runtime.app.copy, vec![key_hint::alt(KeyCode::Char('c'))]);
++
++        let mut keymap = TuiKeymap::default();
++        keymap.global.copy = Some(one("ctrl-o"));
++        expect_conflict(&keymap, "copy", "cycle_details");
++        keymap.global.cycle_details = Some(KeybindingsSpec::Many(vec![]));
++        assert!(RuntimeKeymap::from_config(&keymap).is_ok());
++    }
++
+     #[test]
+     fn reassignable_fixed_shortcuts_conflict_until_original_action_is_unbound() {
+         let mut keymap = TuiKeymap::default();
+diff --git a/codex-rs/tui/src/keymap/bindings.rs b/codex-rs/tui/src/keymap/bindings.rs
+index 2aa00c0..6efea7f 100644
+--- a/codex-rs/tui/src/keymap/bindings.rs
++++ b/codex-rs/tui/src/keymap/bindings.rs
+@@ -345,6 +345,7 @@ define_runtime_action_bindings! {
+         find_transcript,
+         select_transcript,
+         focus_activity,
++        cycle_details,
+         focus_main_composer,
+         focus_sidebar_content,
+         focus_sidebar_tabs,
+diff --git a/codex-rs/tui/src/keymap_setup/actions.rs b/codex-rs/tui/src/keymap_setup/actions.rs
+index 4cf3595..53b85bd 100644
+--- a/codex-rs/tui/src/keymap_setup/actions.rs
++++ b/codex-rs/tui/src/keymap_setup/actions.rs
+@@ -141,6 +141,7 @@ define_keymap_actions! {
+         // Keep the new warnings action out of shared-config writes until older strict readers
+         // accept it. Its built-in shortcuts remain available.
+         focus_activity => "Focus transcript activity groups to expand or collapse their details.",
++        cycle_details => "Cycle tool activity between collapsed, grouped and detailed.",
+         open_external_editor => "Open the current draft in an external editor.",
+         copy => "Copy the last agent response to the clipboard.",
+         clear_terminal => "Clear the terminal UI.",
+diff --git a/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_custom.snap b/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_custom.snap
+index cb334a5..d6ef7b0 100644
+--- a/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_custom.snap
++++ b/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_custom.snap
+@@ -5,7 +5,7 @@ expression: "render_picker(params, 120)"
+ 
+   Keymap
+   All configurable shortcuts.
+-  163 actions, 1 customized, 6 unbound.
++  164 actions, 1 customized, 6 unbound.
+ 
+    All   Common   Customized (1)   Unbound (6)   App   Composer   Editor   Vim   Navigation   Agents   Approval      ›
+ 
+@@ -15,8 +15,9 @@ expression: "render_picker(params, 120)"
+   Global         Open Transcript            ctrl-t
+   Global         Find Transcript            f3
+   Global         Focus Activity             f4
++  Global         Cycle Details              ctrl-o
+   Global         Open External Editor       ctrl-g
+-  Global         Copy                       ctrl-o
++  Global         Copy                       alt-c
+   Global         Clear Terminal             ctrl-l
+   Global       - Toggle Vim Mode            unbound
+   Global         Toggle Raw Output          alt-r
+@@ -34,6 +35,5 @@ expression: "render_picker(params, 120)"
+   Chat           Open Presets               leader p (ctrl-x p)
+   Chat           Toggle Voice Mute          f9
+   Chat         * Scroll Up                  f12
+-  Chat         - Scroll Down                unbound
+ ↓
+   left/right group · enter edit shortcut · * custom · - unbound · esc close
+diff --git a/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_fast_mode_enabled.snap b/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_fast_mode_enabled.snap
+index 0d0c035..1846925 100644
+--- a/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_fast_mode_enabled.snap
++++ b/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_fast_mode_enabled.snap
+@@ -5,7 +5,7 @@ expression: "render_picker(params, 120)"
+ 
+   Keymap
+   All configurable shortcuts.
+-  164 actions, 0 customized, 8 unbound.
++  165 actions, 0 customized, 8 unbound.
+ 
+    All   Common   Customized (0)   Unbound (8)   App   Composer   Editor   Vim   Navigation   Agents   Approval      ›
+ 
+@@ -15,8 +15,9 @@ expression: "render_picker(params, 120)"
+   Global         Open Transcript            ctrl-t
+   Global         Find Transcript            f3
+   Global         Focus Activity             f4
++  Global         Cycle Details              ctrl-o
+   Global         Open External Editor       ctrl-g
+-  Global         Copy                       ctrl-o
++  Global         Copy                       alt-c
+   Global         Clear Terminal             ctrl-l
+   Global       - Toggle Vim Mode            unbound
+   Global       - Toggle Fast Mode           unbound
+@@ -34,6 +35,5 @@ expression: "render_picker(params, 120)"
+   Chat           Toggle Voice               f8
+   Chat           Open Presets               leader p (ctrl-x p)
+   Chat           Toggle Voice Mute          f9
+-  Chat         - Scroll Up                  unbound
+ ↓
+   left/right group · enter edit shortcut · * custom · - unbound · esc close
+diff --git a/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_first_actions.snap b/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_first_actions.snap
+index 90663aa..f71543f 100644
+--- a/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_first_actions.snap
++++ b/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_first_actions.snap
+@@ -2,11 +2,11 @@
+ source: tui/src/keymap_setup.rs
+ expression: snapshot
+ ---
+-tab: All (163 selectable)
++tab: All (164 selectable)
+ tab: Common (20 selectable)
+ tab: Customized (0) (0 selectable)
+ tab: Unbound (7) (7 selectable)
+-tab: App (24 selectable)
++tab: App (25 selectable)
+ tab: Composer (7 selectable)
+ tab: Editor (17 selectable)
+ tab: Vim (72 selectable)
+@@ -18,12 +18,12 @@ Open Agents | unbound | Global open_agents Open Agents Open and focus Command Ce
+ Open Transcript | ctrl-t | Global open_transcript Open Transcript Open the transcript overlay. ctrl-t Default
+ Find Transcript | f3 | Global find_transcript Find Transcript Find text in the full transcript. f3 Default
+ Focus Activity | f4 | Global focus_activity Focus Activity Focus transcript activity groups to expand or collapse their details. f4 Default
++Cycle Details | ctrl-o | Global cycle_details Cycle Details Cycle tool activity between collapsed, grouped and detailed. ctrl-o Default
+ Open External Editor | ctrl-g | Global open_external_editor Open External Editor Open the current draft in an external editor. ctrl-g Default
+-Copy | ctrl-o | Global copy Copy Copy the last agent response to the clipboard. ctrl-o Default
++Copy | alt-c | Global copy Copy Copy the last agent response to the clipboard. alt-c Default
+ Clear Terminal | ctrl-l | Global clear_terminal Clear Terminal Clear the terminal UI. ctrl-l Default
+ Toggle Vim Mode | unbound | Global toggle_vim_mode Toggle Vim Mode Turn Vim composer mode on or off. unbound Default
+ Toggle Raw Output | alt-r | Global toggle_raw_output Toggle Raw Output Toggle raw scrollback mode. alt-r Default
+ Toggle Side Conversation | ctrl-/ | Global toggle_side_conversation Toggle Side Conversation Switch between a side conversation and its parent. ctrl-/ Default
+ Leader | ctrl-x | Global leader Leader Set the prefix used by shared leader shortcuts. ctrl-x Default
+ Interrupt Turn | esc | Chat interrupt_turn Interrupt Turn Interrupt the active turn. esc Default
+-Decrease Reasoning Effort | alt-,, shift-down | Chat decrease_reasoning_effort Decrease Reasoning Effort Decrease reasoning effort. alt-,, shift-down Default
+diff --git a/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_global_chord.snap b/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_global_chord.snap
+index f0d54b5..a45eab9 100644
+--- a/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_global_chord.snap
++++ b/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_global_chord.snap
+@@ -5,7 +5,7 @@ expression: "render_picker(params, 120)"
+ 
+   Keymap
+   All configurable shortcuts.
+-  163 actions, 1 customized, 9 unbound.
++  164 actions, 1 customized, 9 unbound.
+ 
+    All   Common   Customized (1)   Unbound (9)   App   Composer   Editor   Vim   Navigation   Agents   Approval      ›
+ 
+@@ -15,8 +15,9 @@ expression: "render_picker(params, 120)"
+   Global       * Open Transcript            ctrl-t, ctrl-x ctrl-t
+   Global         Find Transcript            f3
+   Global         Focus Activity             f4
++  Global         Cycle Details              ctrl-o
+   Global         Open External Editor       ctrl-g
+-  Global         Copy                       ctrl-o
++  Global         Copy                       alt-c
+   Global         Clear Terminal             ctrl-l
+   Global       - Toggle Vim Mode            unbound
+   Global         Toggle Raw Output          alt-r
+@@ -34,6 +35,5 @@ expression: "render_picker(params, 120)"
+   Chat         - Open Presets               unbound
+   Chat           Toggle Voice Mute          f9
+   Chat         - Scroll Up                  unbound
+-  Chat         - Scroll Down                unbound
+ ↓
+   left/right group · enter edit shortcut · * custom · - unbound · esc close
+diff --git a/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_narrow.snap b/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_narrow.snap
+index b416d24..fbb3a4a 100644
+--- a/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_narrow.snap
++++ b/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_narrow.snap
+@@ -5,7 +5,7 @@ expression: "render_picker(params, 78)"
+ 
+   Keymap
+   All configurable shortcuts.
+-  163 actions, 0 customized, 7 unbound.
++  164 actions, 0 customized, 7 unbound.
+ 
+    All   Common   Customized (0)   Unbound (7)   App   Composer   Editor   ›
+ 
+@@ -15,8 +15,9 @@ expression: "render_picker(params, 78)"
+   Global         Open Transcript            ctrl-t
+   Global         Find Transcript            f3
+   Global         Focus Activity             f4
++  Global         Cycle Details              ctrl-o
+   Global         Open External Editor       ctrl-g
+-  Global         Copy                       ctrl-o
++  Global         Copy                       alt-c
+   Global         Clear Terminal             ctrl-l
+   Global       - Toggle Vim Mode            unbound
+   Global         Toggle Raw Output          alt-r
+@@ -34,6 +35,5 @@ expression: "render_picker(params, 78)"
+   Chat           Open Presets               leader p (ctrl-x p)
+   Chat           Toggle Voice Mute          f9
+   Chat         - Scroll Up                  unbound
+-  Chat         - Scroll Down                unbound
+ ↓
+   left/right group · enter edit shortcut · * custom · - unbound · esc close
+diff --git a/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_wide.snap b/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_wide.snap
+index f2670aa..df28fb5 100644
+--- a/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_wide.snap
++++ b/codex-rs/tui/src/snapshots/codex_tui__keymap_setup__tests__keymap_picker_wide.snap
+@@ -5,7 +5,7 @@ expression: "render_picker(params, 120)"
+ 
+   Keymap
+   All configurable shortcuts.
+-  163 actions, 0 customized, 7 unbound.
++  164 actions, 0 customized, 7 unbound.
+ 
+    All   Common   Customized (0)   Unbound (7)   App   Composer   Editor   Vim   Navigation   Agents   Approval      ›
+ 
+@@ -15,8 +15,9 @@ expression: "render_picker(params, 120)"
+   Global         Open Transcript            ctrl-t
+   Global         Find Transcript            f3
+   Global         Focus Activity             f4
++  Global         Cycle Details              ctrl-o
+   Global         Open External Editor       ctrl-g
+-  Global         Copy                       ctrl-o
++  Global         Copy                       alt-c
+   Global         Clear Terminal             ctrl-l
+   Global       - Toggle Vim Mode            unbound
+   Global         Toggle Raw Output          alt-r
+@@ -34,6 +35,5 @@ expression: "render_picker(params, 120)"
+   Chat           Open Presets               leader p (ctrl-x p)
+   Chat           Toggle Voice Mute          f9
+   Chat         - Scroll Up                  unbound
+-  Chat         - Scroll Down                unbound
+ ↓
+   left/right group · enter edit shortcut · * custom · - unbound · esc close
+diff --git a/codex-rs/tui/src/tooltips/snapshots/codex_tui__tooltips__keybinding_tests__configured_shortcut_tips_render_at_narrow_width.snap b/codex-rs/tui/src/tooltips/snapshots/codex_tui__tooltips__keybinding_tests__configured_shortcut_tips_render_at_narrow_width.snap
+index 8593eba..d31a172 100644
+--- a/codex-rs/tui/src/tooltips/snapshots/codex_tui__tooltips__keybinding_tests__configured_shortcut_tips_render_at_narrow_width.snap
++++ b/codex-rs/tui/src/tooltips/snapshots/codex_tui__tooltips__keybinding_tests__configured_shortcut_tips_render_at_narrow_width.snap
+@@ -10,7 +10,7 @@ Line::from_iter([Span::from("Tip:").fg(Color::Reset).bold(), Span::from(" Press
+ Line::from("Codex is working. It will be sent when")
+ Line::from("Codex finishes its turn.")
+ Line::default()
+-Line::from_iter([Span::from("Tip:").fg(Color::Reset).bold(), Span::from(" Press "), Span::from("⌃o").fg(Color::Rgb(166, 227, 161)), Span::from(" to copy the latest agent")])
++Line::from_iter([Span::from("Tip:").fg(Color::Reset).bold(), Span::from(" Press "), Span::from("⌥c").fg(Color::Rgb(166, 227, 161)), Span::from(" to copy the latest agent")])
+ Line::from("response as Markdown.")
+ Line::default()
+ Line::from_iter([Span::from("Tip:").fg(Color::Reset).bold(), Span::from(" In the agent command center, use "), Span::from("a").fg(Color::Rgb(166, 227, 161))])
+diff --git a/codex-rs/utils/cli/src/legacy_fields.rs b/codex-rs/utils/cli/src/legacy_fields.rs
+index 4a6d5cc..aa6ccf7 100644
+--- a/codex-rs/utils/cli/src/legacy_fields.rs
++++ b/codex-rs/utils/cli/src/legacy_fields.rs
+@@ -326,7 +326,7 @@ pub(super) fn fields(path: &str) -> &'static str {
+         "tui.keymap.editor" => "delete_backward delete_backward_word delete_forward delete_forward_word insert_newline kill_line_end
+             kill_line_start kill_whole_line move_down move_left move_line_end move_line_start move_right move_up
+             move_word_left move_word_right yank",
+-        "tui.keymap.global" => "change_host choose_cloud_environment clear_terminal close_sidebar_tab copy equalize_pane_widths
++        "tui.keymap.global" => "change_host choose_cloud_environment clear_terminal close_sidebar_tab copy cycle_details equalize_pane_widths
+             find_transcript focus_activity focus_main_composer focus_pane_left focus_pane_right
+             focus_sidebar_content focus_sidebar_tabs hide_pane leader maximize_pane_width minimize_pane_width
+             move_divider_left move_divider_right open_agents open_external_editor open_transcript queue
+-- 
+2.56.1
+
+
+From 4dd46e414a94f59b2a40132f08d34747f06770a7 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:30:03 +0100
+Subject: [PATCH 38/39] test(tui): press alt+c where the copy tests pressed
+ ctrl+o
+
+---
+ codex-rs/tui/src/app/tests/local_command_scroll_tests.rs | 2 +-
+ codex-rs/tui/src/clipboard_copy/worker_tests.rs          | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/codex-rs/tui/src/app/tests/local_command_scroll_tests.rs b/codex-rs/tui/src/app/tests/local_command_scroll_tests.rs
+index 5b8c76b..7deb070 100644
+--- a/codex-rs/tui/src/app/tests/local_command_scroll_tests.rs
++++ b/codex-rs/tui/src/app/tests/local_command_scroll_tests.rs
+@@ -464,7 +464,7 @@ async fn copy_shortcut_reveals_its_feedback_without_changing_the_draft() -> Resu
+     app.handle_tui_event(
+         &mut tui,
+         &mut server,
+-        TuiEvent::Key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL)),
++        TuiEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::ALT)),
+     )
+     .await?;
+     assert!(!app.transcript_view.is_following());
+diff --git a/codex-rs/tui/src/clipboard_copy/worker_tests.rs b/codex-rs/tui/src/clipboard_copy/worker_tests.rs
+index 815bcd1..0fd956c 100644
+--- a/codex-rs/tui/src/clipboard_copy/worker_tests.rs
++++ b/codex-rs/tui/src/clipboard_copy/worker_tests.rs
+@@ -142,7 +142,7 @@ async fn blocked_copy_allows_overlay_exit_rejects_backlog_and_wakes_completion()
+     app.handle_tui_event(
+         &mut tui,
+         &mut app_server,
+-        TuiEvent::Key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL)),
++        TuiEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::ALT)),
+     )
+     .await
+     .unwrap();
+-- 
+2.56.1
+
+
+From 6098cf063a47a156eb8093a4c4d01a8026072d21 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:43:45 +0100
+Subject: [PATCH 39/39] test(tui): refresh the warning and patch approval
+ snapshots for the copy key and hunk line
+
+---
+ ...warning_notice_tests__elevated_launch_warning_center.snap | 2 +-
+ ...ne_picker__tests__statusline_discovery_warning_in_f2.snap | 2 +-
+ .../codex_tui__app__warnings_tests__warnings_page.snap       | 2 +-
+ ...rketplace_upgrade_tests__marketplace_upgrade_warning.snap | 5 ++---
+ ...twidget__tests__app_server__sqlite_log_write_warning.snap | 2 +-
+ ...get__tests__app_server__startup_config_warning_panel.snap | 4 ++--
+ ...patch_approval_tests__patch_approval_expanded_inline.snap | 3 +--
+ 7 files changed, 9 insertions(+), 11 deletions(-)
+
+diff --git a/codex-rs/tui/src/app/snapshots/codex_tui__app__owned_transcript__warning_notice_tests__elevated_launch_warning_center.snap b/codex-rs/tui/src/app/snapshots/codex_tui__app__owned_transcript__warning_notice_tests__elevated_launch_warning_center.snap
+index ffa8e3f..bfdcfdc 100644
+--- a/codex-rs/tui/src/app/snapshots/codex_tui__app__owned_transcript__warning_notice_tests__elevated_launch_warning_center.snap
++++ b/codex-rs/tui/src/app/snapshots/codex_tui__app__owned_transcript__warning_notice_tests__elevated_launch_warning_center.snap
+@@ -25,4 +25,4 @@ expression: screen(&tui)
+ 
+ 
+ 
+-  k keep & next · esc dismiss & close · ⌃o copy
++  k keep & next · esc dismiss & close · ⌥c copy
+diff --git a/codex-rs/tui/src/app/snapshots/codex_tui__app__statusline_picker__tests__statusline_discovery_warning_in_f2.snap b/codex-rs/tui/src/app/snapshots/codex_tui__app__statusline_picker__tests__statusline_discovery_warning_in_f2.snap
+index 6d837fc..7b7603f 100644
+--- a/codex-rs/tui/src/app/snapshots/codex_tui__app__statusline_picker__tests__statusline_discovery_warning_in_f2.snap
++++ b/codex-rs/tui/src/app/snapshots/codex_tui__app__statusline_picker__tests__statusline_discovery_warning_in_f2.snap
+@@ -13,4 +13,4 @@ expression: warning
+ 
+ 
+ 
+-  k keep & next · esc dismiss & close · ⌃o copy
++  k keep & next · esc dismiss & close · ⌥c copy
+diff --git a/codex-rs/tui/src/app/snapshots/codex_tui__app__warnings_tests__warnings_page.snap b/codex-rs/tui/src/app/snapshots/codex_tui__app__warnings_tests__warnings_page.snap
+index 1dc2533..2a9ffaa 100644
+--- a/codex-rs/tui/src/app/snapshots/codex_tui__app__warnings_tests__warnings_page.snap
++++ b/codex-rs/tui/src/app/snapshots/codex_tui__app__warnings_tests__warnings_page.snap
+@@ -25,4 +25,4 @@ Earlier transcript row 21
+ 
+ 
+ 
+-  k keep & next · esc dismiss & close · ⌃o copy
++  k keep & next · esc dismiss & close · ⌥c copy
+diff --git a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__marketplace_upgrade_tests__marketplace_upgrade_warning.snap b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__marketplace_upgrade_tests__marketplace_upgrade_warning.snap
+index a903d11..f0af81a 100644
+--- a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__marketplace_upgrade_tests__marketplace_upgrade_warning.snap
++++ b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__marketplace_upgrade_tests__marketplace_upgrade_warning.snap
+@@ -1,6 +1,5 @@
+ ---
+ source: tui/src/app/tests/marketplace_upgrade_tests.rs
+-assertion_line: 103
+ expression: "normalize_snapshot_paths(format!(\"Warning notice:\\n{notice}\\n\\nFirst warning details:\\n{first_details}\\n\\nSecond warning details:\\n{second_details}\"))"
+ ---
+ Warning notice:
+@@ -37,7 +36,7 @@ First warning details:
+ 
+ 
+ 
+-  k keep & next · esc dismiss & close · ⌃o copy · ←/→ warning
++  k keep & next · esc dismiss & close · ⌥c copy · ←/→ warning
+ 
+ Second warning details:
+ 
+@@ -55,4 +54,4 @@ Second warning details:
+ 
+ 
+ 
+-  k keep & next · esc dismiss & close · ⌃o copy · ←/→ warning
++  k keep & next · esc dismiss & close · ⌥c copy · ←/→ warning
+diff --git a/codex-rs/tui/src/chatwidget/tests/snapshots/codex_tui__chatwidget__tests__app_server__sqlite_log_write_warning.snap b/codex-rs/tui/src/chatwidget/tests/snapshots/codex_tui__chatwidget__tests__app_server__sqlite_log_write_warning.snap
+index 20643a2..973b07a 100644
+--- a/codex-rs/tui/src/chatwidget/tests/snapshots/codex_tui__chatwidget__tests__app_server__sqlite_log_write_warning.snap
++++ b/codex-rs/tui/src/chatwidget/tests/snapshots/codex_tui__chatwidget__tests__app_server__sqlite_log_write_warning.snap
+@@ -13,4 +13,4 @@ expression: "super::helpers::render_bottom_popup(&chat, 80)"
+ 
+ 
+ 
+-  k keep & next · esc dismiss & close · ⌃o copy
++  k keep & next · esc dismiss & close · ⌥c copy
+diff --git a/codex-rs/tui/src/chatwidget/tests/snapshots/codex_tui__chatwidget__tests__app_server__startup_config_warning_panel.snap b/codex-rs/tui/src/chatwidget/tests/snapshots/codex_tui__chatwidget__tests__app_server__startup_config_warning_panel.snap
+index de93e70..c5141b3 100644
+--- a/codex-rs/tui/src/chatwidget/tests/snapshots/codex_tui__chatwidget__tests__app_server__startup_config_warning_panel.snap
++++ b/codex-rs/tui/src/chatwidget/tests/snapshots/codex_tui__chatwidget__tests__app_server__startup_config_warning_panel.snap
+@@ -14,7 +14,7 @@ local daemon: false
+ 
+ 
+ 
+-  k keep & next · esc dismiss & close · ⌃o copy · ←/→ warning
++  k keep & next · esc dismiss & close · ⌥c copy · ←/→ warning
+ 
+ local daemon: true
+   Warnings · 1 of 2 · Startup
+@@ -28,4 +28,4 @@ local daemon: true
+ 
+ 
+ 
+-  k keep & next · esc dismiss & close · ⌃o copy · ←/→ warning
++  k keep & next · esc dismiss & close · ⌥c copy · ←/→ warning
+diff --git a/codex-rs/tui/src/snapshots/codex_tui__app__tests__patch_approval_tests__patch_approval_expanded_inline.snap b/codex-rs/tui/src/snapshots/codex_tui__app__tests__patch_approval_tests__patch_approval_expanded_inline.snap
+index 1ea79eb..aacc6d7 100644
+--- a/codex-rs/tui/src/snapshots/codex_tui__app__tests__patch_approval_tests__patch_approval_expanded_inline.snap
++++ b/codex-rs/tui/src/snapshots/codex_tui__app__tests__patch_approval_tests__patch_approval_expanded_inline.snap
+@@ -1,9 +1,8 @@
+ ---
+ source: tui/src/app/tests/patch_approval_tests.rs
+-assertion_line: 208
+ expression: normalize_snapshot_paths(expanded)
+ ---
+-  └ a-added.txt (+4 -0)
++  └ a-added.txt (+4 -0)  · line 1
+ 
+   └ m-updated.txt (+1 -1)
+     1 -old
 -- 
 2.56.1
 
