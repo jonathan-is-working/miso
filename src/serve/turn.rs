@@ -296,7 +296,10 @@ impl Runner for ServeRunner<'_> {
             match ev {
                 Event::Result { final_text: Some(t), .. } if !seen_text => (self.send)(lock(self.tr).event(Event::Text(t.clone()))),
                 Event::Session(_) | Event::RateLimits(_) => {}
-                ev => (self.send)(lock(self.tr).event(ev.clone())),
+                ev => {
+                    (self.send)(lock(self.tr).event(ev.clone()));
+                    keep_children(self.sh, self.tr);
+                }
             }
             if let Event::RateLimits(w) = ev {
                 lock(&self.sh.usage).events.insert(spec.profile.agent as usize, w.clone());
@@ -441,6 +444,16 @@ impl Drop for RepoGuard<'_> {
     }
 }
 
+/// The subagents the translator just announced are kept on disk, so that their threads can be read.
+fn keep_children(sh: &Shared, tr: &Mutex<Translator>) {
+    let children = lock(tr).take_children();
+    for c in children {
+        if let Err(e) = super::subagent::save(&sh.state_dir, &c) {
+            debug_log(sh, &format!("cannot keep subagent {}: {e}", c.id));
+        }
+    }
+}
+
 pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &str, cwd: &Path, run: &Arc<exec::Running>, send: &Out<'_>) {
     let say = |text: &str| send(lock(tr).say(text, "commentary"));
     let finish = |status: &str, err: Option<&str>| send(lock(tr).finish(status, err));
@@ -527,7 +540,10 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
             Event::RateLimits(w) => {
                 lock(&sh.usage).events.insert(kind as usize, w.clone());
             }
-            ev => send(lock(tr).event(ev.clone())),
+            ev => {
+                send(lock(tr).event(ev.clone()));
+                keep_children(sh, tr);
+            }
         }
     });
     rec.finish(main.status == Status::Finished);

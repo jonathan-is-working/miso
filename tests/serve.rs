@@ -1162,3 +1162,88 @@ fn agy_write_edit_and_delete_steps_show_their_changes() {
         );
     }
 }
+
+#[test]
+fn a_subagent_is_a_thread_the_client_can_list_and_open_even_after_a_restart() {
+    let claude_home = std::env::temp_dir().join(format!("miso-serve-subthread-{}", std::process::id())).join("claude-home");
+    let mut f = fixture_with("subthread", &plain_config, &[("CLAUDE_CONFIG_DIR", claude_home.display().to_string())]);
+    // what Claude keeps of the subagent `ag1` of the fake's session
+    let sub = claude_home.join("projects/-proj/fake-serve-session/subagents");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude/subagent_transcript.jsonl"),
+        sub.join("agent-a1.jsonl"),
+    )
+    .unwrap();
+    std::fs::write(sub.join("agent-a1.meta.json"), r#"{"agentType":"Explore","description":"List the files","toolUseId":"ag1"}"#).unwrap();
+
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let notes = run_turn(&mut ws, &thread, "t1", "use agents please");
+    // the client is told of the child, and of the item that names it
+    let started: Vec<&Value> = notes.iter().filter(|n| n["method"] == "thread/started").map(|n| &n["params"]["thread"]).collect();
+    assert_eq!(started.len(), 2, "one per Agent call: {started:?}");
+    let child = started.iter().find(|t| t["agentRole"] == "Explore").expect("the Explore subagent")["id"].as_str().unwrap().to_string();
+    assert_eq!(started[0]["source"]["subAgent"]["thread_spawn"]["parent_thread_id"], thread.as_str());
+    let collab = notes
+        .iter()
+        .filter(|n| n["method"] == "item/completed" && n["params"]["item"]["type"] == "collabAgentToolCall")
+        .find(|n| n["params"]["item"]["receiverThreadIds"][0] == child.as_str())
+        .expect("collab item");
+    assert_eq!(collab["params"]["item"]["senderThreadId"], thread.as_str());
+
+    let check = |ws: &mut Ws, tag: &str| {
+        // /agents: the children of the open thread
+        let (r, _) = call(
+            ws,
+            &format!("l{tag}"),
+            "thread/list",
+            json!({"sourceKinds": ["subAgentThreadSpawn"], "ancestorThreadId": thread, "archived": false}),
+        );
+        let ids: Vec<&str> = r["result"]["data"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+        assert!(ids.contains(&child.as_str()) && ids.len() == 2, "{tag}: {r}");
+        let (r, _) = call(
+            ws,
+            &format!("a{tag}"),
+            "thread/list",
+            json!({"sourceKinds": ["subAgentThreadSpawn"], "ancestorThreadId": thread, "archived": true}),
+        );
+        assert_eq!(r["result"]["data"].as_array().unwrap().len(), 0);
+        // the ordinary list holds the conversation only
+        let (r, _) = call(ws, &format!("p{tag}"), "thread/list", json!({"limit": 10}));
+        let plain: Vec<&str> = r["result"]["data"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+        assert_eq!(plain, [thread.as_str()], "{tag}");
+        // opening it: the turns of its transcript
+        for (method, id) in [("thread/read", "rd"), ("thread/resume", "rs")] {
+            let (r, _) = call(ws, &format!("{id}{tag}"), method, json!({"threadId": child, "includeTurns": true}));
+            let th = &r["result"]["thread"];
+            assert_eq!(th["id"], child.as_str(), "{tag} {method}: {r}");
+            assert_eq!(th["canAcceptDirectInput"], false);
+            let items: Vec<&Value> = th["turns"][0]["items"].as_array().unwrap().iter().collect();
+            assert_eq!(items[0]["type"], "userMessage");
+            assert_eq!(items[0]["content"][0]["text"], "Count the files in /tmp/work");
+            assert!(
+                items.iter().any(|i| i["type"] == "commandExecution" && i["command"].as_str().unwrap().contains("find")),
+                "{tag}: {items:?}"
+            );
+            assert!(items.iter().any(|i| i["type"] == "agentMessage" && i["text"] == "There are 4 files."), "{tag}: {items:?}");
+        }
+        // read-only
+        let (r, _) = call(
+            ws,
+            &format!("t{tag}"),
+            "turn/start",
+            json!({"threadId": child, "input": [{"type": "text", "text": "hi", "text_elements": []}]}),
+        );
+        assert!(r["error"].is_object(), "{tag}: {r}");
+    };
+    check(&mut ws, "live");
+    // the conversation keeps the link to its subagents
+    let (r, _) = call(&mut ws, "hist", "thread/read", json!({"threadId": thread, "includeTurns": true}));
+    assert!(r["result"]["thread"]["turns"].to_string().contains(&child), "{r}");
+    drop(ws);
+    restart(&mut f);
+    let mut ws = client(&f);
+    handshake(&mut ws, &f.project);
+    check(&mut ws, "restart");
+}

@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::agents::{self, Agents};
+use super::subagent::{self, Child};
 use super::udiff;
 
 /// Output of a tool kept in an item, characters at most (the TUI folds it anyway).
@@ -96,6 +97,12 @@ pub struct Translator {
     ended: Option<(String, Option<String>)>,
     /// The subagents and review passes working now (drawn under the prompt bar).
     agents: Agents,
+    /// The Claude session of the turn (where its subagents' transcripts are kept).
+    session: Option<String>,
+    /// Whether an `Agent` call becomes a thread of its own (not when a subagent's transcript is read back).
+    spawns: bool,
+    /// The subagents spawned and not yet handed to the caller (see [`Translator::take_children`]).
+    children: Vec<Child>,
 }
 
 fn now_secs() -> u64 {
@@ -149,7 +156,21 @@ impl Translator {
             last_item: None,
             ended: None,
             agents: Agents::default(),
+            session: None,
+            spawns: true,
+            children: vec![],
         }
+    }
+
+    /// A translator for a transcript read back: its `Agent` calls stay plain commands.
+    pub fn standalone(mut self) -> Translator {
+        self.spawns = false;
+        self
+    }
+
+    /// The subagents spawned since the last call: the caller keeps their record on disk.
+    pub fn take_children(&mut self) -> Vec<Child> {
+        std::mem::take(&mut self.children)
     }
 
     fn ids(&self) -> Value {
@@ -295,7 +316,15 @@ impl Translator {
             }
             Event::ToolCall { id, title, input } => {
                 let mut out = self.close_message(None);
-                out.extend(self.tool_start(&id, &title, &input, None));
+                let spawns = self.spawns
+                    && !id.is_empty()
+                    && matches!(title.split(' ').next(), Some("Agent" | "Task"))
+                    && (input["prompt"].is_string() || input["subagent_type"].is_string());
+                if spawns {
+                    out.extend(self.spawn_start(&id, &input));
+                } else {
+                    out.extend(self.tool_start(&id, &title, &input, None));
+                }
                 out
             }
             Event::Tool(t) => {
@@ -330,6 +359,9 @@ impl Translator {
                 let launched = output.starts_with("Async agent launched");
                 let mut out =
                     if launched { vec![] } else { self.agents.end(&id, ok).map(|s| self.agents_note(s)).into_iter().collect::<Vec<_>>() };
+                if !launched {
+                    self.spawn_end(&id, ok, &output);
+                }
                 out.extend(self.tool_end(&id, ok, &output));
                 out
             }
@@ -340,7 +372,10 @@ impl Translator {
                 self.agents.progress(&id, activity.as_deref(), tokens_add, tokens).map(|s| self.agents_note(s)).into_iter().collect()
             }
             Event::Tick => self.agents.flush().map(|s| self.agents_note(s)).into_iter().collect(),
-            Event::SubagentEnd { id, ok } => self.agents.end(&id, ok).map(|s| self.agents_note(s)).into_iter().collect(),
+            Event::SubagentEnd { id, ok } => {
+                self.spawn_end(&id, ok, "");
+                self.agents.end(&id, ok).map(|s| self.agents_note(s)).into_iter().collect()
+            }
             Event::Plan(steps) => {
                 let plan: Vec<Value> = steps
                     .iter()
@@ -375,7 +410,11 @@ impl Translator {
             Event::Blocked(b) => self.say(&format!("✗ {b}"), "commentary"),
             Event::Denials(n) => self.say(&format!("✗ {n} permission request(s) denied (approvals are not forwarded)"), "commentary"),
             // consumed by the caller (session id, model) or irrelevant to the client
-            Event::Session(_) | Event::Model(_) | Event::RateLimits(_) | Event::Result { .. } => vec![],
+            Event::Session(id) => {
+                self.session = Some(id);
+                vec![]
+            }
+            Event::Model(_) | Event::RateLimits(_) | Event::Result { .. } => vec![],
         }
     }
 
@@ -396,6 +435,51 @@ impl Translator {
             "thread/tokenUsage/updated",
             self.with_ids(json!({"tokenUsage": {"total": usage(self.total), "last": usage(self.last), "modelContextWindow": self.window}})),
         )
+    }
+
+    /// An `Agent` call: the subagent is a thread of its own (announced with `thread/started`) and
+    /// the call a `collabAgentToolCall` item that names it, so the client can open it. The spawn
+    /// itself is done at once; how the subagent fares is told by `agentsStates` (see `spawn_end`).
+    fn spawn_start(&mut self, id: &str, input: &Value) -> Vec<Value> {
+        let text = |k: &str| input[k].as_str().unwrap_or("").to_string();
+        let child = Child {
+            id: subagent::child_uuid(id),
+            parent: self.thread_id.clone(),
+            tool_use_id: id.to_string(),
+            session: self.session.clone(),
+            cwd: self.cwd.display().to_string(),
+            description: crate::adapters::short(&text("description"), 120),
+            agent_type: Some(text("subagent_type")).filter(|t| !t.is_empty()).unwrap_or_else(|| "agent".into()),
+            prompt: cut(&text("prompt"), OUTPUT_MAX),
+            model: input["model"].as_str().map(String::from),
+            created: now_secs(),
+        };
+        let shown = if child.prompt.is_empty() { child.description.clone() } else { child.prompt.clone() };
+        let item = json!({
+            "type": "collabAgentToolCall", "id": format!("agent-{id}"), "tool": "spawnAgent", "status": "inProgress",
+            "senderThreadId": self.thread_id, "receiverThreadIds": [child.id], "prompt": shown, "model": child.model,
+            "reasoningEffort": null, "agentsStates": {},
+        });
+        let mut done = item.clone();
+        done["status"] = json!("completed");
+        done["agentsStates"] = json!({ child.id.clone(): {"status": "running", "message": null} });
+        self.done.push(done.clone());
+        let out = vec![
+            note("thread/started", json!({"thread": subagent::thread_value(&child, vec![])})),
+            note("item/started", self.with_ids(json!({"item": item}))),
+            note("item/completed", self.with_ids(json!({"item": done}))),
+        ];
+        self.children.push(child);
+        out
+    }
+
+    /// How the subagent ended, as the kept item tells it (the client drew the spawn long before).
+    fn spawn_end(&mut self, id: &str, ok: bool, output: &str) {
+        let item_id = format!("agent-{id}");
+        let Some(item) = self.done.iter_mut().find(|i| i["id"] == item_id.as_str()) else { return };
+        let Some(child) = item["receiverThreadIds"][0].as_str().map(String::from) else { return };
+        let msg = Some(output).filter(|o| !o.is_empty()).map(|o| cut(o, OUTPUT_MAX));
+        item["agentsStates"] = json!({ child: {"status": if ok { "completed" } else { "errored" }, "message": msg} });
     }
 
     fn tool_start(&mut self, id: &str, title: &str, input: &Value, early: Option<Vec<Change>>) -> Vec<Value> {
@@ -829,6 +913,70 @@ mod tests {
         t.event(Event::Text("escalated answer".into()));
         let v = t.finish("completed", None);
         assert_eq!(completed(&v)[0]["text"], "escalated answer");
+    }
+
+    fn spawn_call(id: &str) -> Event {
+        Event::ToolCall {
+            id: id.into(),
+            title: "Agent List the files".into(),
+            input: json!({"subagent_type": "Explore", "description": "List the files", "prompt": "list them all"}),
+        }
+    }
+
+    #[test]
+    fn an_agent_call_is_a_collab_item_naming_a_thread_of_a_subagent_of_the_current_thread() {
+        let mut t = Translator::new("parent-1", "turnturn-1", Path::new("/w"), Box::new(NoDiff));
+        t.event(Event::Session("sess-9".into()));
+        let out = t.event(spawn_call("toolu_A"));
+        let child = subagent::child_uuid("toolu_A");
+        assert_eq!(
+            out.iter().map(|n| n["method"].as_str().unwrap()).collect::<Vec<_>>(),
+            ["thread/started", "item/started", "item/completed"]
+        );
+        let item = &out[2]["params"]["item"];
+        assert_eq!(item["type"], "collabAgentToolCall");
+        assert_eq!(item["tool"], "spawnAgent");
+        assert_eq!(item["senderThreadId"], "parent-1");
+        assert_eq!(item["receiverThreadIds"], json!([child]));
+        assert_eq!(item["prompt"], "list them all");
+        assert_eq!(out[1]["params"]["item"]["status"], "inProgress");
+        // the thread the client confirms: a threadSpawn sub-agent whose parent is the current thread
+        let th = &out[0]["params"]["thread"];
+        assert_eq!(th["id"], child.as_str());
+        assert_eq!(th["source"]["subAgent"]["thread_spawn"]["parent_thread_id"], "parent-1");
+        assert_eq!(th["agentRole"], "Explore");
+        assert_eq!(th["canAcceptDirectInput"], false);
+        // what the caller keeps: where the transcript is
+        let kept = t.take_children();
+        assert_eq!((kept.len(), kept[0].session.as_deref(), kept[0].tool_use_id.as_str()), (1, Some("sess-9"), "toolu_A"));
+        assert!(t.take_children().is_empty());
+    }
+
+    #[test]
+    fn the_result_of_the_agent_call_completes_the_subagent_in_the_kept_item() {
+        let mut t = Translator::new("parent-1", "turnturn-2", Path::new("/w"), Box::new(NoDiff));
+        t.event(spawn_call("toolu_B"));
+        let out = t.event(Event::ToolResult { id: "toolu_B".into(), ok: true, output: "2 files".into() });
+        assert!(out.iter().all(|n| n["method"] != "item/started"), "no second row: {out:?}");
+        t.finish("completed", None);
+        let turn = t.history_turn();
+        let item = turn["items"].as_array().unwrap().iter().find(|i| i["type"] == "collabAgentToolCall").expect("kept in the history");
+        let state = &item["agentsStates"][subagent::child_uuid("toolu_B")];
+        assert_eq!((state["status"].as_str(), state["message"].as_str()), (Some("completed"), Some("2 files")));
+        // a failed call
+        let mut t = Translator::new("parent-1", "turnturn-3", Path::new("/w"), Box::new(NoDiff));
+        t.event(spawn_call("toolu_C"));
+        t.event(Event::ToolResult { id: "toolu_C".into(), ok: false, output: "boom".into() });
+        let item = t.history_turn()["items"][0].clone();
+        assert_eq!(item["agentsStates"][subagent::child_uuid("toolu_C")]["status"], "errored");
+    }
+
+    #[test]
+    fn a_standalone_translator_keeps_agent_calls_as_commands() {
+        let mut t = Translator::new("c", "turnturn-4", Path::new("/w"), Box::new(NoDiff)).standalone();
+        let out = t.event(spawn_call("toolu_D"));
+        assert_eq!(out[0]["params"]["item"]["type"], "commandExecution");
+        assert!(t.take_children().is_empty());
     }
 
     struct Stub;

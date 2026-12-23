@@ -12,6 +12,7 @@ pub mod exec;
 pub mod history;
 pub mod live;
 pub mod models;
+pub mod subagent;
 pub mod translate;
 pub mod turn;
 pub mod udiff;
@@ -645,6 +646,37 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
         }
         "thread/resume" | "thread/read" => {
             let id = thread_id()?;
+            // a subagent: its turns come from Claude's transcript, read-only
+            if let Some(c) = subagent::load(&sh.state_dir, &id) {
+                let turns = if method == "thread/resume" || p["includeTurns"] == true {
+                    let path = subagent::transcript(&c);
+                    subagent::turns(&c, path.as_deref())
+                } else {
+                    vec![]
+                };
+                let thread = subagent::thread_value(&c, turns);
+                return Ok(if method == "thread/read" {
+                    json!({"thread": thread, "readState": null})
+                } else {
+                    let stub = Thread::from_stored(history::Stored {
+                        id: id.clone(),
+                        cwd: c.cwd.clone(),
+                        name: None,
+                        model: c.model.clone(),
+                        created: c.created,
+                        updated: c.created,
+                        preview: String::new(),
+                        sessions: vec![],
+                        holder: None,
+                        last_profile: None,
+                        ctx_tokens: None,
+                        turns: vec![],
+                    });
+                    let mut r = thread_response(sh, &id, &stub, false);
+                    r["thread"] = thread;
+                    r
+                });
+            }
             let mut threads = lock(&sh.threads);
             if !threads.contains_key(&id) {
                 // a thread of an earlier run: back from disk, with its native sessions
@@ -762,6 +794,17 @@ fn persist(sh: &Shared, id: &str, t: &Thread) {
 
 /// `thread/list`: the kept threads, newest first, filtered by folder and search term.
 fn thread_list(sh: &Shared, p: &Value) -> Value {
+    // subagents are listed on request (`/agents` asks for the `threadSpawn` ones under the open thread)
+    let kinds: Vec<&str> = p["sourceKinds"].as_array().into_iter().flatten().filter_map(|k| k.as_str()).collect();
+    let sub = |k: &str| matches!(k, "subAgent" | "subAgentThreadSpawn");
+    let ancestor = p["ancestorThreadId"].as_str().or_else(|| p["parentThreadId"].as_str());
+    if kinds.iter().any(|k| sub(k)) || ancestor.is_some() {
+        let mut data: Vec<Value> = vec![];
+        if p["archived"] != true {
+            data = subagent::children(&sh.state_dir, ancestor).iter().map(|c| subagent::thread_value(c, vec![])).collect();
+        }
+        return json!({"data": data, "readStates": {}, "nextCursor": null, "backwardsCursor": null});
+    }
     let cwds: Vec<String> = match &p["cwd"] {
         Value::String(c) => vec![c.clone()],
         Value::Array(a) => a.iter().filter_map(|c| c.as_str().map(String::from)).collect(),
@@ -975,6 +1018,9 @@ pub fn title_of(prompt: &str) -> String {
 
 fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
     let id = p["threadId"].as_str().ok_or((INVALID_PARAMS, "threadId is required".to_string()))?.to_string();
+    if subagent::load(&sh.state_dir, &id).is_some() {
+        return Err((INVALID_PARAMS, "a subagent's conversation is read-only".into()));
+    }
     let input = p["input"].as_array().cloned().unwrap_or_default();
     let request = input_text(&input);
     let turn_id = new_id(sh);
