@@ -11,6 +11,7 @@ mod fusion_route;
 mod guard;
 mod headless;
 mod interactive;
+mod kdiff;
 mod limits;
 mod proc;
 mod quotas;
@@ -190,6 +191,14 @@ enum Cmd {
     Doctor,
     /// Look at a PDF, picture, markdown, CSV, source file or folder in the terminal (kitty graphics), or export PDF pages to PNG
     View(view::ViewArgs),
+    /// Side-by-side diff of the uncommitted changes in kitty (`kitten diff`); git's pager elsewhere
+    Diff {
+        /// Compare HEAD with the index instead of with the working tree
+        #[arg(long)]
+        staged: bool,
+        /// Only these files or folders
+        paths: Vec<PathBuf>,
+    },
     /// TUI dashboard (vim keys): claude/codex/agy quotas, usage per model, routing, history
     Dash {
         /// Do not query `claude -p /usage` or `agy -p /quota` (last known values only)
@@ -530,6 +539,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         Some(Cmd::View(args)) => view::run(args),
+        Some(Cmd::Diff { staged, paths }) => kdiff::run(staged, paths),
         Some(Cmd::Dash { no_live, once, all_time, width, height, view }) => {
             // works without a configuration (default CLI names, no unused profiles listed)
             let (profiles, cli_paths) = load_cfg().map(|c| (c.profiles, c.cli)).unwrap_or_default();

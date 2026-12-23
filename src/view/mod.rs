@@ -39,6 +39,11 @@ pub struct ViewArgs {
     pub width: Option<u32>,
 }
 
+pub use kitty::is_kitty;
+
+#[cfg(test)]
+pub use kind::tmp as tmp_dir;
+
 pub fn run(args: ViewArgs) -> Result<ExitCode, String> {
     let tools = pdf::Tools::default();
     if let Some(p) = &args.export_pages {
