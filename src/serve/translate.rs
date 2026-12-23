@@ -42,6 +42,7 @@ impl Differ for NoDiff {
 enum Open {
     Command { item: Value },
     File { item: Value, paths: Vec<String> },
+    Image { item: Value },
 }
 
 pub struct Translator {
@@ -314,6 +315,11 @@ impl Translator {
             if id.is_empty() { format!("exec-{}-{}", &self.turn_id[..self.turn_id.len().min(8)], self.seq) } else { format!("exec-{id}") };
         let paths = crate::guard::tool_paths(title, input);
         let ms = now_ms();
+        if let Some(path) = self.image_of(title, input) {
+            let item = json!({"type": "imageView", "id": item_id, "path": path});
+            self.tools.insert(id.to_string(), Open::Image { item: item.clone() });
+            return vec![note("item/started", self.with_ids(json!({"item": item})))];
+        }
         if paths.is_empty() {
             let (command, actions) = command_of(title, input);
             let item = json!({
@@ -331,6 +337,22 @@ impl Translator {
             self.tools.insert(id.to_string(), Open::File { item: item.clone(), paths: abs });
             vec![note("item/started", self.with_ids(json!({"item": item})))]
         }
+    }
+
+    /// The absolute path of an existing image a read/view tool call opens (the client previews it).
+    fn image_of(&self, title: &str, input: &Value) -> Option<String> {
+        let (name, rest) = title.split_once(' ').unwrap_or((title, ""));
+        if !matches!(name, "Read" | "read_file" | "view_file" | "view_image" | "view_image_file") {
+            return None;
+        }
+        let raw = input["file_path"].as_str().or_else(|| input["path"].as_str()).or_else(|| input["AbsolutePath"].as_str()).unwrap_or(rest);
+        let raw = raw.trim();
+        let ext = Path::new(raw).extension()?.to_string_lossy().to_lowercase();
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp") {
+            return None;
+        }
+        let abs = self.abs(raw);
+        Path::new(&abs).is_file().then_some(abs)
     }
 
     /// The `changes` of a file item at its start: the diff when it is known, else what the call's input says.
@@ -375,6 +397,10 @@ impl Translator {
                 item["exitCode"] = json!(if ok { 0 } else { 1 });
                 let started = item["startedAtMs"].as_u64().unwrap_or_else(now_ms);
                 item["durationMs"] = json!(now_ms().saturating_sub(started));
+                self.done.push(item.clone());
+                vec![note("item/completed", self.with_ids(json!({"item": item})))]
+            }
+            Open::Image { item } => {
                 self.done.push(item.clone());
                 vec![note("item/completed", self.with_ids(json!({"item": item})))]
             }
@@ -609,6 +635,32 @@ mod tests {
         let s = t.event(Event::ToolCall { id: "r".into(), title: "Read /w/src/a.rs".into(), input: json!({"file_path": "/w/src/a.rs"}) });
         let a = &s[0]["params"]["item"]["commandActions"][0];
         assert_eq!((a["type"].as_str(), a["name"].as_str(), a["path"].as_str()), (Some("read"), Some("a.rs"), Some("/w/src/a.rs")));
+    }
+
+    #[test]
+    fn reading_an_image_becomes_an_image_view() {
+        let dir = std::env::temp_dir().join(format!("miso-img-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Shot.PNG"), b"x").unwrap();
+        std::fs::write(dir.join("a.rs"), b"x").unwrap();
+        let mut t = Translator::new("th", "tu", &dir, Box::new(NoDiff));
+        let abs = dir.join("Shot.PNG").display().to_string();
+        let s = t.event(Event::ToolCall { id: "i".into(), title: format!("Read {abs}"), input: json!({"file_path": abs}) });
+        let it = &s[0]["params"]["item"];
+        assert_eq!((it["type"].as_str(), it["path"].as_str()), (Some("imageView"), Some(abs.as_str())));
+        assert!(s[0]["params"]["startedAtMs"].is_u64());
+        let e = t.event(Event::ToolResult { id: "i".into(), ok: true, output: String::new() });
+        assert_eq!(e[0]["method"], "item/completed");
+        assert!(e[0]["params"]["completedAtMs"].is_u64());
+        // relative path, resolved against the turn cwd; agy reports it in the title only
+        let s = t.event(Event::Tool("view_file Shot.PNG".into()));
+        assert_eq!(s[0]["params"]["item"]["path"].as_str(), Some(abs.as_str()));
+        // not an image, or a missing one: still a command
+        let s = t.event(Event::ToolCall { id: "r".into(), title: "Read a.rs".into(), input: json!({"file_path": "a.rs"}) });
+        assert_eq!(s[0]["params"]["item"]["type"], "commandExecution");
+        let s = t.event(Event::ToolCall { id: "m".into(), title: "Read gone.png".into(), input: json!({"file_path": "gone.png"}) });
+        assert_eq!(s[0]["params"]["item"]["type"], "commandExecution");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

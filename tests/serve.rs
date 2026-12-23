@@ -204,6 +204,32 @@ fn a_turn_streams_text_a_command_and_a_file_change() {
 }
 
 #[test]
+fn reading_an_image_shows_an_image_view() {
+    let f = fixture("image", None, None);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let (_, mut notes) = call(
+        &mut ws,
+        "turn",
+        "turn/start",
+        json!({"threadId": thread, "clientUserMessageId": "c1", "input": [{"type": "text", "text": "show image", "text_elements": []}]}),
+    );
+    notes.extend(until_completed(&mut ws));
+    let started =
+        notes.iter().find(|n| n["method"] == "item/started" && n["params"]["item"]["type"] == "imageView").expect("imageView started");
+    assert!(started["params"]["startedAtMs"].is_u64());
+    let path = started["params"]["item"]["path"].as_str().unwrap();
+    assert!(path.ends_with(".png") && Path::new(path).is_absolute(), "{path}");
+    let done =
+        notes.iter().find(|n| n["method"] == "item/completed" && n["params"]["item"]["type"] == "imageView").expect("imageView completed");
+    assert!(done["params"]["completedAtMs"].is_u64());
+    // and it is part of the history a resume shows
+    let (r, _) = call(&mut ws, "read", "thread/read", json!({"threadId": thread, "includeTurns": true}));
+    assert!(r.to_string().contains("\"imageView\""), "{r}");
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
 fn a_follow_up_resumes_the_native_session_and_the_title_helper_calls_no_agent() {
     let log = std::env::temp_dir().join(format!("miso-serve-argv-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
