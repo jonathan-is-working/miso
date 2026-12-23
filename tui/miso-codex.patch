@@ -1,7 +1,7 @@
 From e408532f0ad664d663abbc0648643b6fc2454fd4 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:24:20 +0100
-Subject: [PATCH 01/34] feat(tui): add Miso branding and a family model picker
+Subject: [PATCH 01/35] feat(tui): add Miso branding and a family model picker
 
 ---
  NOTICE                                      |   2 +
@@ -323,7 +323,7 @@ index bcda59d..3cea20a 100644
 From 348596f724ed00129dc7a098b1e96aa9d4211a32 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 09:51:25 +0100
-Subject: [PATCH 02/34] feat(tui): add /usage listing the quota left on every
+Subject: [PATCH 02/35] feat(tui): add /usage listing the quota left on every
  provider
 
 ---
@@ -729,7 +729,7 @@ index 5abfb9a..1bc087e 100644
 From e4a07f725f382e92d8f2b7ad7ca0b6da8210b654 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:28:19 +0100
-Subject: [PATCH 03/34] feat(tui): show viewed-image thumbnails inline when the
+Subject: [PATCH 03/35] feat(tui): show viewed-image thumbnails inline when the
  app server shares local files
 
 ---
@@ -823,7 +823,7 @@ index b108aeb..b11c6d8 100644
 From 6a1cf4b13d790829293f884dcc94c476b794cb01 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH 04/34] feat(tui): show the routed model, ~/ path and branch in
+Subject: [PATCH 04/35] feat(tui): show the routed model, ~/ path and branch in
  the status line
 
 ---
@@ -1304,7 +1304,7 @@ index 0000000..a67443c
 From 91f71a9db3218b457233dbe6dafb3481ff36f07c Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH 05/34] feat(tui): draw hex colour literals as colour chips
+Subject: [PATCH 05/35] feat(tui): draw hex colour literals as colour chips
 
 ---
  codex-rs/tui/src/hex_chips.rs       | 206 ++++++++++++++++++++++++++++
@@ -1561,7 +1561,7 @@ index 86ed758..5a70801 100644
 From 031ca9105abc44a54e18cbeefd023689a42584db Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:00:51 +0100
-Subject: [PATCH 06/34] feat(tui): open file diffs in full, foldable
+Subject: [PATCH 06/35] feat(tui): open file diffs in full, foldable
 
 ---
  codex-rs/tui/src/transcript_view/disclosure.rs | 3 +++
@@ -1616,7 +1616,7 @@ index b11c6d8..383fd16 100644
 From 6fdbd75612376a76542f747acfb96c16d941dd0c Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 07/34] feat(tui): show working subagents and review passes
+Subject: [PATCH 07/35] feat(tui): show working subagents and review passes
  under the prompt bar
 
 ---
@@ -2014,7 +2014,7 @@ index 0000000..8f5b97a
 From 8f27abdc4f1db54e108a5c0646de9585bd181f19 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 08/34] feat(tui): add /refresh-models to re-read the models of
+Subject: [PATCH 08/35] feat(tui): add /refresh-models to re-read the models of
  every CLI
 
 ---
@@ -2271,7 +2271,7 @@ index 1bc087e..3a85637 100644
 From 7277b88f73ab5d63296c585134312e2047f274b2 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 09/34] feat(tui): show the vim mode as a badge at the left of
+Subject: [PATCH 09/35] feat(tui): show the vim mode as a badge at the left of
  the status line
 
 ---
@@ -2539,7 +2539,7 @@ index 0000000..9977b24
 From 5dca87dc8ef72ef6dbea81ceb103898446aa9909 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:25:56 +0100
-Subject: [PATCH 10/34] feat(tui): default to GitHub Dark or Light when the
+Subject: [PATCH 10/35] feat(tui): default to GitHub Dark or Light when the
  themes are installed
 
 ---
@@ -2572,7 +2572,7 @@ index 463cee7..0885dc2 100644
 From af55b00c4cad236d9c61b5a84c562f4e902d305b Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:25:56 +0100
-Subject: [PATCH 11/34] feat(tui): colour the vim badge from the active theme
+Subject: [PATCH 11/35] feat(tui): colour the vim badge from the active theme
 
 ---
  codex-rs/tui/src/miso_vim.rs | 36 ++++++++++++++++++++++++++++++++++++
@@ -2642,7 +2642,7 @@ index 9977b24..80e8b71 100644
 From 86d1108a0f07b9746b1d2147f95d8b4b21644ee9 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:37:47 +0100
-Subject: [PATCH 12/34] feat(tui): pin a file diff's header while its body
+Subject: [PATCH 12/35] feat(tui): pin a file diff's header while its body
  scrolls
 
 ---
@@ -2783,7 +2783,7 @@ index 0000000..95cc423
 From 21b95d7efe6cb50422981423f9eb94bcbfb3ba50 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:50:38 +0100
-Subject: [PATCH 13/34] test(tui): refresh snapshots for the Miso branding and
+Subject: [PATCH 13/35] test(tui): refresh snapshots for the Miso branding and
  pickers
 
 ---
@@ -6812,7 +6812,7 @@ index c57faf1..5ff5965 100644
 From 20ef0e1b41e7053288d05f752dbfdb34683f9fae Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:39:02 +0100
-Subject: [PATCH 14/34] fix(tui): start the searchable model list on the
+Subject: [PATCH 14/35] fix(tui): start the searchable model list on the
  current model
 
 ---
@@ -6990,7 +6990,7 @@ index ed44aa9..0000000
 From 53a083102ded4756038d3b3144377d4219bdc5c7 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:39:02 +0100
-Subject: [PATCH 15/34] test(tui): adapt the picker, patch approval and
+Subject: [PATCH 15/35] test(tui): adapt the picker, patch approval and
  snapshot tests to Miso
 
 ---
@@ -7618,7 +7618,7 @@ index 30b74bd..c54d4e8 100644
 From 537bbfce8986146b5d3a249183b34e02b867bf26 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:42:58 +0100
-Subject: [PATCH 16/34] test(tui): update the inline snapshots for the Miso
+Subject: [PATCH 16/35] test(tui): update the inline snapshots for the Miso
  branding
 
 ---
@@ -7725,7 +7725,7 @@ index d633f0f..5e87cb9 100644
 From 244bfb4e70cd781a0fdace7c60784276008d92a1 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:49 +0100
-Subject: [PATCH 17/34] feat(tui): link existing file paths with line numbers
+Subject: [PATCH 17/35] feat(tui): link existing file paths with line numbers
  through OSC 8
 
 ---
@@ -9025,7 +9025,7 @@ index d87ff78..b09ae8f 100644
 From 001a5b6cd83eab93998e411c588c6a40bbe81601 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:54 +0100
-Subject: [PATCH 18/34] feat(tui): notify through kitty OSC 99 with a Show
+Subject: [PATCH 18/35] feat(tui): notify through kitty OSC 99 with a Show
  action
 
 ---
@@ -9288,7 +9288,7 @@ index 577d328..479a4ad 100644
 From de0b652fc1f6b9fff02c731fca6ff3a16aa21f11 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:54 +0100
-Subject: [PATCH 19/34] feat(tui): add /open, /kdiff and a focusable agents
+Subject: [PATCH 19/35] feat(tui): add /open, /kdiff and a focusable agents
  panel for kitty overlays
 
 ---
@@ -9749,7 +9749,7 @@ index 3a85637..cebe017 100644
 From 10e3b43f6079d5334120548350d73e0d0489b2dd Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:48:14 +0100
-Subject: [PATCH 20/34] feat(tui): add OSC 133 prompt marks and curly failure
+Subject: [PATCH 20/35] feat(tui): add OSC 133 prompt marks and curly failure
  underlines
 
 ---
@@ -10259,7 +10259,7 @@ index 8d6f4b6..6db84e0 100644
 From 45ac38c4f736828acc6d3763eacf2c4d61154db8 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:03:45 +0100
-Subject: [PATCH 21/34] feat(tui): draw headings with kitty text sizing when
+Subject: [PATCH 21/35] feat(tui): draw headings with kitty text sizing when
  supported
 
 ---
@@ -10812,7 +10812,7 @@ index d8c4bb9..caf6017 100644
 From 872f576e3b399a0b51db1c5ed647c758be745d5a Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:03:45 +0100
-Subject: [PATCH 22/34] feat(tui): complete paths with Tab in /open
+Subject: [PATCH 22/35] feat(tui): complete paths with Tab in /open
 
 ---
  codex-rs/tui/src/bottom_pane/chat_composer.rs | 10 +++++++
@@ -10921,7 +10921,7 @@ index d7bd412..e0160c9 100644
 From 0044157855b25ee6fcb52c336f2e982d03fda129 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:32:59 +0100
-Subject: [PATCH 23/34] fix(tui): show /open paths relative to the thread cwd
+Subject: [PATCH 23/35] fix(tui): show /open paths relative to the thread cwd
 
 ---
  codex-rs/tui/src/insert_history.rs  | 14 ++++++++++++++
@@ -11021,7 +11021,7 @@ index e0160c9..cee24c7 100644
 From 95aa662866085cf57d7669efb79e6097e40a6050 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:34:03 +0100
-Subject: [PATCH 24/34] style(tui): format the kitty modules
+Subject: [PATCH 24/35] style(tui): format the kitty modules
 
 ---
  codex-rs/tui/src/miso_kitty/app.rs       |  17 ++-
@@ -11965,7 +11965,7 @@ index b47f165..3cfaf41 100644
 From 8b0c2e3b2d2dfa1243ca04c0c8e064d1a63c6dc4 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:58:15 +0100
-Subject: [PATCH 25/34] feat(tui): link paths in notice, diff header and tool
+Subject: [PATCH 25/35] feat(tui): link paths in notice, diff header and tool
  rows, even when wrapped
 
 ---
@@ -12157,7 +12157,7 @@ index 0b08779..4128c50 100644
 From 4ddb754ce0d4e43f59e08e57abdc16cc3d52e9d1 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:59:45 +0100
-Subject: [PATCH 26/34] feat(tui): underline review lead words in agent
+Subject: [PATCH 26/35] feat(tui): underline review lead words in agent
  messages
 
 ---
@@ -12273,7 +12273,7 @@ index d14e73b..484f311 100644
 From be2877f4dda8aa252909b989dea14f4366ec80b4 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:01:21 +0100
-Subject: [PATCH 27/34] feat(tui): show the current hunk's line next to the
+Subject: [PATCH 27/35] feat(tui): show the current hunk's line next to the
  pinned diff header
 
 ---
@@ -12373,7 +12373,7 @@ index 95cc423..16bba68 100644
 From 8e296e0d98b2caaeb1c3a67e94d649414a5c3e35 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:03:35 +0100
-Subject: [PATCH 28/34] fix(tui): keep typed keys and the kitty remote probe
+Subject: [PATCH 28/35] fix(tui): keep typed keys and the kitty remote probe
  off the startup path
 
 ---
@@ -12560,7 +12560,7 @@ index bd0abdf..aece30f 100644
 From 9b20c7851944090647a6290003303c72cb0ab4fc Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:05:10 +0100
-Subject: [PATCH 29/34] feat(tui): colour the agents panel and the route from
+Subject: [PATCH 29/35] feat(tui): colour the agents panel and the route from
  the active theme
 
 ---
@@ -12691,7 +12691,7 @@ index 80e8b71..5c7a3ce 100644
 From 050e1babb379490cbc662836e145ad544af25b64 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:15:54 +0100
-Subject: [PATCH 30/34] style(tui): drop an unneeded mut in the kitty remote
+Subject: [PATCH 30/35] style(tui): drop an unneeded mut in the kitty remote
  probe
 
 ---
@@ -12718,7 +12718,7 @@ index f1e28c1..75bc92f 100644
 From b72a01e2ea0236d4bc5de6590d58ca78274fa2c0 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:28:34 +0100
-Subject: [PATCH 31/34] feat(tui): link the file headers and hunks of the /diff
+Subject: [PATCH 31/35] feat(tui): link the file headers and hunks of the /diff
  view
 
 ---
@@ -13074,7 +13074,7 @@ index 7721f58..65eefe2 100644
 From 47fe0d979da489badf5079b4d663ca0de8353570 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:36:50 +0100
-Subject: [PATCH 32/34] test(tui): let the two cloud navigation tests share
+Subject: [PATCH 32/35] test(tui): let the two cloud navigation tests share
  their inline snapshots
 
 ---
@@ -13818,7 +13818,7 @@ index 0000000..8a5131e
 From 7a5b7b6f897a86d63df83dd52ccd0511ddd73963 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:44:13 +0100
-Subject: [PATCH 33/34] feat(tui): caption a viewed image with its name, path
+Subject: [PATCH 33/35] feat(tui): caption a viewed image with its name, path
  and size, linked to miso view
 
 ---
@@ -14341,7 +14341,7 @@ index d7280f6..514f477 100644
 From e98d362e89eb5598a0ae90db0cbbaf1d3974b42a Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:46:23 +0100
-Subject: [PATCH 34/34] test(tui): keep the kitty features off in unit tests
+Subject: [PATCH 34/35] test(tui): keep the kitty features off in unit tests
  whatever terminal they run in
 
 ---
@@ -14364,6 +14364,59 @@ index 17cbf69..acc8f19 100644
          enabled_from(
              var("MISO_KITTY").as_deref(),
              var("TERM").as_deref(),
+-- 
+2.56.1
+
+
+From 4cf4aa7b80310c8c3cd3c92621632aeb48138c9b Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 17:37:14 +0100
+Subject: [PATCH 35/35] feat(tui): say so when /kdiff falls back to /diff
+
+---
+ codex-rs/tui/src/miso_kitty/app.rs | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/codex-rs/tui/src/miso_kitty/app.rs b/codex-rs/tui/src/miso_kitty/app.rs
+index 66b766d..c132e54 100644
+--- a/codex-rs/tui/src/miso_kitty/app.rs
++++ b/codex-rs/tui/src/miso_kitty/app.rs
+@@ -35,6 +35,8 @@ pub(crate) fn spawn_open(arg: String, cwd: PathBuf, tx: AppEventSender) {
+     });
+ }
+ 
++const DIFF_FALLBACK_NOTICE: &str = "kitty overlay unavailable, showing /diff";
++
+ /// `/kdiff`: the overlay when remote control works, the stock `/diff` otherwise.
+ pub(crate) fn spawn_diff(
+     args: String,
+@@ -52,7 +54,12 @@ pub(crate) fn spawn_diff(
+         };
+         match open::kdiff(&args, &env) {
+             Some(event) => tx.send(AppEvent::MisoKittyEvent(event)),
+-            None => tx.send(AppEvent::OpenDiff { thread_id, cwd }),
++            None => {
++                tx.send(AppEvent::MisoKittyEvent(open::Event::Notice(
++                    DIFF_FALLBACK_NOTICE.into(),
++                )));
++                tx.send(AppEvent::OpenDiff { thread_id, cwd });
++            }
+         }
+     });
+ }
+@@ -110,3 +117,12 @@ pub(crate) fn spawn_attach(
+         tx.send(AppEvent::MisoKittyEvent(event));
+     });
+ }
++
++#[cfg(test)]
++mod tests {
++    #[test]
++    fn diff_fallback_notice_names_both_sides() {
++        assert!(super::DIFF_FALLBACK_NOTICE.contains("kitty overlay unavailable"));
++        assert!(super::DIFF_FALLBACK_NOTICE.contains("/diff"));
++    }
++}
 -- 
 2.56.1
 
