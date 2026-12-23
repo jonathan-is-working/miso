@@ -1145,6 +1145,7 @@ mod tests {
             selector_called: false,
             review_worth: false,
             class_rule: None,
+            continuity: None,
         };
         let p = plan_review(&cfg, &dir, Tier::High, "change the colour", &d, &start, &end, None).unwrap();
         assert_eq!(p.pattern, Pattern::Single);

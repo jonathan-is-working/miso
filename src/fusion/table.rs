@@ -49,6 +49,8 @@ struct RawTable {
     class_rule: Vec<RawClassRule>,
     #[serde(default)]
     pattern_rule: Vec<RawPatternRule>,
+    #[serde(default)]
+    continuity_rule: Vec<super::continuity::RawRule>,
 }
 
 #[derive(Deserialize)]
@@ -137,6 +139,8 @@ pub struct PatternRule {
 pub struct Table {
     pub class_rules: Vec<ClassRule>,
     pub pattern_rules: Vec<PatternRule>,
+    /// Keep or switch the agent holding the conversation (a table without any uses the embedded ones).
+    pub continuity_rules: Vec<super::continuity::Rule>,
 }
 
 impl Default for Table {
@@ -218,7 +222,7 @@ impl Table {
         if raw.version != VERSION {
             return Err(format!("version {} is not supported (this Miso reads version {VERSION})", raw.version));
         }
-        let mut t = Table { class_rules: vec![], pattern_rules: vec![] };
+        let mut t = Table { class_rules: vec![], pattern_rules: vec![], continuity_rules: vec![] };
         let mut seen = HashSet::new();
         for r in raw.class_rule {
             if !seen.insert(r.id.clone()) {
@@ -287,7 +291,30 @@ impl Table {
         if !last.is_catch_all() {
             return Err(format!("the last pattern_rule (\"{}\") must be a catch-all: no tiers and no when", last.id));
         }
+        let mut seen = HashSet::new();
+        for r in raw.continuity_rule {
+            let r = super::continuity::Rule::parse(r)?;
+            if !seen.insert(r.id.clone()) {
+                return Err(format!("duplicate continuity_rule id \"{}\"", r.id));
+            }
+            t.continuity_rules.push(r);
+        }
+        if t.continuity_rules.is_empty() {
+            // an older or minimal table: the shipped continuity rules apply
+            t.continuity_rules = Table::embedded().continuity_rules;
+        } else if !t.continuity_rules.last().is_some_and(|r| r.is_catch_all()) {
+            return Err(format!(
+                "the last continuity_rule (\"{}\") must be a catch-all: no when",
+                t.continuity_rules.last().map_or("", |r| r.id.as_str())
+            ));
+        }
         Ok(t)
+    }
+
+    /// Keep the agent holding the conversation or switch: the first rule that matches.
+    pub fn continuity(&self, c: &super::continuity::Ctx) -> super::continuity::Hit {
+        let r = self.continuity_rules.iter().find(|r| r.matches(c)).unwrap_or_else(|| self.continuity_rules.last().expect("a catch-all"));
+        r.hit()
     }
 
     /// The class a request needs at `tier`, and the id of the rule that said so. Eco is read as

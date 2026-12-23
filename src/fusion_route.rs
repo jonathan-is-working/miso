@@ -40,6 +40,7 @@ struct Run {
     calls: usize,
     prompt: String,
     review_worth: bool,
+    cont: Option<crate::fusion::continuity::Record>,
 }
 
 /// Route `prompt`; the stand-in selector answers `answer` (a profile id) and records its prompt.
@@ -79,6 +80,7 @@ fn run_learned(
         calls: calls.get(),
         prompt: seen.into_inner(),
         review_worth: d.review_worth,
+        cont: d.continuity,
     }
 }
 
@@ -165,7 +167,9 @@ fn eco_never_sets_review_worth_nor_adds_fusion_text() {
 
 #[test]
 fn the_sticky_agent_keeps_the_conversation_when_capable() {
-    let c = config();
+    // continuity off: the previous behaviour, the holder narrows the candidates
+    let mut c = config();
+    c.routing.continuity = "off".into();
     let r = run(
         &c,
         "change the colour of the button",
@@ -182,7 +186,8 @@ fn the_sticky_agent_keeps_the_conversation_when_capable() {
 
 #[test]
 fn the_agent_is_switched_with_its_cost_when_it_cannot_do_the_task() {
-    let c = config();
+    let mut c = config();
+    c.routing.continuity = "off".into();
     let input = Input { handoff_chars: Some(4200), holder_ctx: (Some(1000), Some(200_000)), ..Input::default() };
     let r = run(&c, "fix the auth middleware", Tier::Standard, Some((0.1, 0.1)), stick(&c, AgentKind::Codex, None), &input, "claude-top");
     assert_eq!(r.id, "claude-top");
@@ -320,4 +325,215 @@ fn eco_ignores_the_quota_aware_score() {
         run_learned(&c, "change the colour of the button", Tier::Eco, Some((0.1, 0.65)), None, &Input::default(), "claude-mid", Some(&l));
     let plain = run(&c, "change the colour of the button", Tier::Eco, Some((0.1, 0.65)), None, &Input::default(), "claude-mid");
     assert_eq!((eco.id, eco.notes), (plain.id, plain.notes));
+}
+
+// ───── continuity: keep the agent holding the conversation, or switch
+
+use crate::fusion::continuity::Outcome;
+
+fn rec(r: &Run) -> (Outcome, &str) {
+    let c = r.cont.as_ref().expect("a continuity record");
+    (c.outcome, c.rule.as_str())
+}
+
+fn with_router(router: bool, tokens: Option<u64>) -> Input {
+    Input { native_router: Some(router), holder_ctx: (tokens, None), ..Input::default() }
+}
+
+#[test]
+fn a_capable_holder_is_kept_without_a_selector_call() {
+    let c = config();
+    let r = run(
+        &c,
+        "change the colour of the button",
+        Tier::Standard,
+        Some((0.1, 0.1)),
+        stick(&c, AgentKind::Codex, None),
+        &with_router(true, None),
+        "claude-mid",
+    );
+    assert_eq!((r.id.as_str(), r.source.as_str(), r.calls), ("codex-mid", "Continue", 0));
+    assert_eq!(rec(&r), (Outcome::Keep, "keep-default"));
+    assert!(!r.cont.as_ref().unwrap().selector_saved, "one balanced codex profile: no selector call either way");
+    // two efforts of the holder's model: the selector would have been asked to pick one
+    let two = Config::parse(
+        "reference = \"m\"\n[[profile]]\nid = \"m\"\nagent = \"codex\"\nclass = \"balanced\"\neffort = \"medium\"\n\
+         [[profile]]\nid = \"h\"\nagent = \"codex\"\nclass = \"balanced\"\neffort = \"high\"\n\
+         [[profile]]\nid = \"c\"\nagent = \"claude\"\nclass = \"balanced\"\n",
+    )
+    .unwrap();
+    let r = run(
+        &two,
+        "change the colour of the button",
+        Tier::Standard,
+        Some((0.1, 0.1)),
+        stick(&two, AgentKind::Codex, None),
+        &with_router(true, None),
+        "c",
+    );
+    assert_eq!((r.id.as_str(), r.calls), ("m", 0));
+    assert!(r.cont.as_ref().unwrap().selector_saved);
+    assert!(has(&r, "continuity: keep codex (rule keep-default)"), "{:?}", r.notes);
+}
+
+#[test]
+fn a_downgrade_never_switches_and_keeps_the_last_profile() {
+    let c = config();
+    let input = Input { holder_profile: Some("claude-top".into()), ..with_router(true, None) };
+    let r =
+        run(&c, "what does this function do?", Tier::Standard, Some((0.1, 0.1)), stick(&c, AgentKind::Claude, None), &input, "codex-low");
+    assert_eq!((r.id.as_str(), r.source.as_str(), r.calls), ("claude-top", "Continue", 0));
+    assert_eq!(rec(&r), (Outcome::Keep, "keep-downgrade"));
+}
+
+#[test]
+fn a_holder_below_the_required_class_is_switched_at_high_risk() {
+    let c = config();
+    let r = run(
+        &c,
+        "fix the auth middleware",
+        Tier::Standard,
+        Some((0.1, 0.1)),
+        stick(&c, AgentKind::Codex, None),
+        &with_router(true, Some(500_000)),
+        "claude-top",
+    );
+    assert_eq!((r.id.as_str(), r.calls), ("claude-top", 0));
+    assert_eq!(rec(&r), (Outcome::SwitchCapability, "switch-capability-risk"));
+    assert_eq!(r.cont.as_ref().unwrap().switch_cost_tokens, Some(500_000));
+}
+
+#[test]
+fn the_cost_guard_keeps_a_big_conversation_that_can_delegate() {
+    let c = config();
+    // max needs a frontier class for anything; the holder is codex (balanced at best)
+    let big = |router| with_router(router, Some(100_000));
+    let r = run(&c, "rename the button label", Tier::Max, Some((0.1, 0.1)), stick(&c, AgentKind::Codex, None), &big(true), "claude-top");
+    assert_eq!((r.id.as_str(), r.source.as_str(), r.calls), ("codex-mid", "Continue", 0));
+    assert_eq!(rec(&r), (Outcome::Keep, "keep-cost-guard"));
+    // no native router: it cannot delegate, the switch goes ahead
+    let r = run(&c, "rename the button label", Tier::Max, Some((0.1, 0.1)), stick(&c, AgentKind::Codex, None), &big(false), "claude-top");
+    assert_eq!((r.id.as_str(), r.calls), ("claude-top", 0));
+    assert_eq!(rec(&r), (Outcome::SwitchCapability, "switch-capability"));
+    // a small conversation is cheap to leave
+    let r = run(
+        &c,
+        "rename the button label",
+        Tier::Max,
+        Some((0.1, 0.1)),
+        stick(&c, AgentKind::Codex, None),
+        &with_router(true, Some(1_000)),
+        "claude-top",
+    );
+    assert_eq!(rec(&r), (Outcome::SwitchCapability, "switch-capability"));
+}
+
+#[test]
+fn a_holder_under_the_minimum_quota_is_left() {
+    let c = config();
+    // codex has 10 % left: above the exclusion threshold, under switch_min_quota_pct (15)
+    let r = run(
+        &c,
+        "change the colour of the button",
+        Tier::Standard,
+        Some((0.1, 0.9)),
+        stick(&c, AgentKind::Codex, None),
+        &with_router(true, None),
+        "claude-mid",
+    );
+    assert_eq!(r.id, "claude-mid");
+    assert_eq!(rec(&r), (Outcome::SwitchQuota, "switch-quota"));
+    assert!(has(&r, "left codex"), "{:?}", r.notes);
+    // the threshold is configurable
+    let mut c = config();
+    c.routing.switch_min_quota_pct = 5.0;
+    let r = run(
+        &c,
+        "change the colour of the button",
+        Tier::Standard,
+        Some((0.1, 0.9)),
+        stick(&c, AgentKind::Codex, None),
+        &with_router(true, None),
+        "claude-mid",
+    );
+    assert_eq!(rec(&r), (Outcome::Keep, "keep-default"));
+}
+
+#[test]
+fn a_holder_that_just_failed_is_left() {
+    let c = config();
+    let input = Input { exclude: vec![AgentKind::Codex], ..with_router(true, None) };
+    let r = run(
+        &c,
+        "change the colour of the button",
+        Tier::Standard,
+        Some((0.1, 0.1)),
+        stick(&c, AgentKind::Codex, None),
+        &input,
+        "claude-mid",
+    );
+    assert_eq!(r.id, "claude-mid");
+    assert_eq!(rec(&r), (Outcome::SwitchFailure, "switch-failure"));
+}
+
+#[test]
+fn nothing_better_elsewhere_keeps_the_holder() {
+    let c = Config::parse(
+        "reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"claude\"\nclass = \"balanced\"\n\
+         [[profile]]\nid = \"b\"\nagent = \"codex\"\nclass = \"balanced\"\n",
+    )
+    .unwrap();
+    let r = run(
+        &c,
+        "fix the auth middleware",
+        Tier::Standard,
+        Some((0.1, 0.1)),
+        stick(&c, AgentKind::Codex, None),
+        &with_router(false, None),
+        "a",
+    );
+    assert_eq!((r.id.as_str(), r.calls), ("b", 0));
+    assert_eq!(rec(&r), (Outcome::Keep, "keep-no-better"));
+}
+
+#[test]
+fn no_holder_no_continuity_and_eco_and_off_are_untouched() {
+    let c = config();
+    // the first message of a conversation routes as before
+    let first = run(&c, "change the colour of the button", Tier::Standard, Some((0.1, 0.1)), None, &with_router(true, None), "claude-mid");
+    assert!(first.cont.is_none() && first.calls == 1);
+    // eco never goes through continuity
+    let eco = run(
+        &c,
+        "change the colour of the button",
+        Tier::Eco,
+        Some((0.1, 0.1)),
+        stick(&c, AgentKind::Codex, None),
+        &with_router(true, None),
+        "codex-mid",
+    );
+    assert!(eco.cont.is_none());
+    let mut off = config();
+    off.routing.continuity = "off".into();
+    let r = run(
+        &off,
+        "change the colour of the button",
+        Tier::Standard,
+        Some((0.1, 0.1)),
+        stick(&off, AgentKind::Codex, None),
+        &with_router(true, None),
+        "codex-mid",
+    );
+    assert!(r.cont.is_none());
+}
+
+#[test]
+fn a_custom_table_without_continuity_rules_uses_the_shipped_ones() {
+    let t = crate::fusion::table::Table::parse(
+        "version = 1\n[[class_rule]]\nid = \"c\"\nclass = \"fast\"\n[[pattern_rule]]\nid = \"p\"\npattern = \"single\"\n",
+    )
+    .unwrap();
+    assert!(t.continuity_rules.iter().any(|r| r.id == "keep-default"));
+    let bad = crate::fusion::table::Table::parse("version = 1\n[[class_rule]]\nid = \"c\"\nclass = \"fast\"\n[[pattern_rule]]\nid = \"p\"\npattern = \"single\"\n[[continuity_rule]]\nid = \"x\"\nwhen = { quota_low = true }\noutcome = \"keep\"\n");
+    assert!(bad.unwrap_err().contains("catch-all"));
 }

@@ -368,6 +368,14 @@ pub struct RoutingConfig {
     /// A fusion decision table replacing the embedded one (else
     /// `~/.config/miso/fusion-table.toml` when it exists).
     pub table: String,
+    /// "on" | "off": for each message of a conversation, keep the agent holding it (it delegates
+    /// to its native subagents) unless a switch clearly wins. Off: the previous routing.
+    pub continuity: String,
+    /// Continuity: the holder is left when it has less than this share of quota left (0..100).
+    pub switch_min_quota_pct: f64,
+    /// Continuity: a conversation of at least this many tokens is costly to re-read, so a
+    /// capability switch needs a higher risk or a wider scope.
+    pub switch_cost_tokens: u64,
 }
 
 impl Default for RoutingConfig {
@@ -387,6 +395,9 @@ impl Default for RoutingConfig {
             high: TierLimits::default(),
             max: TierLimits::default(),
             table: String::new(),
+            continuity: "on".into(),
+            switch_min_quota_pct: 15.0,
+            switch_cost_tokens: 40_000,
         }
     }
 }
@@ -430,6 +441,15 @@ impl RoutingConfig {
         }
         if !matches!(self.catalog.as_str(), "augment" | "off") {
             return Err(format!("[routing] catalog \"{}\": expected augment | off", self.catalog));
+        }
+        if !matches!(self.continuity.as_str(), "on" | "off") {
+            return Err(format!("[routing] continuity \"{}\": expected on | off", self.continuity));
+        }
+        if !(0.0..=100.0).contains(&self.switch_min_quota_pct) {
+            return Err(format!("[routing] switch_min_quota_pct = {}: expected a percentage between 0 and 100", self.switch_min_quota_pct));
+        }
+        if self.switch_cost_tokens == 0 {
+            return Err("[routing] switch_cost_tokens: must be at least 1".into());
         }
         if !matches!(self.tier.as_str(), "standard" | "high" | "max") {
             return Err(format!("[routing] tier \"{}\": expected standard | high | max", self.tier));
@@ -949,6 +969,20 @@ enabled = false
         assert!(Config::parse(&format!("{SAMPLE}\n[routing.high]\nmax_passes = 0\n")).is_err());
         assert!(Config::parse(&format!("{SAMPLE}\n[routing.max]\nspeed = 3\n")).is_err());
         assert!(Config::parse(&format!("{SAMPLE}\n[routing.max]\ncritics = 3\nmax_passes = 5\n")).is_ok());
+    }
+
+    #[test]
+    fn continuity_is_on_by_default_and_validated() {
+        let c = Config::parse(SAMPLE).unwrap();
+        assert_eq!((c.routing.continuity.as_str(), c.routing.switch_min_quota_pct, c.routing.switch_cost_tokens), ("on", 15.0, 40_000));
+        assert!(Config::parse(&format!(
+            "{SAMPLE}\n[routing]\ncontinuity = \"off\"\nswitch_min_quota_pct = 30\nswitch_cost_tokens = 9000\n"
+        ))
+        .is_ok());
+        let e = Config::parse(&format!("{SAMPLE}\n[routing]\ncontinuity = \"maybe\"\n")).unwrap_err();
+        assert!(e.contains("continuity") && e.contains("on | off"), "{e}");
+        assert!(Config::parse(&format!("{SAMPLE}\n[routing]\nswitch_min_quota_pct = 150\n")).is_err());
+        assert!(Config::parse(&format!("{SAMPLE}\n[routing]\nswitch_cost_tokens = 0\n")).is_err());
     }
 
     #[test]

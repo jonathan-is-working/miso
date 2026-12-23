@@ -23,6 +23,7 @@ mod supervisor;
 mod theme;
 
 use clap::{Parser, Subcommand};
+use fusion::continuity::{self, Outcome, Record};
 use registry::{AgentKind, Config};
 use selector::{Decision, ManualChoice, Source};
 use sessions::{DecisionRecord, RunRecord, Status, Store};
@@ -807,23 +808,72 @@ fn route_fusion(
     }
     let fx = fusion_ctx(&cfg.table, prompt, tier, input);
     let quota_left = |p: &registry::Profile| limits::for_profile(p, quotas).map(|q| q.min_remaining);
+    // continuity: keep the agent holding the conversation, or switch (its rule says why)
+    let cont = prefer.filter(|_| cfg.routing.continuity == "on").map(|pr| {
+        let cx = continuity_ctx(cfg, candidates, &quota_left, pr, &fx, deps, input);
+        (pr.agent, cfg.table.continuity(&cx), cx)
+    });
     let holder = prefer.map(|pr| {
         let mine = candidates.iter().find(|p| p.agent == pr.agent);
         let left = mine.and_then(|p| quota_left(p));
-        let eligible = mine.is_some() && left.is_none_or(|l| l >= pr.min_left);
-        let left_note = (mine.is_some() && !eligible).then(|| {
-            format!(
+        let min_left = if cont.is_some() { cfg.routing.switch_min_quota_pct / 100.0 } else { pr.min_left };
+        let leaving = cont.as_ref().filter(|(_, h, _)| matches!(h.outcome, Outcome::SwitchFailure | Outcome::SwitchQuota));
+        let eligible = mine.is_some() && left.is_none_or(|l| l >= min_left) && leaving.is_none();
+        let left_note = (mine.is_some() && !eligible).then(|| match leaving {
+            Some((_, h, _)) if h.outcome == Outcome::SwitchFailure => {
+                format!("left {}: {}, another agent takes over with an excerpt", agent_label(pr.agent), h.reason)
+            }
+            _ => format!(
                 "left {}: under {:.0} % quota left ({:.0} %), another agent takes over with an excerpt",
-                if pr.agent == AgentKind::Antigravity { "agy".to_string() } else { pr.agent.to_string() },
-                pr.min_left * 100.0,
+                agent_label(pr.agent),
+                min_left * 100.0,
                 left.unwrap_or(0.0) * 100.0
-            )
+            ),
         });
         fusion::policy::Holder { agent: pr.agent, eligible, left_note }
     });
     notes.push(format!("signals: {}", fx.signals.line()));
     let n = fusion::policy::narrow_in(&cfg.table, candidates, &fx.signals, tier, cfg.avoid_below_pct / 100.0, &quota_left, holder.as_ref());
     notes.push(format!("required class: {} (rule {})", n.required, n.required_rule));
+    let tokens = input.holder_ctx.0;
+    if let Some((agent, hit, cx)) = cont.as_ref().filter(|(_, h, _)| h.outcome == Outcome::Keep) {
+        let mine: Vec<&registry::Profile> = candidates
+            .iter()
+            .copied()
+            .filter(|p| p.agent == *agent && (p.roles.is_empty() || p.roles.contains(&fusion::Role::Main)))
+            .collect();
+        if let Some(p) = keep_profile(cfg, &mine, n.required, input.holder_profile.as_deref(), cx.holder_capable) {
+            notes.push(format!("continuity: keep {} (rule {}): {}", agent_label(*agent), hit.rule, hit.reason));
+            if !cx.holder_capable {
+                notes.push(format!(
+                    "{} is below the required class {} and delegates to its native subagents",
+                    agent_label(*agent),
+                    n.required
+                ));
+            }
+            notes.extend(n.notes);
+            let saved = if cx.holder_capable { n.candidates.len() > 1 } else { candidates.len() > 1 };
+            let d = Decision {
+                profile: p.clone(),
+                source: Source::Continue,
+                reason: format!("{} [{}]", hit.reason, hit.rule),
+                selector_usage: None,
+                selector_called: false,
+                review_worth: false,
+                class_rule: Some(n.required_rule),
+                continuity: Some(Record {
+                    outcome: Outcome::Keep,
+                    rule: hit.rule.clone(),
+                    switch_cost_tokens: tokens,
+                    selector_saved: saved,
+                }),
+            };
+            return Ok((d, notes));
+        }
+    }
+    if let Some((agent, hit, _)) = &cont {
+        notes.push(format!("continuity: {} {} (rule {}): {}", hit.outcome, agent_label(*agent), hit.rule, hit.reason));
+    }
     notes.extend(n.notes);
     let (left, learn_notes) = match deps.learned {
         Some(l) => {
@@ -844,6 +894,12 @@ fn route_fusion(
     }
     let mut out = select(cfg, &left, prompt, summary, quotas, deps, &mut notes, announce, say, Some(&fx))?;
     out.0.class_rule = Some(n.required_rule);
+    if let Some((agent, hit, _)) = &cont {
+        // the selector may still land on the holder (everything else out): then nothing switched
+        let moved = out.0.profile.agent != *agent;
+        let (outcome, rule) = if moved { (hit.outcome, hit.rule.clone()) } else { (Outcome::Keep, "keep-only-option".to_string()) };
+        out.0.continuity = Some(Record { outcome, rule, switch_cost_tokens: tokens, selector_saved: false });
+    }
     if let Some(h) = &holder {
         if out.0.profile.agent != h.agent {
             let ctx = match input.holder_ctx {
@@ -860,6 +916,60 @@ fn route_fusion(
         }
     }
     Ok(out)
+}
+
+/// What the continuity rules look at: the holder, the task, the conversation.
+fn continuity_ctx(
+    cfg: &Config,
+    candidates: &[&registry::Profile],
+    quota_left: &dyn Fn(&registry::Profile) -> Option<f64>,
+    pr: &Prefer,
+    fx: &FusionCtx,
+    deps: &Deps,
+    input: &fusion::Input,
+) -> continuity::Ctx {
+    let h = pr.agent;
+    let mine: Vec<&registry::Profile> =
+        candidates.iter().copied().filter(|p| p.agent == h && (p.roles.is_empty() || p.roles.contains(&fusion::Role::Main))).collect();
+    let configured = cfg.profiles.iter().any(|p| p.agent == h && p.enabled);
+    let failed = !(deps.exe_ok)(h) || !configured || input.exclude.contains(&h) || deps.health.cooling(h, deps.now).is_some();
+    let left = mine.first().and_then(|p| quota_left(p));
+    let min = cfg.routing.switch_min_quota_pct / 100.0;
+    let quota_low = !failed && (mine.is_empty() || left.is_some_and(|l| l < min));
+    let last = input.holder_profile.as_deref().and_then(|id| candidates.iter().find(|p| p.id == id));
+    let capable = mine.iter().any(|p| p.class >= fx.required);
+    continuity::Ctx {
+        holder_failed: failed,
+        quota_low,
+        continuation: fx.signals.continuation,
+        holder_capable: capable,
+        overqualified: capable && last.is_some_and(|l| l.class > fx.required),
+        better_elsewhere: candidates.iter().any(|p| p.agent != h && p.class >= fx.required),
+        large: input.holder_ctx.0.is_some_and(|t| t >= cfg.routing.switch_cost_tokens),
+        native_router: input.native_router.unwrap_or_else(|| continuity::native_router(h)),
+        risk: fx.signals.risk,
+        scope: fx.signals.scope,
+    }
+}
+
+/// The configuration a kept holder answers with, without asking the selector: the one of its
+/// last message when it still does the job (never a downgrade), else the cheapest of the
+/// required class (the best it has when it falls short); ties go to the reference, then to a
+/// medium effort.
+fn keep_profile<'a>(
+    cfg: &Config,
+    mine: &[&'a registry::Profile],
+    required: fusion::Class,
+    last: Option<&str>,
+    capable: bool,
+) -> Option<&'a registry::Profile> {
+    let best = mine.iter().map(|p| p.class).max()?;
+    let pool: Vec<&registry::Profile> =
+        mine.iter().copied().filter(|p| if capable { p.class >= required } else { p.class == best }).collect();
+    if let Some(l) = last.and_then(|id| pool.iter().copied().find(|p| p.id == id)) {
+        return Some(l);
+    }
+    pool.into_iter().min_by_key(|p| (p.class, p.id != cfg.reference, p.effort.as_deref() != Some("medium")))
 }
 
 /// Enabled profiles whose CLI is installed (and allowed by the permission settings), with a
@@ -1072,6 +1182,7 @@ fn continuation(k: &registry::Profile) -> Decision {
         selector_called: false,
         review_worth: false,
         class_rule: None,
+        continuity: None,
     }
 }
 

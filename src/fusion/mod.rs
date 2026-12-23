@@ -1,5 +1,6 @@
 //! Fusion routing: modes, tiers and the shape of a turn. Pure types, no I/O.
 
+pub mod continuity;
 pub mod failover;
 pub mod failure;
 pub mod health;
@@ -150,6 +151,10 @@ pub struct Input {
     pub exclude: Vec<crate::registry::AgentKind>,
     /// What the local history taught (`routing.learn`); loaded by `decide_with` when absent.
     pub learned: Option<learn::Learned>,
+    /// Id of the configuration that answered the previous message of the conversation.
+    pub holder_profile: Option<String>,
+    /// Does the holder's CLI have the native router? None: look at the machine (cached).
+    pub native_router: Option<bool>,
 }
 
 /// How a turn is executed (used by the later passes of the plan).

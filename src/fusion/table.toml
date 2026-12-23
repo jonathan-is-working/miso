@@ -156,3 +156,62 @@ reason = "the selector found it worth a review; frontier main: critics read, the
 id = "small-change"
 pattern = "single"
 reason = "small change ({lines} line(s), {files} file(s)): no review"
+
+# ---- continuity: keep the agent holding the conversation (it delegates to its own cheap
+# native subagents) or switch. A switch loses its session and prompt cache and costs a selector
+# call, so keeping is the default. Fields of `when`: holder_failed, quota_low, continuation,
+# holder_capable, overqualified, better_elsewhere, large, native_router (booleans), risk, scope.
+# outcome: keep | switch_capability | switch_quota | switch_failure. Eco never goes through it.
+
+[[continuity_rule]]
+id = "switch-failure"
+when = { holder_failed = true }
+outcome = "switch_failure"
+reason = "the holder failed, is cooling down or is not installed"
+
+[[continuity_rule]]
+id = "switch-quota"
+when = { quota_low = true }
+outcome = "switch_quota"
+reason = "the holder is under the minimum quota"
+
+[[continuity_rule]]
+id = "keep-continuation"
+when = { continuation = true }
+outcome = "keep"
+reason = "a follow-up of the previous message: same agent"
+
+[[continuity_rule]]
+id = "keep-no-better"
+when = { holder_capable = false, better_elsewhere = false }
+outcome = "keep"
+reason = "no agent reaches the required class: the holder keeps it"
+
+[[continuity_rule]]
+id = "switch-capability-risk"
+when = { holder_capable = false, risk = "high" }
+outcome = "switch_capability"
+reason = "high risk and the holder is below the required class: whatever the conversation size"
+
+[[continuity_rule]]
+id = "keep-cost-guard"
+when = { holder_capable = false, large = true, native_router = true, risk = "low", scope = "small" }
+outcome = "keep"
+reason = "long conversation, small low-risk task: the holder delegates to its native subagents instead of a costly switch"
+
+[[continuity_rule]]
+id = "switch-capability"
+when = { holder_capable = false }
+outcome = "switch_capability"
+reason = "the task needs a class the holder cannot reach"
+
+[[continuity_rule]]
+id = "keep-downgrade"
+when = { overqualified = true }
+outcome = "keep"
+reason = "an easier task than the holder's class: it keeps going and delegates natively, no downgrade"
+
+[[continuity_rule]]
+id = "keep-default"
+outcome = "keep"
+reason = "the holder can do the task: keeping its session and cache"

@@ -62,6 +62,9 @@ pub struct Decision {
     /// The fusion table rule that set the class this turn required (fusion tiers only).
     #[serde(default)]
     pub class_rule: Option<String>,
+    /// The continuity step's outcome when a conversation had a holder (fusion tiers only).
+    #[serde(default)]
+    pub continuity: Option<crate::fusion::continuity::Record>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -170,6 +173,7 @@ pub fn resolve_manual(cfg: &Config, choice: &ManualChoice, exe_available: &dyn F
         selector_called: false,
         review_worth: false,
         class_rule: None,
+        continuity: None,
     })
 }
 
@@ -199,6 +203,7 @@ pub fn select_auto(
             selector_called: false,
             review_worth: false,
             class_rule: None,
+            continuity: None,
         });
     }
     if let Some(d) = resolve_local(cfg, admissible, request, quota_left) {
@@ -245,6 +250,7 @@ fn fallback_decision(cfg: &Config, admissible: &[&Profile], why: String, usage: 
             selector_called: false,
             review_worth: false,
             class_rule: None,
+            continuity: None,
         }),
         None => Err(format!("{why}; and the reference configuration \"{}\" is not admissible", cfg.reference)),
     }
@@ -274,6 +280,7 @@ fn ask(cfg: &Config, admissible: &[&Profile], llm: LlmFn, system: &str, user: &s
                 selector_called: true,
                 review_worth,
                 class_rule: None,
+                continuity: None,
             })
         }
         Err(why) => fallback(why, reply.usage),
@@ -289,6 +296,7 @@ fn local(profile: &Profile, source: Source, reason: String) -> Decision {
         selector_called: false,
         review_worth: false,
         class_rule: None,
+        continuity: None,
     }
 }
 
