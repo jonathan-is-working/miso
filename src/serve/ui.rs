@@ -166,11 +166,20 @@ fn status_line_text() -> String {
     format!("status_line = [{}]", STATUS_LINE.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(", "))
 }
 
-/// Writes the settings of the isolated home that the TUI reads itself (`collapse_turn_details`,
-/// `status_line`), keeping whatever the user already set there: a file that does not parse is
+/// The first line of a config file `miso ui` created.
+const WRITTEN_BY_MISO: &str = "# written by `miso ui`; yours to edit";
+
+/// Writes the settings of the isolated home that the TUI reads itself (`status_line`; the
+/// stock `collapse_turn_details` default, true, folds a turn's tool calls), keeping whatever the user already set there: a file that does not parse is
 /// left alone (with a warning) and missing keys are inserted as text, comments untouched.
 pub fn ensure_home_config(conf: &Path) {
     let mut text = std::fs::read_to_string(conf).unwrap_or_default();
+    // earlier versions wrote `collapse_turn_details = false` into a file they created: the stock
+    // folding of a turn's tool calls (a row per turn, details on demand) is what Miso uses now
+    if text.starts_with(WRITTEN_BY_MISO) && text.contains("\ncollapse_turn_details = false\n") {
+        text = text.replace("\ncollapse_turn_details = false\n", "\ncollapse_turn_details = true\n");
+        let _ = std::fs::write(conf, &text);
+    }
     if text.contains(OLD_STATUS_LINE) {
         text = text.replace(OLD_STATUS_LINE, &status_line_text());
         let _ = std::fs::write(conf, &text);
@@ -185,9 +194,6 @@ pub fn ensure_home_config(conf: &Path) {
     }
     let status = status_line_text();
     let mut missing: Vec<String> = vec![];
-    if tui.is_none_or(|t| !t.contains_key("collapse_turn_details")) {
-        missing.push("collapse_turn_details = false".into());
-    }
     if tui.is_none_or(|t| !t.contains_key("status_line")) {
         missing.push(status);
     }
@@ -195,8 +201,7 @@ pub fn ensure_home_config(conf: &Path) {
         return;
     }
     let new = if tui.is_none() {
-        let head =
-            if text.trim().is_empty() { "# written by `miso ui`; yours to edit\n".to_string() } else { format!("{}\n\n", text.trim_end()) };
+        let head = if text.trim().is_empty() { format!("{WRITTEN_BY_MISO}\n") } else { format!("{}\n\n", text.trim_end()) };
         format!("{head}[tui]\n{}\n", missing.join("\n"))
     } else {
         // a `[tui]` header line: the missing keys go right under it
@@ -318,6 +323,16 @@ mod tests {
         assert!(text.contains("# my notes") && text.contains("a = 1 # keep") && text.contains("# mine"), "{text}");
         let t: toml::Table = text.parse().unwrap();
         assert_eq!((t["tui"]["animations"].as_bool(), t["tui"]["status_line"].as_array().is_some()), (Some(false), true));
+        // the file an earlier version created folds nothing: it now uses the stock folding
+        std::fs::write(&conf, format!("{WRITTEN_BY_MISO}\n[tui]\ncollapse_turn_details = false\n")).unwrap();
+        ensure_home_config(&conf);
+        let t: toml::Table = std::fs::read_to_string(&conf).unwrap().parse().unwrap();
+        assert_eq!(t["tui"]["collapse_turn_details"].as_bool(), Some(true));
+        // a file the user wrote keeps what it says
+        std::fs::write(&conf, "[tui]\ncollapse_turn_details = false\n").unwrap();
+        ensure_home_config(&conf);
+        let t: toml::Table = std::fs::read_to_string(&conf).unwrap().parse().unwrap();
+        assert_eq!(t["tui"]["collapse_turn_details"].as_bool(), Some(false));
         // no [tui] at all: appended
         std::fs::write(&conf, "# hello\nx = 1\n").unwrap();
         ensure_home_config(&conf);
