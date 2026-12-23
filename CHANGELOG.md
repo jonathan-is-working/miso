@@ -50,6 +50,9 @@ All notable changes to Miso are listed here. The format follows
 
 ### Changed
 
+- **`miso view` goes further.** In a PDF, `/` searches the text of every page (`pdftotext -layout`, page by page) and `n`/`N` jump to the next or previous page with a match, the status bar reading `match 2/5 · page 7`. Markdown tables render as aligned tables with a rule under the header (the CSV renderer). An animated GIF plays in a loop through the kitty animation protocol (frames extracted by `magick -coalesce`, delays from `identify`); a single-frame or very long GIF keeps its first frame. `miso diff` keeps the old name of a renamed file on the left side so `kitten diff` pairs the two.
+- **`miso attach` marks a lost agent.** A running row carries the pid of its serving process and a heartbeat (refreshed every 2 s); when the process is gone or the heartbeat is older than 10 s the row shows `✗ lost (server gone)` instead of running forever.
+
 - **Breaking:** `miso` without a sub-command now runs the Codex UI (`miso ui`), and the former built-in chat is removed (about 18,700 lines), with its slash commands, key bindings, companion, themes, `/undo` and `/redo`, agent picker, per-conversation git worktree and desktop notifications. Conversations saved by the chat are no longer opened, and `miso sessions` now opens the Codex session picker. `miso --resume [id]` maps to `codex resume [--last | id]` (the ids are Codex's), `miso "<prompt>"` passes the prompt to Codex as the first message, `--agent` and `--worktree` are refused (pick the model in the Codex UI). The hidden `__approve` command is gone. In `[chat]` only `permissions`, `strict_permissions`, `sticky` and `sticky_min_pct` still apply; the other keys are accepted and ignored. The removed code stays in the git tag `archive/old-chat`. `miso embed`, `miso dash`, `miso run` and the other commands are unchanged.
 - Dropped the `unicode-width`, `pulldown-cmark` and `flate2` dependencies.
 - **Breaking:** the default routing is now `fusion` at tier `standard`, which routes by capability. For the previous quota-saving behaviour, set `routing.mode = "eco"` (or use `--eco`, or `/eco` in a session). `high` and `max` are opt-in and cost extra review passes.
@@ -64,6 +67,9 @@ All notable changes to Miso are listed here. The format follows
 - The chat module is split into focused files. No behaviour change.
 
 ### Fixed
+
+- **Codex rollouts of real sessions are read as they are written.** The attach reader now shows the results of code-mode calls (a list of `input_text` parts, header dropped), the command of an `exec` call instead of its script, and the role and nickname found under `source.subagent.thread_spawn`; the test fixture follows the real record shapes (sanitised, synthetic).
+- **A resumed thread keeps its continuity state.** The last profile and the context size of a served thread are stored with it, so after a restart the holder is still kept (a `kept` decision) instead of being routed as a first message.
 
 - The reviewed-turn tests no longer read the machine's quota readings: they could fail with "every judge candidate is out of quota".
 - `/undo` waits for the end snapshot, `/redo` keeps later edits, and `/undo` no longer reverts edits made after a resume.
