@@ -33,7 +33,9 @@ impl Adapter for Codex {
         if l.resume.is_some() {
             c.arg("resume");
         }
-        c.arg("--json");
+        // Miso picks the folder (and refuses `/`): codex's own "trusted git repository" gate would
+        // only stop a turn in a plain folder the user opened on purpose
+        c.args(["--json", "--skip-git-repo-check"]);
         if let Some(m) = &l.profile.model {
             c.args(["-m", m]);
         }
@@ -243,6 +245,9 @@ mod tests {
         };
         let c = Codex.command(&Launch { exe: "codex", profile: &p, prompt: "p", resume: Some("tid") });
         let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().to_string()).collect();
-        assert_eq!(args, ["exec", "resume", "--json", "-m", "m1", "-c", "model_reasoning_effort=\"high\"", "tid", "-"]);
+        assert_eq!(
+            args,
+            ["exec", "resume", "--json", "--skip-git-repo-check", "-m", "m1", "-c", "model_reasoning_effort=\"high\"", "tid", "-"]
+        );
     }
 }
