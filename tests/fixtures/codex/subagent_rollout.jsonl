@@ -1,0 +1,9 @@
+{"type":"session_meta","payload":{"id":"01a2a2df-8d86","agent_role":"fast_explorer","agent_nickname":"Ohm"}}
+{"type":"turn_context","payload":{"turn_id":"t","model":"gpt-6-luna"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"count the files"}]}}
+{"type":"response_item","payload":{"type":"reasoning","summary":[]}}
+{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"rg --files | wc -l\"}","call_id":"c1"}}
+{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"{\"output\":\"4\\n\",\"metadata\":{\"exit_code\":0}}"}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":16313}}}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"4 files."}]}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":17000}}}}

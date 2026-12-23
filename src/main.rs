@@ -1,5 +1,6 @@
 mod acp_client;
 mod adapters;
+mod attach;
 mod catalog;
 mod context;
 mod dashboard;
@@ -144,6 +145,23 @@ enum Cmd {
         /// Address to listen on (port 0: a free port, printed at start)
         #[arg(long, default_value = "ws://127.0.0.1:0", value_name = "ws://HOST:PORT")]
         listen: String,
+    },
+    /// Follow one agent of a served thread live, read-only: a subagent, a review pass or the main pass
+    Attach {
+        /// Thread id or a unique prefix (default: the newest thread of this folder)
+        #[arg(long, value_name = "ID")]
+        thread: Option<String>,
+        /// Print the thread's agents and leave
+        #[arg(long)]
+        list: bool,
+        /// With --list: JSON, one object per agent
+        #[arg(long, requires = "list")]
+        json: bool,
+        /// Leave 3 seconds after the agent ends (else stay open until q)
+        #[arg(long)]
+        exit_on_end: bool,
+        /// Agent id (as the agents panel shows it), `main`, or a number of --list; asks when omitted
+        agent: Option<String>,
     },
     /// The Codex TUI as Miso's front-end: serves in-process, then runs `codex --remote` (what bare `miso` does)
     Ui {
@@ -342,6 +360,9 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
                 None => vec!["resume".to_string(), "--last".to_string()],
             };
             serve::ui::run(load_cfg()?, cwd.clone(), &args)
+        }
+        Some(Cmd::Attach { thread, list, json, exit_on_end, agent }) => {
+            attach::run(attach::Args { thread, target: agent, list, json, exit_on_end }, &cwd, &sessions::default_dir().join("serve"))
         }
         Some(Cmd::Sessions) => serve::ui::run(load_cfg()?, cwd.clone(), &["resume".to_string()]),
         Some(Cmd::Serve { listen }) => {

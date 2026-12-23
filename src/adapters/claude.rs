@@ -270,7 +270,7 @@ fn result_text(c: &Value) -> String {
     }
 }
 
-fn tool_summary(b: &Value) -> String {
+pub fn tool_summary(b: &Value) -> String {
     let name = b["name"].as_str().unwrap_or("outil");
     let i = &b["input"];
     let arg = ["command", "file_path", "path", "pattern", "url", "description"].iter().find_map(|k| i[*k].as_str()).unwrap_or("");
