@@ -1346,6 +1346,20 @@ fn a_turn_with_a_background_subagent_is_not_over_at_the_first_result() {
 }
 
 #[test]
+fn a_silent_background_subagent_keeps_the_stdin_open_past_the_patience_for_messages() {
+    // the stdin closed early would let claude drop its background work after 10 minutes
+    let (f, pid, _) = live_fixture("steer-bg-long", &[("MISO_LIVE_PATIENCE_MS", "300".into()), ("FAKE_TOOL_SLEEP", "2.5".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start(&mut ws, &thread, "live:bg go");
+    let notes = until_completed(&mut ws);
+    let texts: Vec<String> =
+        completed_items(&notes).iter().filter(|i| i["type"] == "agentMessage").map(|i| i["text"].as_str().unwrap().to_string()).collect();
+    assert!(texts.iter().any(|t| t == "the subagent is done"), "stdin closed on a silent subagent: {texts:?}");
+    assert_agent_gone(&pid);
+}
+
+#[test]
 fn a_message_the_agent_never_takes_in_cannot_hang_the_turn() {
     let (f, pid, _) = live_fixture("steer-never", &[("MISO_LIVE_PATIENCE_MS", "400".into()), ("FAKE_TOOL_SLEEP", "1.0".into())]);
     let mut ws = client(&f);
@@ -1674,6 +1688,58 @@ fn a_steer_answered_late_is_delivered_once_and_never_queued() {
     notes.extend(until_completed(&mut ws));
     let users = user_texts(&completed_items(&notes));
     assert_eq!(users.iter().filter(|u| u.0 == "slow-1").count(), 1, "{users:?}");
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn codex_steers_echoed_late_and_in_another_order_are_each_found_and_none_is_called_lost() {
+    let (f, pid, _) = codex_live_fixture("codex-reorder", &[("FAKE_TOOL_SLEEP", "1.5".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:reorder live:tool go");
+    let mut notes = until(&mut ws, &is_command_start);
+    for (id, t) in [("r1", "one"), ("r2", "two"), ("r3", "three"), ("r4", "four")] {
+        notes.extend(steer(&mut ws, &thread, &turn, id, t).1);
+    }
+    notes.extend(until_completed(&mut ws));
+    let users = user_texts(&completed_items(&notes));
+    for (id, t) in [("r1", "one"), ("r2", "two"), ("r3", "three"), ("r4", "four")] {
+        assert!(users.contains(&(id.to_string(), t.to_string())), "{id} missing: {users:?}");
+    }
+    assert!(!commentary(&notes).iter().any(|c| c.contains("send it again")), "{:?}", commentary(&notes));
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn a_usage_reported_before_the_turn_is_known_is_not_the_turns() {
+    let (f, pid, _) = codex_live_fixture("codex-stale", &[("FAKE_TOOL_SLEEP", "0.5".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start(&mut ws, &thread, "live:stale live:tool go");
+    let notes = until_completed(&mut ws);
+    // the turn's own tokens: the thread's totals less what its earlier turns had used
+    let last = notes.iter().rev().find(|n| n["method"] == "thread/tokenUsage/updated").expect("a usage");
+    let t = &last["params"]["tokenUsage"]["total"];
+    assert_eq!((t["inputTokens"].as_u64(), t["outputTokens"].as_u64()), (Some(100), Some(20)), "{last}");
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn a_claude_command_message_is_found_by_its_id_whatever_claude_echoes() {
+    let (f, pid, _) = live_fixture("steer-command", &[("FAKE_TOOL_SLEEP", "1.5".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:tool go");
+    let mut notes = until(&mut ws, &is_command_start);
+    notes.extend(steer(&mut ws, &thread, &turn, "k1", "/deploy now").1);
+    notes.extend(steer(&mut ws, &thread, &turn, "k2", "plain").1);
+    let t0 = Instant::now();
+    notes.extend(until_completed(&mut ws));
+    assert!(t0.elapsed() < Duration::from_secs(10), "the turn waited for an echo it could not match");
+    let users = user_texts(&completed_items(&notes));
+    assert!(users.iter().any(|u| u.0 == "k1"), "{users:?}");
+    assert!(users.iter().any(|u| u.0 == "k2"), "{users:?}");
+    assert!(!commentary(&notes).iter().any(|c| c.contains("send it again")), "{:?}", commentary(&notes));
     assert_agent_gone(&pid);
 }
 

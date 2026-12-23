@@ -39,8 +39,10 @@ def text_of(line):
     return c if isinstance(c, str) else "".join(b.get("text", "") for b in c)
 
 
-def echo(t):
-    out({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": t}]}, "session_id": sid, "parent_tool_use_id": None, "uuid": "u-%d" % time.time_ns()})
+def echo(t, uuid=None):
+    # a message starting with "/" is a command: claude echoes it as a command tag, the uuid unchanged
+    shown = "<command-message>%s</command-message>" % t[1:].split()[0] if t.startswith("/") and uuid else t
+    out({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": shown}]}, "session_id": sid, "parent_tool_use_id": None, "uuid": uuid or "u-%d" % time.time_ns()})
 
 
 def assistant(blocks, parent=None):
@@ -67,14 +69,14 @@ def boundary():
         t = text_of(line)
         log("stdin: " + t)
         seen.append(t)
-        echo(t)
+        echo(t, json.loads(line).get("uuid"))
 
 
 if os.environ.get("FAKE_PID"):
     open(os.environ["FAKE_PID"], "w").write(str(os.getpid()))
 log("stdin: " + prompt)
 out({"type": "system", "subtype": "init", "session_id": sid, "model": "fake-model"})
-echo(prompt)
+echo(prompt, os.environ.get("FAKE_FIRST_UUID") or None)
 nap = float(os.environ.get("FAKE_TOOL_SLEEP", "1.5"))
 if "live:tool" in prompt:
     open("live.txt", "w").write("written by the main pass\n")  # a change for a review to read
@@ -103,7 +105,14 @@ elif "live:bg" in prompt:
     out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "ag1", "content": "Async agent launched"}]}, "parent_tool_use_id": None})
     assistant([{"type": "text", "text": "launched"}])
     result("launched")
-    time.sleep(nap)
+    # with the stdin closed claude drops its background work (after its ceiling) and exits
+    end = time.time() + nap
+    while time.time() < end:
+        try:
+            if q.get(timeout=0.05) is None:
+                os._exit(0)
+        except queue.Empty:
+            pass
     out({"type": "system", "subtype": "task_notification", "tool_use_id": "ag1", "status": "completed"})
     assistant([{"type": "text", "text": "the subagent is done"}])
     result("the subagent is done")

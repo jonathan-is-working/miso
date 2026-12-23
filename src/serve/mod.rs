@@ -282,6 +282,17 @@ fn connection(stream: TcpStream, sh: Arc<Shared>) {
     };
     let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(25)));
     let (tx, rx): (Sender<Value>, Receiver<Value>) = channel();
+    // the steers of this connection, answered one after the other (they wait for the agent) off
+    // this thread, so that events and an interrupt are not held back
+    let (steers, steer_rx) = channel::<(Value, Value)>();
+    {
+        let (sh, tx) = (sh.clone(), tx.clone());
+        std::thread::spawn(move || {
+            for (id, params) in steer_rx {
+                let _ = tx.send(rpc_reply(&id, dispatch(&sh, &tx, "turn/steer", &params)));
+            }
+        });
+    }
     loop {
         while let Ok(v) = rx.try_recv() {
             trace(&sh, "s2c", &v);
@@ -297,7 +308,7 @@ fn connection(stream: TcpStream, sh: Arc<Shared>) {
             Ok(Message::Text(t)) => {
                 if let Ok(v) = serde_json::from_str::<Value>(t.as_str()) {
                     trace(&sh, "c2s", &v);
-                    handle_message(&sh, &tx, v);
+                    handle_message(&sh, &tx, &steers, v);
                 }
             }
             Ok(Message::Close(_)) => return,
@@ -354,7 +365,7 @@ pub fn new_token() -> String {
     buf.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, v: Value) {
+fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, steers: &Sender<(Value, Value)>, v: Value) {
     let Some(method) = v["method"].as_str() else { return };
     // a notification (initialized...) has no id
     let Some(id) = v.get("id").cloned() else { return };
@@ -376,12 +387,7 @@ fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, v: Value) {
         return;
     }
     if method == "turn/steer" {
-        // a steer may wait for the agent's answer: the connection goes on meanwhile (events, interrupt)
-        let (sh, tx, params, method) = (sh.clone(), tx.clone(), v["params"].clone(), method.to_string());
-        std::thread::spawn(move || {
-            let reply = rpc_reply(&id, dispatch(&sh, &tx, &method, &params));
-            let _ = tx.send(reply);
-        });
+        let _ = steers.send((id, v["params"].clone()));
         return;
     }
     let reply = rpc_reply(&id, dispatch(sh, tx, method, &v["params"]));

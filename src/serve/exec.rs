@@ -31,6 +31,43 @@ pub enum NotLive {
     Agent,
 }
 
+/// A steer written to the agent and not yet echoed back.
+#[derive(Debug, Clone)]
+struct Pending {
+    input: SteerInput,
+    /// The text sent.
+    text: String,
+    /// Its own id: the `uuid` of the stdin line, the `clientUserMessageId` of the request. An echo
+    /// that carries it back is matched by it, whatever the agent made of the text.
+    id: String,
+    /// Sent, the server did not answer in time: it may or may not have been taken in.
+    unknown: bool,
+}
+
+/// A steer the agent stopped before taking in.
+#[derive(Debug, Clone)]
+pub struct Lost {
+    pub input: SteerInput,
+    /// Whether it may have been delivered after all (no answer, no echo).
+    pub unknown: bool,
+}
+
+/// A fresh id for a message (a UUID: claude requires one).
+fn message_id() -> String {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let n = N.fetch_add(1, Ordering::SeqCst);
+    let rnd = ((std::process::id() as u64) << 20) ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    format!(
+        "{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}",
+        ms >> 16,
+        ms & 0xffff,
+        (rnd >> 48) & 0xfff,
+        0x8000 | ((rnd >> 32) & 0x3fff),
+        rnd & 0xffff_ffff_ffff
+    )
+}
+
 /// The stdin of an agent that takes messages while it works.
 #[derive(Default)]
 struct Live {
@@ -41,9 +78,10 @@ struct Live {
     /// Messages written (the prompt counts) and messages the agent echoed back.
     sent: usize,
     acked: usize,
-    /// Steers written and not yet echoed, oldest first, with the text sent.
-    pending: std::collections::VecDeque<(SteerInput, String)>,
-    /// The prompt's echo was seen (the first echo that is no steer).
+    /// Steers written and not yet echoed, oldest first.
+    pending: std::collections::VecDeque<Pending>,
+    /// The id of the prompt's line, and whether its echo was seen.
+    prompt_id: String,
     prompt_seen: bool,
     /// A server that takes the message as a request and answers it (`codex app-server`).
     rpc: Option<crate::adapters::codex_app::SteerFn>,
@@ -83,6 +121,10 @@ impl Running {
         self.review.store(on, Ordering::SeqCst);
     }
 
+    fn live(&self) -> std::sync::MutexGuard<'_, Live> {
+        self.live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Sends the message to the agent now, if it takes messages while it works. The message is
     /// shown (as a userMessage item) when the agent echoes it back.
     pub fn steer(&self, input: SteerInput, text: &str) -> Result<(), NotLive> {
@@ -90,62 +132,73 @@ impl Running {
             return Err(NotLive::Review);
         }
         let (tx, rpc, kind) = {
-            let l = self.live.lock().unwrap_or_else(|e| e.into_inner());
+            let l = self.live();
             (l.tx.clone(), l.rpc.clone(), l.kind)
         };
+        let id = message_id();
+        let entry = Pending { input, text: text.to_string(), id: id.clone(), unknown: false };
         if let Some(rpc) = rpc {
             // the server answers: a message it refuses (the turn is ending) is the client's to queue
-            self.live.lock().unwrap_or_else(|e| e.into_inner()).pending.push_back((input, text.to_string()));
-            return match rpc(text) {
+            self.live().pending.push_back(entry);
+            return match rpc(text, &id) {
                 Ok(()) => Ok(()),
                 // sent, no answer yet: it may still be taken in, so it stays pending (its echo shows it)
-                Err(adapters::codex_app::SteerErr::Unknown) => Ok(()),
+                Err(adapters::codex_app::SteerErr::Unknown) => {
+                    if let Some(p) = self.live().pending.iter_mut().find(|p| p.id == id) {
+                        p.unknown = true;
+                    }
+                    Ok(())
+                }
+                // removed by its own id: an earlier one may have been refused meanwhile
                 Err(adapters::codex_app::SteerErr::Refused(_)) => {
-                    self.live.lock().unwrap_or_else(|e| e.into_inner()).pending.pop_back();
+                    self.live().pending.retain(|p| p.id != id);
                     Err(NotLive::Agent)
                 }
             };
         }
         let Some(tx) = tx else { return Err(NotLive::Agent) };
-        let line = adapters::for_agent(kind.unwrap_or(AgentKind::Claude)).input_line(text);
-        let mut l = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let line = adapters::for_agent(kind.unwrap_or(AgentKind::Claude)).input_line(text, &id);
+        let mut l = self.live();
         if tx.send(line).is_err() {
             return Err(NotLive::Agent);
         }
         l.sent += 1;
-        l.pending.push_back((input, text.to_string()));
+        l.pending.push_back(entry);
         Ok(())
     }
 
-    /// The agent echoed a message: the steer it answers, matched to the text that was sent (a
-    /// message the agent adds itself, a skill loading, is none). On a stream that echoes every
-    /// message of the stdin the first echo that is no steer is the prompt.
-    fn echoed(&self, text: &str) -> Option<SteerInput> {
-        let mut l = self.live.lock().unwrap_or_else(|e| e.into_inner());
-        let ours = l.pending.front().is_some_and(|(_, t)| t.trim() == text.trim());
-        if l.rpc.is_none() {
-            if ours {
-                l.acked += 1;
-            } else if !l.prompt_seen {
+    /// The agent echoed a message: the steer it answers. It is found by its id when the echo
+    /// carries one (a custom command comes back as a command tag, a `/path` message after the
+    /// others), else by its text among every pending steer. A message the agent adds itself, a
+    /// skill loading, is none. On a stream that echoes every message of the stdin the first echo
+    /// that is no steer is the prompt.
+    fn echoed(&self, text: &str, id: Option<&str>) -> Option<SteerInput> {
+        let mut l = self.live();
+        let by_id = id.and_then(|i| l.pending.iter().position(|p| p.id == i));
+        let pos = by_id.or_else(|| l.pending.iter().position(|p| p.text.trim() == text.trim()));
+        if l.rpc.is_none() && pos.is_none() {
+            let is_prompt = id.is_some_and(|i| i == l.prompt_id) || (id.is_none() && !l.prompt_seen);
+            if is_prompt && !l.prompt_seen {
                 l.prompt_seen = true;
                 l.acked += 1;
             }
+            return None;
         }
-        if ours {
-            l.pending.pop_front().map(|p| p.0)
-        } else {
-            None
+        let p = l.pending.remove(pos?)?;
+        if l.rpc.is_none() {
+            l.acked += 1;
         }
+        Some(p.input)
     }
 
     /// The steers written and not echoed by the time the agent stopped (an interrupt, a crash).
-    pub fn unanswered(&self) -> Vec<SteerInput> {
-        self.live.lock().unwrap_or_else(|e| e.into_inner()).pending.drain(..).map(|p| p.0).collect()
+    pub fn unanswered(&self) -> Vec<Lost> {
+        self.live().pending.drain(..).map(|p| Lost { input: p.input, unknown: p.unknown }).collect()
     }
 
     /// Closes the stdin when every message was answered; false when one is still unanswered.
     fn close_if_answered(&self) -> bool {
-        let mut l = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let mut l = self.live();
         if l.acked >= l.sent {
             l.tx = None;
             true
@@ -155,7 +208,7 @@ impl Running {
     }
 
     fn close_live(&self) {
-        let mut l = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let mut l = self.live();
         l.tx = None;
         l.rpc = None;
     }
@@ -189,12 +242,15 @@ pub struct RunEnd {
 pub const GRACE: Duration = Duration::from_secs(3);
 
 /// How long a live agent that reported its result while a message or a background subagent was
-/// unanswered is waited for before its stdin is closed anyway (the turn must never hang).
+/// unanswered is waited for, in silence, before its stdin is closed anyway. With the stdin closed
+/// claude stops its background work after 10 minutes (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`) and
+/// exits as if done, so a subagent is waited for much longer (the interrupt still ends it).
 fn live_patience(subagents: bool) -> Duration {
-    if let Some(ms) = std::env::var("MISO_LIVE_PATIENCE_MS").ok().and_then(|v| v.parse().ok()) {
+    let var = if subagents { "MISO_LIVE_BG_PATIENCE_MS" } else { "MISO_LIVE_PATIENCE_MS" };
+    if let Some(ms) = std::env::var(var).ok().and_then(|v| v.parse().ok()) {
         return Duration::from_millis(ms);
     }
-    Duration::from_secs(if subagents { 120 } else { 20 })
+    Duration::from_secs(if subagents { 30 * 60 } else { 20 })
 }
 
 /// The subagents started and not ended: a background one outlives the call that launched it.
@@ -271,7 +327,8 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
                 end.stderr_tail.push(format!("codex app-server unavailable ({e}): running codex exec"))
             }
         }
-        if run.interrupt.load(Ordering::SeqCst) {
+        // (a server that did start is stopped by the loop below, which also knows its pid)
+        if app.is_none() && run.interrupt.load(Ordering::SeqCst) {
             end.interrupted = true;
             return end;
         }
@@ -303,17 +360,18 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
     };
     run.add(child.id() as i32);
     if let Some(steer) = steer_rpc {
-        let mut l = run.live.lock().unwrap_or_else(|e| e.into_inner());
+        let mut l = run.live();
         *l = Live { rpc: Some(steer), kind: Some(launch.profile.agent), ..Live::default() };
     }
     if let Some(mut stdin) = child.stdin.take() {
         if live {
             // the stdin stays open: a writer thread sends the lines and closes it when the last sender goes
             let (wtx, wrx) = mpsc::channel::<String>();
-            let _ = wtx.send(adapter.input_line(launch.prompt));
+            let prompt_id = message_id();
+            let _ = wtx.send(adapter.input_line(launch.prompt, &prompt_id));
             {
-                let mut l = run.live.lock().unwrap_or_else(|e| e.into_inner());
-                *l = Live { tx: Some(wtx), sent: 1, kind: Some(launch.profile.agent), ..Live::default() };
+                let mut l = run.live();
+                *l = Live { tx: Some(wtx), sent: 1, kind: Some(launch.profile.agent), prompt_id, ..Live::default() };
             }
             std::thread::spawn(move || {
                 for line in wrx {
@@ -336,7 +394,7 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
         pipe(e, tx.clone(), true);
     }
     drop(tx);
-    let echoing = live || run.live.lock().unwrap_or_else(|e| e.into_inner()).rpc.is_some();
+    let echoing = live || run.live().rpc.is_some();
     let (mut interrupt_at, mut exited_at, mut status) = (None::<Instant>, None::<Instant>, None);
     // a result that came while a message or a background subagent was unanswered: when the stdin
     // is closed anyway if nothing more arrives
@@ -351,11 +409,11 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
                         open.see(&ev);
                     }
                     let ev = match ev {
-                        Event::UserText(t) if echoing => match run.echoed(&t) {
+                        Event::UserText { text, id } if echoing => match run.echoed(&text, id.as_deref()) {
                             Some(s) => Event::Steered { client_id: s.client_id, items: s.items },
                             None => continue,
                         },
-                        Event::UserText(_) => continue,
+                        Event::UserText { .. } => continue,
                         ev => ev,
                     };
                     if let Event::Result { ok, detail, .. } = &ev {
@@ -429,7 +487,8 @@ pub struct GitDiffer {
     mark: Option<String>,
     incr: String,
     /// Files a write tool already reported (`changes`): their change is no shell change.
-    reported: std::collections::HashSet<String>,
+    /// with the snapshot the report was made at.
+    reported: std::collections::HashMap<String, Option<String>>,
     /// Other repositories the turn works in (the thread's folder may be `~`), least recent first.
     watched: Vec<Watched>,
 }
@@ -493,8 +552,8 @@ impl GitDiffer {
 
     /// Looks at the tree again: what changed since the turn began, and since the shell changes
     /// were last read (that one is kept until they are). A tree that cannot be read leaves no stale diff.
-    fn refresh(&mut self) {
-        let Some(base) = &self.base else { return };
+    fn refresh(&mut self) -> bool {
+        let Some(base) = &self.base else { return false };
         match snapshot::take(&self.cwd) {
             Ok(now) => {
                 if let Ok((d, _)) = snapshot::diff(&self.cwd, base, &now) {
@@ -505,8 +564,12 @@ impl GitDiffer {
                     _ => String::new(),
                 };
                 self.prev = Some(now);
+                true
             }
-            Err(_) => self.incr.clear(),
+            Err(_) => {
+                self.incr.clear();
+                false
+            }
         }
     }
 }
@@ -543,7 +606,9 @@ impl translate::Differ for GitDiffer {
                 }
             })
             .collect();
-        self.reported.extend(out.iter().map(|c| c.path.clone()));
+        // remembered with the tree it was reported at: a later change of the same file is another matter
+        let at = self.prev.clone();
+        self.reported.extend(out.iter().map(|c| (c.path.clone(), at.clone())));
         out
     }
 
@@ -553,21 +618,38 @@ impl translate::Differ for GitDiffer {
     }
 
     fn shell_changes(&mut self) -> Vec<translate::Change> {
-        self.refresh();
-        let mut out = match snapshot::root(&self.cwd) {
-            Some(root) => git_changes(&root, &self.incr),
-            None => vec![],
+        // a tree that cannot be read now loses nothing: the mark stays where it was
+        let looked = self.refresh();
+        let root = snapshot::root(&self.cwd);
+        let mut out = match &root {
+            Some(root) if looked => git_changes(root, &self.incr),
+            _ => vec![],
         };
-        // read: the next reading starts from here
-        self.mark = self.prev.clone();
+        if looked {
+            // read: the next reading starts from here
+            self.mark = self.prev.clone();
+        }
         self.incr.clear();
         for w in &mut self.watched {
             let (_, incr) = w.refresh(true);
             out.extend(git_changes(&w.root, &incr));
         }
-        // a file a write tool reported is not reported again as the shell's
-        out.retain(|c| !self.reported.contains(&c.path) && !c.moved_to.as_ref().is_some_and(|m| self.reported.contains(m)));
-        self.reported.clear();
+        // a file a write tool reported is the shell's only for what changed after that report
+        let now = self.prev.clone();
+        let mut since: std::collections::HashMap<String, Vec<translate::Change>> = Default::default();
+        let reported = std::mem::take(&mut self.reported);
+        out = out
+            .into_iter()
+            .filter_map(|c| {
+                let hit = reported.get(&c.path).or_else(|| c.moved_to.as_ref().and_then(|m| reported.get(m)));
+                let Some(snap) = hit else { return Some(c) };
+                let (Some(snap), Some(root), Some(now)) = (snap, &root, &now) else { return None };
+                let changes = since
+                    .entry(snap.clone())
+                    .or_insert_with(|| snapshot::diff_renames(&self.cwd, snap, now).map(|d| git_changes(root, &d)).unwrap_or_default());
+                changes.iter().find(|n| n.path == c.path).cloned()
+            })
+            .collect();
         out
     }
 
@@ -717,7 +799,7 @@ mod tests {
 
     fn live(r: &Running) -> mpsc::Receiver<String> {
         let (tx, rx) = mpsc::channel();
-        *r.live.lock().unwrap() = Live { tx: Some(tx), sent: 1, kind: Some(AgentKind::Claude), ..Live::default() };
+        *r.live() = Live { tx: Some(tx), sent: 1, kind: Some(AgentKind::Claude), prompt_id: "prompt-id".into(), ..Live::default() };
         rx
     }
 
@@ -725,14 +807,14 @@ mod tests {
     fn a_steer_waits_for_its_echo_and_the_stdin_closes_only_when_all_are_answered() {
         let r = Running::default();
         let rx = live(&r);
-        assert!(r.echoed("the prompt").is_none(), "the first echo that is no steer is the prompt");
+        assert!(r.echoed("the prompt", None).is_none(), "the first echo that is no steer is the prompt");
         r.steer(input("a"), "one").unwrap();
         r.steer(input("b"), "two").unwrap();
         assert_eq!(rx.try_iter().count(), 2);
         assert!(!r.close_if_answered(), "two messages are not answered yet");
-        assert_eq!(r.echoed("one").unwrap().client_id.as_deref(), Some("a"));
+        assert_eq!(r.echoed("one", None).unwrap().client_id.as_deref(), Some("a"));
         assert!(!r.close_if_answered());
-        assert_eq!(r.echoed("two").unwrap().client_id.as_deref(), Some("b"));
+        assert_eq!(r.echoed("two", None).unwrap().client_id.as_deref(), Some("b"));
         assert!(r.close_if_answered());
         // closed: nothing reaches the agent any more
         assert_eq!(r.steer(input("c"), "late"), Err(NotLive::Agent));
@@ -742,11 +824,11 @@ mod tests {
     fn a_message_the_agent_adds_itself_is_not_the_echo_of_a_steer() {
         let r = Running::default();
         let _rx = live(&r);
-        assert!(r.echoed("the prompt").is_none());
+        assert!(r.echoed("the prompt", None).is_none());
         r.steer(input("a"), "go left").unwrap();
-        assert!(r.echoed("<skill loaded>").is_none(), "no steer matches it");
+        assert!(r.echoed("<skill loaded>", None).is_none(), "no steer matches it");
         assert!(!r.close_if_answered(), "the steer is still unanswered");
-        assert_eq!(r.echoed("go left").unwrap().client_id.as_deref(), Some("a"));
+        assert_eq!(r.echoed("go left", None).unwrap().client_id.as_deref(), Some("a"));
         assert!(r.close_if_answered());
     }
 
@@ -792,6 +874,102 @@ mod tests {
         let shell = d.shell_changes();
         assert_eq!(shell.iter().map(|c| c.path.rsplit('/').next().unwrap()).collect::<Vec<_>>(), ["sh.txt"], "{shell:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_shell_command_changing_a_file_a_tool_wrote_is_shown_by_what_it_changed() {
+        use translate::Differ;
+        let dir = repo("fmt");
+        let mut d = GitDiffer::start(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "a\n").unwrap();
+        let named = d.changes(&[dir.join("a.txt").display().to_string()]);
+        assert_eq!(named.len(), 1);
+        // a formatter rewrites it: the shell's change is the diff since the tool's write
+        std::fs::write(dir.join("a.txt"), "FORMATTED\n").unwrap();
+        let shell = d.shell_changes();
+        assert_eq!(shell.len(), 1, "{shell:?}");
+        assert!(shell[0].diff.contains("-a") && shell[0].diff.contains("+FORMATTED"), "{}", shell[0].diff);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tree_that_cannot_be_read_loses_no_change() {
+        use translate::Differ;
+        let dir = repo("failsnap");
+        let mut d = GitDiffer::start(&dir).unwrap();
+        std::fs::write(dir.join("b.txt"), "b\n").unwrap();
+        let _ = d.turn_diff();
+        std::fs::rename(dir.join(".git"), dir.join("../gone.git")).unwrap();
+        let during = d.shell_changes();
+        std::fs::rename(dir.join("../gone.git"), dir.join(".git")).unwrap();
+        assert!(during.is_empty());
+        let after = d.shell_changes();
+        assert_eq!(after.len(), 1, "b.txt after a failed look: {after:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn id_of_line(line: &str) -> String {
+        serde_json::from_str::<serde_json::Value>(line).unwrap()["uuid"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn an_echo_is_found_by_its_id_whatever_became_of_the_text_and_in_any_order() {
+        let r = Running::default();
+        let rx = live(&r);
+        r.steer(input("a"), "/review the diff").unwrap();
+        r.steer(input("b"), "second").unwrap();
+        r.steer(input("c"), "/deploy now").unwrap();
+        let ids: Vec<String> = rx.try_iter().map(|l| id_of_line(&l)).collect();
+        // claude echoes the plain message first, then the commands, one of them as a command tag
+        assert_eq!(r.echoed("second", Some(&ids[1])).unwrap().client_id.as_deref(), Some("b"));
+        assert_eq!(r.echoed("<command-message>deploy</command-message>", Some(&ids[2])).unwrap().client_id.as_deref(), Some("c"));
+        assert!(!r.close_if_answered(), "the first message is still unanswered");
+        assert_eq!(r.echoed("/review the diff", None).unwrap().client_id.as_deref(), Some("a"), "no id back: by text");
+        // the prompt's echo counts, by its id
+        assert!(r.echoed("the prompt", Some("prompt-id")).is_none());
+        assert!(r.close_if_answered());
+    }
+
+    #[test]
+    fn a_refused_steer_removes_itself_and_not_another() {
+        let r = std::sync::Arc::new(Running::default());
+        let f: adapters::codex_app::SteerFn = std::sync::Arc::new(|t: &str, _id: &str| {
+            if t == "big" {
+                std::thread::sleep(Duration::from_millis(200));
+                Err(adapters::codex_app::SteerErr::Refused("too large".into()))
+            } else {
+                Ok(())
+            }
+        });
+        r.live().rpc = Some(f);
+        let r2 = r.clone();
+        let h = std::thread::spawn(move || r2.steer(input("big"), "big"));
+        std::thread::sleep(Duration::from_millis(50));
+        r.steer(input("ok"), "ok").unwrap();
+        assert!(h.join().unwrap().is_err());
+        let left = r.unanswered();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].input.client_id.as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn a_steer_with_no_answer_is_reported_as_unknown_when_the_agent_stops() {
+        let r = Running::default();
+        r.live().rpc = Some(std::sync::Arc::new(|_: &str, _: &str| Err(adapters::codex_app::SteerErr::Unknown)));
+        r.steer(input("slow"), "x").unwrap();
+        assert!(r.unanswered()[0].unknown);
+    }
+
+    #[test]
+    fn a_codex_echo_is_found_among_all_the_pending_steers() {
+        let r = Running::default();
+        r.live().rpc = Some(std::sync::Arc::new(|_: &str, _: &str| Ok(())));
+        for (c, t) in [("a", "one"), ("b", "two"), ("c", "three")] {
+            r.steer(input(c), t).unwrap();
+        }
+        assert_eq!(r.echoed("three", None).unwrap().client_id.as_deref(), Some("c"));
+        assert_eq!(r.echoed("one", None).unwrap().client_id.as_deref(), Some("a"));
+        assert_eq!(r.unanswered().len(), 1);
     }
 
     #[test]

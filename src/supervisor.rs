@@ -282,7 +282,7 @@ pub fn execute(
                         Event::SubagentStart { .. }
                         | Event::SubagentProgress { .. }
                         | Event::SubagentEnd { .. }
-                        | Event::UserText(_)
+                        | Event::UserText { .. }
                         | Event::Steered { .. }
                         | Event::Tick => {}
                         Event::Denials(n) => {

@@ -49,18 +49,29 @@ pub fn wanted(l: &Launch) -> bool {
         && !api_key_only()
 }
 
-/// Every argument but the app-server flag is a `-c`/`--config` pair.
+/// The `-c` keys known to mean the same to `codex exec` and the app-server. Any other key may
+/// touch permissions, the sandbox, approvals or profiles (`default_permissions`, `profile`,
+/// `permissions.*`, `sandbox_workspace_write.*`...) in a way only `exec` is known to honour.
+const CARRIED_KEYS: &[&str] =
+    &["sandbox_mode", "approval_policy", "model_reasoning_effort", "model_reasoning_summary", "model_verbosity", "model", "service_tier"];
+
+/// Every argument but the app-server flag is a `-c`/`--config` pair of a carried key.
 fn only_config_args(extra: &[String]) -> bool {
+    let carried = |pair: &str| pair.split_once('=').is_some_and(|(k, _)| CARRIED_KEYS.contains(&k.trim()));
     let mut it = extra.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             APP_FLAG => {}
             "-c" | "--config" => {
-                if it.next().is_none() {
+                if !it.next().is_some_and(|p| carried(p)) {
                     return false;
                 }
             }
-            a if a.starts_with("--config=") => {}
+            a if a.starts_with("--config=") => {
+                if !carried(&a["--config=".len()..]) {
+                    return false;
+                }
+            }
             _ => return false,
         }
     }
@@ -105,8 +116,9 @@ pub enum StartErr {
     Failed(String),
 }
 
-/// Sends a message to the running turn (`turn/steer`) and waits for the server's answer.
-pub type SteerFn = Arc<dyn Fn(&str) -> Result<(), SteerErr> + Send + Sync>;
+/// Sends a message (text, then its own id, echoed as the `clientId` of the user message item) to
+/// the running turn (`turn/steer`) and waits for the server's answer.
+pub type SteerFn = Arc<dyn Fn(&str, &str) -> Result<(), SteerErr> + Send + Sync>;
 
 /// `-c key=value` pairs of the arguments.
 pub fn config_pairs(extra: &[String]) -> Vec<String> {
@@ -158,7 +170,7 @@ impl Link {
         Some(lock(&self.ids).clone()).filter(|(t, u)| !t.is_empty() && !u.is_empty())
     }
 
-    fn steer(&self, text: &str) -> Result<(), SteerErr> {
+    fn steer(&self, text: &str, client_id: &str) -> Result<(), SteerErr> {
         let (thread, turn) = self.ids().ok_or_else(|| SteerErr::Refused("the turn has not started".into()))?;
         if lock(&self.stdin).is_none() {
             return Err(SteerErr::Refused("the turn is ending".into()));
@@ -167,7 +179,8 @@ impl Link {
         let (tx, rx) = channel();
         lock(&self.waiters).insert(id, tx);
         self.write(&json!({"jsonrpc": "2.0", "id": id, "method": "turn/steer", "params": {
-            "threadId": thread, "expectedTurnId": turn, "input": [{"type": "text", "text": text, "text_elements": []}]}}));
+            "threadId": thread, "expectedTurnId": turn, "clientUserMessageId": client_id,
+            "input": [{"type": "text", "text": text, "text_elements": []}]}}));
         let r = match rx.recv_timeout(steer_wait()) {
             Ok(r) => r.map_err(SteerErr::Refused),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(SteerErr::Unknown),
@@ -233,7 +246,7 @@ pub fn start(
     match outcome {
         Some(Ok(())) => {
             let l = link.clone();
-            Ok((child, Arc::new(move |t: &str| l.steer(t))))
+            Ok((child, Arc::new(move |t: &str, id: &str| l.steer(t, id))))
         }
         other => {
             let stopped = interrupted.load(Ordering::SeqCst);
@@ -384,8 +397,18 @@ fn drive(link: Arc<Link>, stdout: std::process::ChildStdout, out: Box<dyn Fn(Str
         }
         let other_turn = |id: &Value| id.as_str().is_some_and(|t| !turn.is_empty() && t != turn);
         match method {
+            "turn/started" => {
+                // the turn's id also comes from here, whichever of the two arrives first
+                if let Some(t) = p["turn"]["id"].as_str() {
+                    let mut ids = lock(&link.ids);
+                    if ids.1.is_empty() {
+                        ids.1 = t.to_string();
+                    }
+                }
+            }
             "thread/tokenUsage/updated" => {
-                if other_turn(&p["turnId"]) {
+                // before the turn is known the usage may be the resumed thread's last turn
+                if turn.is_empty() || other_turn(&p["turnId"]) {
                     continue;
                 }
                 let u = &m["params"]["tokenUsage"];
@@ -452,7 +475,7 @@ pub fn parse(v: &Value) -> Vec<Event> {
             }
             Some("userMessage") => {
                 let text: Vec<&str> = it["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
-                ev.push(Event::UserText(text.join("\n")));
+                ev.push(Event::UserText { text: text.join("\n"), id: it["clientId"].as_str().map(String::from) });
             }
             Some("commandExecution") => {
                 let code = it["exitCode"].as_i64();
@@ -534,8 +557,18 @@ mod tests {
     #[test]
     fn only_config_pairs_may_go_through_the_app_server() {
         let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(only_config_args(&a(&["-c", "x=1", "--config=y=2", APP_FLAG])));
-        for bad in [&["--sandbox", "read-only"][..], &["--profile", "p"], &["--add-dir", "/x"], &["--disable", "f"], &["-c"]] {
+        assert!(only_config_args(&a(&["-c", "model_reasoning_effort=\"low\"", "--config=model=\"x\"", APP_FLAG])));
+        // a key not known to be carried identically goes to exec: permissions, profiles, sandbox details
+        for bad in [
+            &["--sandbox", "read-only"][..],
+            &["--profile", "p"],
+            &["--add-dir", "/x"],
+            &["--disable", "f"],
+            &["-c"],
+            &["-c", "default_permissions=\":read-only\""],
+            &["--config=profile=\"x\""],
+            &["-c", "sandbox_workspace_write.network_access=true"],
+        ] {
             assert!(!only_config_args(&a(bad)), "{bad:?}");
         }
     }
@@ -572,7 +605,7 @@ mod tests {
         assert_eq!(events(patch), vec![Event::Tool("files: a.txt (update)".into()), Event::Tool("files: b.txt (add)".into())]);
         assert!(events(&patch.replace("\"completed\"", "\"declined\"")).is_empty());
         let user = r#"{"method":"item/completed","params":{"item":{"type":"userMessage","id":"u","content":[{"type":"text","text":"go left","text_elements":[]}]}}}"#;
-        assert_eq!(events(user), vec![Event::UserText("go left".into())]);
+        assert_eq!(events(user), vec![Event::UserText { text: "go left".into(), id: None }]);
         let end = r#"{"method":"turn/completed","params":{"turn":{"id":"u","status":"completed","error":null}}}"#;
         assert_eq!(events(end), vec![Event::Result { ok: true, detail: None, final_text: None }]);
         let cut = r#"{"method":"turn/completed","params":{"turn":{"id":"u","status":"interrupted","error":null}}}"#;

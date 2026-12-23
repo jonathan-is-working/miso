@@ -450,8 +450,13 @@ fn report_unanswered(tr: &Mutex<Translator>, run: &exec::Running, send: &Out<'_>
         return;
     }
     for l in lost {
-        let text = super::input_text(&l.items);
-        send(lock(tr).say(&format!("✗ the agent stopped before it took in this message, send it again: {text}"), "commentary"));
+        let text = super::input_text(&l.input.items);
+        let line = if l.unknown {
+            format!("✗ the agent stopped while this message was being delivered: it may or may not have reached it, check before sending it again: {text}")
+        } else {
+            format!("✗ the agent stopped before it took in this message, send it again: {text}")
+        };
+        send(lock(tr).say(&line, "commentary"));
     }
 }
 

@@ -87,8 +87,12 @@ pub enum Event {
     /// Nothing arrived for a moment (serve only): lets a throttled update go out late.
     Tick,
     /// A message of the user the agent took in while it worked (a steer), echoed by the CLI once
-    /// it reached the conversation: the text of the message.
-    UserText(String),
+    /// it reached the conversation: its text and the id the message was sent with, when the CLI
+    /// gives it back.
+    UserText {
+        text: String,
+        id: Option<String>,
+    },
     /// A steer reached the conversation (serve only: made from [`Event::UserText`] with the
     /// message the client sent).
     Steered {
@@ -178,8 +182,8 @@ pub trait Adapter {
     fn live_input(&self, _l: &Launch) -> bool {
         false
     }
-    /// One message as the agent reads it on a live stdin (without the newline).
-    fn input_line(&self, text: &str) -> String {
+    /// One message as the agent reads it on a live stdin (without the newline), with its own id.
+    fn input_line(&self, text: &str, _id: &str) -> String {
         text.to_string()
     }
 }

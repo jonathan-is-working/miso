@@ -49,8 +49,10 @@ impl Adapter for Claude {
         l.profile.extra_args.iter().any(|a| a == super::CLAUDE_LIVE_FLAG)
     }
 
-    fn input_line(&self, text: &str) -> String {
-        serde_json::json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}}).to_string()
+    fn input_line(&self, text: &str, id: &str) -> String {
+        // the `uuid` comes back unchanged on the echo, whatever claude made of the text (a custom command)
+        serde_json::json!({"type": "user", "uuid": id, "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
+            .to_string()
     }
 
     fn prompt_on_stdin(&self) -> bool {
@@ -163,9 +165,9 @@ impl Adapter for Claude {
                 let blocks = v["message"]["content"].as_array();
                 if blocks.is_some_and(|b| !b.iter().any(|b| b["type"] == "tool_result") && b.iter().any(|b| b["type"] == "text")) {
                     let text: Vec<&str> = blocks.into_iter().flatten().filter_map(|b| b["text"].as_str()).collect();
-                    ev.push(Event::UserText(text.join("\n")));
+                    ev.push(Event::UserText { text: text.join("\n"), id: v["uuid"].as_str().map(String::from) });
                 } else if let Some(t) = v["message"]["content"].as_str() {
-                    ev.push(Event::UserText(t.to_string()));
+                    ev.push(Event::UserText { text: t.to_string(), id: v["uuid"].as_str().map(String::from) });
                 }
                 for b in v["message"]["content"].as_array().into_iter().flatten() {
                     if b["type"] == "tool_result" {
@@ -305,10 +307,10 @@ mod tests {
     #[test]
     fn an_echoed_user_message_is_text_and_a_tool_result_is_not() {
         let a = Claude;
-        let echo = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"go left"}]},"parent_tool_use_id":null}"#;
-        assert_eq!(a.parse_line(echo), vec![Event::UserText("go left".into())]);
+        let echo = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"go left"}]},"parent_tool_use_id":null,"uuid":"u-1"}"#;
+        assert_eq!(a.parse_line(echo), vec![Event::UserText { text: "go left".into(), id: Some("u-1".into()) }]);
         let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"x"}]}}"#;
-        assert!(!a.parse_line(result).iter().any(|e| matches!(e, Event::UserText(_))));
+        assert!(!a.parse_line(result).iter().any(|e| matches!(e, Event::UserText { .. })));
         // a subagent's own user messages never count
         let sub = r#"{"type":"user","parent_tool_use_id":"ag1","message":{"content":[{"type":"text","text":"p"}]}}"#;
         assert!(a.parse_line(sub).is_empty());
@@ -341,7 +343,10 @@ mod tests {
         p.extra_args.push(crate::adapters::CLAUDE_LIVE_FLAG.into());
         let (live, argv) = args(&p);
         assert!(live && argv.windows(2).any(|w| w == ["--input-format", "stream-json"]), "{argv:?}");
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&Claude.input_line("hi")).unwrap()["message"]["content"][0]["text"], "hi");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&Claude.input_line("hi", "i1")).unwrap()["message"]["content"][0]["text"],
+            "hi"
+        );
     }
 
     #[test]

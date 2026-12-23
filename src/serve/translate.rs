@@ -358,7 +358,7 @@ impl Translator {
             Event::SubagentProgress { id, activity, tokens_add, tokens } => {
                 self.agents.progress(&id, activity.as_deref(), tokens_add, tokens).map(|s| self.agents_note(s)).into_iter().collect()
             }
-            Event::UserText(_) => vec![],
+            Event::UserText { .. } => vec![],
             Event::Steered { client_id, items } => self.user_message(client_id.as_deref(), &items),
             Event::Tick => self.agents.flush().map(|s| self.agents_note(s)).into_iter().collect(),
             Event::SubagentEnd { id, ok } => self.agents.end(&id, ok).map(|s| self.agents_note(s)).into_iter().collect(),
