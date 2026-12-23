@@ -129,6 +129,11 @@ enum Cmd {
     },
     /// Pick a session to resume in the Codex UI (same as `miso ui -- resume`)
     Sessions,
+    /// Reopen a session in the Codex UI: without an id the most recent one of this folder
+    Resume {
+        /// Thread id (as printed when the UI exits)
+        id: Option<String>,
+    },
     /// Codex-compatible app-server backed by Miso's router (experimental): the stock Codex TUI
     /// connects with `codex --remote ws://127.0.0.1:PORT`
     Serve {
@@ -316,6 +321,13 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             acp_report(&st, &cfg, &cwd, true);
             println!("{}", st.dim(&format!("◆ CLI default · * default effort · listed {} · use: miso run --agent <a> --model <m> --effort <e>, or /model a/m/e in miso", sessions::fmt_ts(cat.fetched_at))));
             Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Resume { id }) => {
+            let args = match id {
+                Some(id) => vec!["resume".to_string(), id],
+                None => vec!["resume".to_string(), "--last".to_string()],
+            };
+            serve::ui::run(load_cfg()?, cwd.clone(), &args)
         }
         Some(Cmd::Sessions) => serve::ui::run(load_cfg()?, cwd.clone(), &["resume".to_string()]),
         Some(Cmd::Serve { listen }) => {
