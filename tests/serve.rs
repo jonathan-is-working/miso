@@ -1481,3 +1481,153 @@ fn real_claude_takes_a_message_sent_while_it_runs() {
     assert!(last["text"].as_str().unwrap().to_uppercase().contains("PINEAPPLE"), "the answer ignored the message: {last}");
     assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
 }
+
+// ---- codex through its app-server ----
+
+/// A server whose only agent is the fake app-server `codex-app`.
+fn codex_live_fixture(tag: &str, extra: &[(&str, String)]) -> (Fixture, PathBuf, PathBuf) {
+    let pid = std::env::temp_dir().join(format!("miso-codex-pid-{tag}-{}", std::process::id()));
+    let log = std::env::temp_dir().join(format!("miso-codex-log-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_file(&pid);
+    let _ = std::fs::remove_file(&log);
+    let cfg = |_: &Path| {
+        let exe = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/codex-app");
+        format!(
+            "reference = \"x\"\n[cli]\nclaude = \"/nonexistent/claude\"\ncodex = \"{}\"\nantigravity = \"/nonexistent/agy\"\n[chat]\npermissions = \"edits\"\n[[profile]]\nid = \"x\"\nagent = \"codex\"\nmodel = \"gpt-6-luna\"\neffort = \"low\"\n",
+            exe.display()
+        )
+    };
+    let mut envs = vec![("FAKE_PID", pid.display().to_string()), ("FAKE_LOG", log.display().to_string())];
+    envs.extend(extra.iter().cloned());
+    (fixture_with(tag, &cfg, &envs), pid, log)
+}
+
+#[test]
+fn a_message_sent_during_a_codex_command_is_forwarded_natively_and_shown_in_place() {
+    let (mut f, pid, log) = codex_live_fixture("codex-steer", &[("FAKE_TOOL_SLEEP", "1.5".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:tool go");
+    let mut notes = until(&mut ws, &is_command_start);
+    let (r, more) = steer(&mut ws, &thread, &turn, "c1", "use the other file");
+    assert_eq!(r["result"]["turnId"], turn.as_str(), "{r}");
+    notes.extend(more);
+    notes.extend(until_completed(&mut ws));
+    let items = completed_items(&notes);
+    let kinds: Vec<String> = items
+        .iter()
+        .map(|i| match i["type"].as_str().unwrap() {
+            "userMessage" => format!("user:{}", i["clientId"].as_str().unwrap_or("")),
+            t => t.to_string(),
+        })
+        .collect();
+    let pos = |k: &str| kinds.iter().position(|x| x == k).unwrap_or_else(|| panic!("{k} not in {kinds:?}"));
+    assert!(pos("commandExecution") > pos("user:") && pos("user:c1") < pos("agentMessage"), "{kinds:?}");
+    // the prompt is shown once, whatever the server echoes of it
+    assert_eq!(user_texts(&items).iter().filter(|u| u.1 == "live:tool go").count(), 1, "{kinds:?}");
+    assert!(items
+        .iter()
+        .any(|i| i["type"] == "agentMessage" && i["text"].as_str().is_some_and(|t| t.contains("done with: use the other file"))));
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed", "{}", notes.last().unwrap());
+    // the settings of `codex exec` carried over
+    let seen = std::fs::read_to_string(&log).unwrap();
+    assert!(seen.contains("steer: use the other file"), "{seen}");
+    assert!(seen.contains("-c sandbox_mode=\"workspace-write\""), "{seen}");
+    assert!(seen.contains("-c model_reasoning_effort=\"low\""), "{seen}");
+    assert!(
+        seen.contains("\"sandbox\": \"workspace-write\"")
+            && seen.contains("\"approvalPolicy\": \"never\"")
+            && seen.contains("\"model\": \"gpt-6-luna\""),
+        "{seen}"
+    );
+    assert!(seen.contains("turn/start effort=low"), "{seen}");
+    assert_agent_gone(&pid);
+    // it survives a restart
+    drop(ws);
+    restart(&mut f);
+    let mut ws = client(&f);
+    handshake(&mut ws, &f.project);
+    let (r, _) = call(&mut ws, "rd", "thread/read", json!({"threadId": thread, "includeTurns": true}));
+    let users = user_texts(r["result"]["thread"]["turns"][0]["items"].as_array().unwrap());
+    assert_eq!(users.iter().map(|u| u.1.as_str()).collect::<Vec<_>>(), ["live:tool go", "use the other file"], "{users:?}");
+    // the next turn resumes the same thread
+    run_turn(&mut ws, &thread, "t2", "live:plain again");
+    let seen = std::fs::read_to_string(&log).unwrap();
+    assert!(seen.contains("\"threadId\": \"fake-codex-thread\""), "the follow-up did not resume: {seen}");
+}
+
+#[test]
+fn a_codex_steer_the_server_refuses_is_queued_by_the_client() {
+    let (f, pid, _) = codex_live_fixture("codex-refused", &[("FAKE_TOOL_SLEEP", "1.5".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:tool live:wrong");
+    until(&mut ws, &is_command_start);
+    let (r, _) = steer(&mut ws, &thread, &turn, "c1", "too late");
+    assert!(r["error"]["message"].as_str().unwrap().contains("will be sent when the turn ends"), "{r}");
+    assert!(r["error"]["data"]["codexErrorInfo"]["activeTurnNotSteerable"].is_object(), "{r}");
+    let n = until_completed(&mut ws);
+    assert_eq!(n.last().unwrap()["params"]["turn"]["status"], "completed");
+    assert!(!user_texts(&completed_items(&n)).iter().any(|u| u.0 == "c1"));
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn interrupting_a_codex_turn_with_a_message_pending_stops_the_server() {
+    let (f, pid, _) = codex_live_fixture("codex-interrupt", &[]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:sleep go");
+    until(&mut ws, &is_command_start);
+    let (r, _) = steer(&mut ws, &thread, &turn, "p1", "queued");
+    assert!(r["result"].is_object(), "{r}");
+    let t0 = Instant::now();
+    send(&mut ws, json!({"id": "int", "method": "turn/interrupt", "params": {"threadId": thread, "turnId": turn}}));
+    let n = until_completed(&mut ws);
+    assert_eq!(n.last().unwrap()["params"]["turn"]["status"], "interrupted");
+    assert!(t0.elapsed() < Duration::from_secs(15));
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn codex_exec_runs_the_turn_when_the_app_server_cannot_start_or_answer() {
+    // the app-server never answers `initialize`; `codex exec` does the work
+    let mut f = single_agent_fixture("codex-fallback", "codex", "codex-silent");
+    f.envs.push(("MISO_APP_HANDSHAKE_MS".into(), "500".into()));
+    restart(&mut f);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let t0 = Instant::now();
+    let notes = run_turn(&mut ws, &thread, "t1", "replace the game");
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
+    assert!(all_changes(&notes, "item/started").iter().any(|c| c["path"].as_str().unwrap().ends_with("snake.py")), "exec did not run");
+    assert!(t0.elapsed() < Duration::from_secs(15));
+}
+
+/// With the real `codex` (one gpt-6-luna turn at low effort): a message sent while a command runs
+/// reaches the turn through the app-server and changes the answer. `cargo test --test serve -- --ignored real_codex`.
+#[test]
+#[ignore = "uses one real codex turn"]
+fn real_codex_takes_a_message_sent_while_it_runs() {
+    let cfg = |_: &Path| {
+        "reference = \"h\"\n[cli]\nclaude = \"/nonexistent/claude\"\nantigravity = \"/nonexistent/agy\"\n[chat]\npermissions = \"edits\"\n[routing]\ncatalog = \"off\"\n[[profile]]\nid = \"h\"\nagent = \"codex\"\nmodel = \"gpt-6-luna\"\neffort = \"low\"\n".to_string()
+    };
+    // the user's own login (read, never written by Miso)
+    let home = std::env::var("CODEX_HOME").unwrap_or_else(|_| format!("{}/.codex", std::env::var("HOME").unwrap()));
+    let f = fixture_with("real-codex", &cfg, &[("CODEX_HOME", home)]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "Run the shell command `sleep 12; echo AAA` and then reply with the single word done.");
+    let mut notes = until(&mut ws, &is_command_start);
+    std::thread::sleep(Duration::from_secs(3));
+    let (r, more) = steer(&mut ws, &thread, &turn, "real-1", "Also: your final reply must be the word PINEAPPLE instead of done.");
+    assert!(r["result"].is_object(), "{r}");
+    notes.extend(more);
+    notes.extend(until_completed(&mut ws));
+    let _ = std::fs::write(std::env::temp_dir().join("miso-real-codex-notes.json"), serde_json::to_string_pretty(&notes).unwrap());
+    let items = completed_items(&notes);
+    assert!(user_texts(&items).iter().any(|u| u.0 == "real-1"), "the message was not shown as taken in");
+    let last = items.iter().rev().find(|i| i["type"] == "agentMessage").unwrap();
+    assert!(last["text"].as_str().unwrap().to_uppercase().contains("PINEAPPLE"), "the answer ignored the message: {last}");
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed", "{}", notes.last().unwrap());
+}

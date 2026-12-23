@@ -43,7 +43,8 @@ impl Adapter for Codex {
             // effort validated as [A-Za-z0-9_-]+ by the registry: safe TOML string
             c.args(["-c", &format!("model_reasoning_effort=\"{e}\"")]);
         }
-        c.args(&l.profile.extra_args);
+        // what only the app-server takes never reaches `codex exec` (this is also its fallback)
+        c.args(l.profile.extra_args.iter().filter(|a| *a != super::codex_app::APP_FLAG));
         if let Some(id) = l.resume {
             c.arg(id);
         }
@@ -57,6 +58,10 @@ impl Adapter for Codex {
 
     fn parse_line(&self, line: &str) -> Vec<Event> {
         let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
+        // the lines of a turn run through `codex app-server`
+        if v.get("method").is_some() || v.get("sr").is_some() {
+            return super::codex_app::parse(&v);
+        }
         let mut ev = vec![];
         match v["type"].as_str() {
             Some("thread.started") => {
@@ -156,7 +161,7 @@ impl Adapter for Codex {
         if let Some(e) = &l.profile.effort {
             a.extend(["-c".into(), format!("model_reasoning_effort=\"{e}\"")]);
         }
-        a.extend(l.profile.extra_args.iter().cloned());
+        a.extend(l.profile.extra_args.iter().filter(|a| *a != super::codex_app::APP_FLAG).cloned());
         a.push("--".into());
         if let Some(id) = l.resume {
             a.push(id.to_string());

@@ -6,6 +6,7 @@ pub mod acp;
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
+pub mod codex_app;
 pub mod codex_rollout;
 #[cfg(test)]
 mod replay;

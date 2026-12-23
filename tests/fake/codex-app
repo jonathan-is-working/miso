@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Fake `codex app-server` (JSON-RPC over stdio, the notifications of codex 0.179) for the live
+steering tests. `codex exec` is refused: the tests that want the fallback use another fake.
+
+The prompt names the scenario: `live:tool` runs a command for FAKE_TOOL_SLEEP seconds, takes the
+steers sent meanwhile (`turn/steer`, answered and echoed as a userMessage item) and answers with
+them; `live:sleep` works until `turn/interrupt` or SIGINT; `live:wrong` answers every steer with
+an error (the turn is "ending"); FAKE_NOHANDSHAKE=1 never answers `initialize`.
+FAKE_LOG receives argv and `rpc: <method>` per request, `steer: <text>` per steer; FAKE_PID the pid.
+"""
+import json, os, select, sys, time
+
+if len(sys.argv) < 2 or sys.argv[1] != "app-server":
+    sys.exit(1)
+log_path = os.environ.get("FAKE_LOG", "/dev/null")
+
+
+def log(s):
+    with open(log_path, "a") as f:
+        f.write(s + "\n")
+
+
+log("argv: " + " ".join(sys.argv[1:]))
+
+
+def out(o):
+    print(json.dumps(o), flush=True)
+
+
+def note(method, params):
+    out({"method": method, "params": params})
+
+
+THREAD, TURN = "fake-codex-thread", "turn-1"
+buf = b""
+turn = None  # {"prompt", "until", "steers", "n"}
+nap = float(os.environ.get("FAKE_TOOL_SLEEP", "1.5"))
+n_items = 0
+
+
+def item_id():
+    global n_items
+    n_items += 1
+    return "item-%d" % n_items
+
+
+def user_item(text):
+    note("item/completed", {"threadId": THREAD, "turnId": TURN, "item": {"type": "userMessage", "id": item_id(), "content": [{"type": "text", "text": text, "text_elements": []}]}})
+
+
+def finish(status="completed", text=None):
+    global turn
+    if text is not None:
+        note("item/completed", {"threadId": THREAD, "turnId": TURN, "item": {"type": "agentMessage", "id": item_id(), "text": text, "phase": "final_answer"}})
+    tot = {"inputTokens": 100, "outputTokens": 20, "cachedInputTokens": 0, "reasoningOutputTokens": 0, "totalTokens": 120}
+    note("thread/tokenUsage/updated", {"threadId": THREAD, "turnId": TURN, "tokenUsage": {"total": tot, "last": tot, "modelContextWindow": 272000}})
+    note("turn/completed", {"threadId": THREAD, "turn": {"id": TURN, "status": status, "error": None}})
+    turn = None
+
+
+def handle(m):
+    global turn
+    method, id_, p = m.get("method"), m.get("id"), m.get("params", {})
+    if method is None:
+        return
+    log("rpc: " + method)
+    if method == "initialize":
+        if turn is None and os.environ.get("FAKE_NOHANDSHAKE"):
+            return
+        out({"id": id_, "result": {"userAgent": "fake"}})
+    elif method in ("thread/start", "thread/resume"):
+        out({"id": id_, "result": {"thread": {"id": THREAD}, "model": "fake-model"}})
+        log("thread: " + json.dumps({k: p.get(k) for k in ("cwd", "sandbox", "approvalPolicy", "model", "threadId")}))
+    elif method == "turn/start":
+        if os.environ.get("FAKE_PID"):  # the quota and catalogue probes are other processes
+            open(os.environ["FAKE_PID"], "w").write(str(os.getpid()))
+        prompt = "".join(i.get("text", "") for i in p["input"])
+        log("turn/start effort=%s prompt=%s" % (p.get("effort"), prompt))
+        out({"id": id_, "result": {"turn": {"id": TURN, "status": "inProgress"}}})
+        note("turn/started", {"threadId": THREAD, "turn": {"id": TURN, "status": "inProgress"}})
+        user_item(prompt)
+        turn = {"prompt": prompt, "until": time.time() + nap, "steers": []}
+        if "live:tool" in prompt or "live:sleep" in prompt:
+            note("item/started", {"threadId": THREAD, "turnId": TURN, "item": {"type": "commandExecution", "id": "cmd-1", "command": "/bin/bash -lc 'sleep'", "status": "inProgress"}})
+        elif "live:sleep" in prompt:
+            turn["until"] = time.time() + 600
+        elif "live:plain" in prompt:
+            turn["until"] = time.time()
+    elif method == "turn/steer":
+        if turn is None:
+            out({"id": id_, "error": {"code": -32600, "message": "no active turn to steer"}})
+        elif p.get("expectedTurnId") != TURN:
+            out({"id": id_, "error": {"code": -32600, "message": "expected active turn id `%s` but found `%s`" % (p.get("expectedTurnId"), TURN)}})
+        elif "live:wrong" in turn["prompt"]:
+            out({"id": id_, "error": {"code": -32600, "message": "no active turn to steer"}})
+        else:
+            text = "".join(i.get("text", "") for i in p["input"])
+            log("steer: " + text)
+            turn["steers"].append(text)
+            out({"id": id_, "result": {"turnId": TURN}})
+            user_item(text)
+    elif method == "turn/interrupt":
+        out({"id": id_, "result": {}})
+        finish("interrupted")
+    elif id_ is not None:  # account/rateLimits/read, model/list...: nothing to say
+        out({"id": id_, "error": {"code": -32601, "message": "not in the fake"}})
+
+
+def tick():
+    global turn
+    if turn and time.time() >= turn["until"]:
+        if "live:tool" in turn["prompt"]:
+            note("item/completed", {"threadId": THREAD, "turnId": TURN, "item": {"type": "commandExecution", "id": "cmd-1", "command": "x", "status": "completed", "aggregatedOutput": "ok", "exitCode": 0}})
+        finish("completed", "done with: " + " | ".join(turn["steers"]) if turn["steers"] else "done: " + turn["prompt"])
+
+
+fd = sys.stdin.fileno()
+while True:
+    r, _, _ = select.select([fd], [], [], 0.05)
+    if r:
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            break
+        buf += chunk
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            if line.strip():
+                handle(json.loads(line))
+    tick()

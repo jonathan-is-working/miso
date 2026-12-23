@@ -41,8 +41,10 @@ struct Live {
     /// Messages written (the prompt counts) and messages the agent echoed back.
     sent: usize,
     acked: usize,
-    /// Steers written and not yet echoed, oldest first.
-    pending: std::collections::VecDeque<SteerInput>,
+    /// Steers written and not yet echoed, oldest first, with the text sent.
+    pending: std::collections::VecDeque<(SteerInput, String)>,
+    /// A server that takes the message as a request and answers it (`codex app-server`).
+    rpc: Option<crate::adapters::codex_app::SteerFn>,
 }
 
 /// A running agent, shared with `turn/interrupt` and `turn/steer`.
@@ -85,30 +87,49 @@ impl Running {
         if self.review.load(Ordering::SeqCst) {
             return Err(NotLive::Review);
         }
+        let (tx, rpc, kind) = {
+            let l = self.live.lock().unwrap_or_else(|e| e.into_inner());
+            (l.tx.clone(), l.rpc.clone(), l.kind)
+        };
+        if let Some(rpc) = rpc {
+            // the server answers: a message it refuses (the turn is ending) is the client's to queue
+            self.live.lock().unwrap_or_else(|e| e.into_inner()).pending.push_back((input, text.to_string()));
+            return match rpc(text) {
+                Ok(()) => Ok(()),
+                Err(_) => {
+                    self.live.lock().unwrap_or_else(|e| e.into_inner()).pending.pop_back();
+                    Err(NotLive::Agent)
+                }
+            };
+        }
+        let Some(tx) = tx else { return Err(NotLive::Agent) };
+        let line = adapters::for_agent(kind.unwrap_or(AgentKind::Claude)).input_line(text);
         let mut l = self.live.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(tx) = l.tx.clone() else { return Err(NotLive::Agent) };
-        let line = adapters::for_agent(l.kind.unwrap_or(AgentKind::Claude)).input_line(text);
         if tx.send(line).is_err() {
             return Err(NotLive::Agent);
         }
         l.sent += 1;
-        l.pending.push_back(input);
+        l.pending.push_back((input, text.to_string()));
         Ok(())
     }
 
-    /// The agent echoed a message: the steer it answers (the first echo is the prompt).
-    fn echoed(&self) -> Option<SteerInput> {
+    /// The agent echoed a message: the steer it answers. A stream that echoes every message of the
+    /// stdin starts with the prompt; a server that answers requests (`rpc`) echoes the oldest steer.
+    fn echoed(&self, text: &str) -> Option<SteerInput> {
         let mut l = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        if l.rpc.is_some() {
+            return (l.pending.front().is_some_and(|(_, t)| t.trim() == text.trim())).then(|| l.pending.pop_front().map(|p| p.0))?;
+        }
         l.acked += 1;
         if l.acked == 1 {
             return None;
         }
-        l.pending.pop_front()
+        l.pending.pop_front().map(|p| p.0)
     }
 
     /// The steers written and not echoed by the time the agent stopped (an interrupt, a crash).
     pub fn unanswered(&self) -> Vec<SteerInput> {
-        self.live.lock().unwrap_or_else(|e| e.into_inner()).pending.drain(..).collect()
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).pending.drain(..).map(|p| p.0).collect()
     }
 
     /// Closes the stdin when every message was answered; false when one is still unanswered.
@@ -123,7 +144,9 @@ impl Running {
     }
 
     fn close_live(&self) {
-        self.live.lock().unwrap_or_else(|e| e.into_inner()).tx = None;
+        let mut l = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        l.tx = None;
+        l.rpc = None;
     }
 
     fn add(&self, pid: i32) {
@@ -201,23 +224,60 @@ fn pipe(r: impl std::io::Read + Send + 'static, tx: mpsc::Sender<Line>, err: boo
 /// Spawns the agent and feeds `on_event` until it ends. `session` receives the native session id.
 pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Running, on_event: &mut dyn FnMut(Event)) -> RunEnd {
     let mut end = RunEnd::default();
-    let mut cmd = adapter.command(launch);
-    cmd.current_dir(cwd).stdout(Stdio::piped()).stderr(Stdio::piped());
-    cmd.stdin(if adapter.prompt_on_stdin() { Stdio::piped() } else { Stdio::null() });
-    let live = adapter.prompt_on_stdin() && adapter.live_input(launch);
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            end.spawn_error = Some(if e.kind() == std::io::ErrorKind::NotFound {
-                format!("CLI not found: \"{}\" (check [cli] in the configuration and PATH)", launch.exe)
-            } else {
-                format!("cannot start \"{}\": {e}", launch.exe)
-            });
-            return end;
+    let (tx, rx) = mpsc::channel();
+    // codex: the app-server takes messages while the turn runs; when it cannot start, `codex exec` runs the turn
+    let mut app = None;
+    if adapters::codex_app::wanted(launch) {
+        let otx = tx.clone();
+        let params = adapters::codex_app::Params {
+            exe: launch.exe,
+            cwd,
+            prompt: launch.prompt,
+            model: launch.profile.model.as_deref(),
+            effort: launch.profile.effort.as_deref(),
+            resume: launch.resume,
+            extra_args: &launch.profile.extra_args,
+        };
+        match adapters::codex_app::start(
+            params,
+            Box::new(move |l| {
+                let _ = otx.send(Line::Out(l));
+            }),
+        ) {
+            Ok(a) => app = Some(a),
+            Err(e) => end.stderr_tail.push(format!("codex app-server unavailable ({e}): running codex exec")),
+        }
+    }
+    let live = app.is_none() && adapter.prompt_on_stdin() && adapter.live_input(launch);
+    let mut steer_rpc = None;
+    let mut child = match app {
+        Some((child, steer)) => {
+            steer_rpc = Some(steer);
+            child
+        }
+        None => {
+            let mut cmd = adapter.command(launch);
+            cmd.current_dir(cwd).stdout(Stdio::piped()).stderr(Stdio::piped());
+            cmd.stdin(if adapter.prompt_on_stdin() { Stdio::piped() } else { Stdio::null() });
+            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+            match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    end.spawn_error = Some(if e.kind() == std::io::ErrorKind::NotFound {
+                        format!("CLI not found: \"{}\" (check [cli] in the configuration and PATH)", launch.exe)
+                    } else {
+                        format!("cannot start \"{}\": {e}", launch.exe)
+                    });
+                    return end;
+                }
+            }
         }
     };
     run.add(child.id() as i32);
+    if let Some(steer) = steer_rpc {
+        let mut l = run.live.lock().unwrap_or_else(|e| e.into_inner());
+        *l = Live { rpc: Some(steer), kind: Some(launch.profile.agent), ..Live::default() };
+    }
     if let Some(mut stdin) = child.stdin.take() {
         if live {
             // the stdin stays open: a writer thread sends the lines and closes it when the last sender goes
@@ -241,7 +301,6 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
             });
         }
     }
-    let (tx, rx) = mpsc::channel();
     if let Some(o) = child.stdout.take() {
         pipe(o, tx.clone(), false);
     }
@@ -249,6 +308,7 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
         pipe(e, tx.clone(), true);
     }
     drop(tx);
+    let echoing = live || run.live.lock().unwrap_or_else(|e| e.into_inner()).rpc.is_some();
     let (mut interrupt_at, mut exited_at, mut status) = (None::<Instant>, None::<Instant>, None);
     // a result that came while a message or a background subagent was unanswered: when the stdin
     // is closed anyway if nothing more arrives
@@ -263,7 +323,7 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
                         open.see(&ev);
                     }
                     let ev = match ev {
-                        Event::UserText(_) if live => match run.echoed() {
+                        Event::UserText(t) if echoing => match run.echoed(&t) {
                             Some(s) => Event::Steered { client_id: s.client_id, items: s.items },
                             None => continue,
                         },
@@ -320,7 +380,7 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
             break;
         }
     }
-    if live {
+    if echoing {
         run.close_live();
     }
     let st = status.or_else(|| child.wait().ok());
@@ -583,6 +643,10 @@ pub fn headless_profile(cfg: &Config, p: &Profile) -> Profile {
         // the stdin stays open for the messages the user sends while the turn runs
         profile.extra_args.push(adapters::CLAUDE_LIVE_FLAG.into());
     }
+    if p.agent == AgentKind::Codex && cfg.chat.codex_app_server {
+        // a turn the user can talk to while it works runs through `codex app-server`
+        profile.extra_args.push(adapters::codex_app::APP_FLAG.into());
+    }
     profile
 }
 
@@ -604,14 +668,14 @@ mod tests {
     fn a_steer_waits_for_its_echo_and_the_stdin_closes_only_when_all_are_answered() {
         let r = Running::default();
         let rx = live(&r);
-        assert!(r.echoed().is_none(), "the first echo is the prompt");
+        assert!(r.echoed("p").is_none(), "the first echo is the prompt");
         r.steer(input("a"), "one").unwrap();
         r.steer(input("b"), "two").unwrap();
         assert_eq!(rx.try_iter().count(), 2);
         assert!(!r.close_if_answered(), "two messages are not answered yet");
-        assert_eq!(r.echoed().unwrap().client_id.as_deref(), Some("a"));
+        assert_eq!(r.echoed("x").unwrap().client_id.as_deref(), Some("a"));
         assert!(!r.close_if_answered());
-        assert_eq!(r.echoed().unwrap().client_id.as_deref(), Some("b"));
+        assert_eq!(r.echoed("x").unwrap().client_id.as_deref(), Some("b"));
         assert!(r.close_if_answered());
         // closed: nothing reaches the agent any more
         assert_eq!(r.steer(input("c"), "late"), Err(NotLive::Agent));
