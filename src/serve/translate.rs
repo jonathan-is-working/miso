@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use super::udiff;
+
 /// Output of a tool kept in an item, characters at most (the TUI folds it anyway).
 const OUTPUT_MAX: usize = 4000;
 
@@ -55,6 +57,8 @@ pub struct Translator {
     /// The assistant message being streamed: (item id, text so far).
     msg: Option<(String, String)>,
     tools: HashMap<String, Open>,
+    /// The files a tool call writes as they were when the turn first named them (None: absent).
+    before: HashMap<String, Option<String>>,
     total: [u64; 2],
     last: [u64; 2],
     window: Option<u64>,
@@ -109,6 +113,7 @@ impl Translator {
             started_at: now_secs(),
             msg: None,
             tools: HashMap::new(),
+            before: HashMap::new(),
             total: [0, 0],
             last: [0, 0],
             window: None,
@@ -361,37 +366,72 @@ impl Translator {
         Path::new(&abs).is_file().then_some(abs)
     }
 
-    /// The `changes` of a file item at its start: the diff when it is known, else what the call's input says.
+    /// The `changes` of a file item at its start: the diff when it is known, else what the call's
+    /// input says, drawn against the file as it is (the client draws the item once, when it starts).
     fn announced(&mut self, title: &str, input: &Value, abs: &[String], early: Option<Vec<Change>>) -> Vec<Value> {
-        let json_of = |c: &Change| json!({"path": c.path, "kind": kind_json(c.kind), "diff": c.diff});
         if let Some(c) = early {
-            return c.iter().map(json_of).collect();
+            return changes_json(c);
         }
         let name = title.split(' ').next().unwrap_or("");
-        abs.iter()
-            .map(|p| {
-                let exists = Path::new(p).exists();
-                let (kind, diff) = match name {
-                    "Write" => (
-                        if exists { "update" } else { "add" },
-                        input["content"].as_str().map(|c| if exists { edit_diff("", c) } else { c.to_string() }).unwrap_or_default(),
-                    ),
-                    "Edit" => ("update", edit_diff(input["old_string"].as_str().unwrap_or(""), input["new_string"].as_str().unwrap_or(""))),
-                    "MultiEdit" => (
-                        "update",
-                        input["edits"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
+        let mut out = vec![];
+        for p in abs {
+            let old = self.before.entry(p.clone()).or_insert_with(|| read_text(p)).clone();
+            let (kind, diff) = match name {
+                "Write" => {
+                    let new = input["content"].as_str().unwrap_or_default();
+                    match old {
+                        None => ("add", new.to_string()),
+                        Some(old) => ("update", udiff::hunks(&old, new)),
+                    }
+                }
+                "Edit" | "MultiEdit" => {
+                    let edits: Vec<&Value> =
+                        if name == "Edit" { vec![input] } else { input["edits"].as_array().into_iter().flatten().collect() };
+                    let diff = match &old {
+                        Some(old) => {
+                            let (base, new) = self.apply_edits(p, old, &edits);
+                            udiff::hunks(&base, &new)
+                        }
+                        None => edits
+                            .iter()
                             .map(|e| edit_diff(e["old_string"].as_str().unwrap_or(""), e["new_string"].as_str().unwrap_or("")))
-                            .collect::<Vec<_>>()
-                            .join(""),
-                    ),
-                    _ => ("update", String::new()),
-                };
-                json_of(&Change { path: p.clone(), kind, diff })
-            })
-            .collect()
+                            .collect(),
+                    };
+                    ("update", diff)
+                }
+                _ => ("update", String::new()),
+            };
+            // the file is already as the call leaves it (it ran before we looked): the snapshots know
+            let known =
+                diff.is_empty().then(|| self.differ.changes(std::slice::from_ref(p)).pop()).flatten().filter(|c| !c.diff.is_empty());
+            out.push(known.unwrap_or(Change { path: p.clone(), kind, diff }));
+        }
+        changes_json(out)
+    }
+
+    /// The text before and after `edits`. The file may already hold the result (the agent is
+    /// quicker than the client): then the text before is rebuilt from it, and remembered.
+    fn apply_edits(&mut self, path: &str, old: &str, edits: &[&Value]) -> (String, String) {
+        let apply = |text: &str, rev: bool| -> Option<String> {
+            let mut t = text.to_string();
+            for e in edits {
+                let (from, to) = (e["old_string"].as_str()?, e["new_string"].as_str()?);
+                let (from, to) = if rev { (to, from) } else { (from, to) };
+                if from.is_empty() || !t.contains(from) {
+                    return None;
+                }
+                t = if e["replace_all"].as_bool() == Some(true) { t.replace(from, to) } else { t.replacen(from, to, 1) };
+            }
+            Some(t)
+        };
+        if let Some(new) = apply(old, false) {
+            return (old.to_string(), new);
+        }
+        if let Some(base) = apply(old, true) {
+            self.before.insert(path.to_string(), Some(base.clone()));
+            return (base, old.to_string());
+        }
+        (old.to_string(), old.to_string())
     }
 
     fn tool_end(&mut self, id: &str, ok: bool, output: &str) -> Vec<Value> {
@@ -413,9 +453,16 @@ impl Translator {
             Open::File { mut item, paths } => {
                 let mut out = vec![];
                 if ok {
-                    let changes = self.differ.changes(&paths);
-                    item["changes"] =
-                        Value::Array(changes.iter().map(|c| json!({"path": c.path, "kind": kind_json(c.kind), "diff": c.diff})).collect());
+                    // the diff of the snapshots, or what the start announced when there is none
+                    let known = item["changes"].as_array().cloned().unwrap_or_default();
+                    let mut changes = self.differ.changes(&paths);
+                    for (c, k) in changes.iter_mut().zip(&known) {
+                        if c.diff.is_empty() && k["kind"]["type"] != "delete" {
+                            c.diff = k["diff"].as_str().unwrap_or_default().to_string();
+                            c.kind = if k["kind"]["type"] == "add" { "add" } else { "update" };
+                        }
+                    }
+                    item["changes"] = Value::Array(changes_json(changes));
                 }
                 item["status"] = json!(if ok { "completed" } else { "failed" });
                 self.done.push(item.clone());
@@ -494,6 +541,38 @@ fn edit_diff(old: &str, new: &str) -> String {
     let lines = |t: &str, c: char| t.lines().map(|l| format!("{c}{l}\n")).collect::<String>();
     let n = |t: &str| t.lines().count();
     format!("@@ -1,{} +1,{} @@\n{}{}", n(old), n(new), lines(old, '-'), lines(new, '+'))
+}
+
+/// The file as text, if it exists and is small enough to diff.
+fn read_text(path: &str) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    (meta.is_file() && meta.len() <= 2_000_000)
+        .then(|| std::fs::read(path).ok())
+        .flatten()
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// The `changes` of a file item as the real server sends them. A file deleted and one added with
+/// the same content are one move: an update of the old path with `move_path`.
+fn changes_json(changes: Vec<Change>) -> Vec<Value> {
+    // delete index -> add index
+    let mut moves: HashMap<usize, usize> = HashMap::new();
+    for (i, c) in changes.iter().enumerate().filter(|(_, c)| c.kind == "delete" && !c.diff.is_empty()) {
+        let taken: Vec<usize> = moves.values().copied().collect();
+        if let Some(j) = changes.iter().enumerate().position(|(j, d)| d.kind == "add" && d.diff == c.diff && !taken.contains(&j)) {
+            moves.insert(i, j);
+        }
+    }
+    let target: Vec<usize> = moves.values().copied().collect();
+    changes
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !target.contains(i))
+        .map(|(i, c)| match moves.get(&i) {
+            Some(j) => json!({"path": c.path, "kind": {"type": "update", "move_path": changes[*j].path}, "diff": ""}),
+            None => json!({"path": c.path, "kind": kind_json(c.kind), "diff": c.diff}),
+        })
+        .collect()
 }
 
 fn kind_json(k: &str) -> Value {
@@ -708,6 +787,60 @@ mod tests {
             input: json!({"file_path": "/w/a.rs", "old_string": "x", "new_string": "y"}),
         });
         assert_eq!(s[0]["params"]["item"]["changes"][0]["diff"], "@@ -1,1 +1,1 @@\n-x\n+y\n");
+    }
+
+    fn scratch(name: &str, text: &str) -> String {
+        let dir = std::env::temp_dir().join(format!("miso-udiff-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.txt");
+        std::fs::write(&f, text).unwrap();
+        f.display().to_string()
+    }
+
+    fn start_of(t: &mut Translator, title: &str, input: Value) -> Value {
+        t.event(Event::ToolCall { id: "x".into(), title: title.into(), input })[0]["params"]["item"]["changes"][0].clone()
+    }
+
+    #[test]
+    fn an_edit_of_an_existing_file_is_a_real_hunk_with_numbers_and_context() {
+        let f = scratch("edit", "a\nb\nc\nd\ne\nf\ng\nh\n");
+        let mut t = tr();
+        let c = start_of(&mut t, &format!("Edit {f}"), json!({"file_path": f, "old_string": "e", "new_string": "E\nE2"}));
+        assert_eq!(c["kind"], json!({"type": "update", "move_path": null}));
+        assert_eq!(c["diff"], "@@ -2,7 +2,8 @@\n b\n c\n d\n-e\n+E\n+E2\n f\n g\n h\n");
+        // the agent was quicker: the file holds the result already, the diff is the same
+        std::fs::write(&f, "a\nb\nc\nd\nE\nE2\nf\ng\nh\n").unwrap();
+        let mut t = tr();
+        t.before.clear();
+        let c2 = start_of(&mut t, &format!("Edit {f}"), json!({"file_path": f, "old_string": "e", "new_string": "E\nE2"}));
+        assert_eq!(c2["diff"], c["diff"]);
+    }
+
+    #[test]
+    fn a_multi_edit_and_a_rewrite_diff_against_the_file() {
+        let f = scratch("multi", "one\ntwo\nthree\n");
+        let mut t = tr();
+        let edits = json!([{"old_string": "one", "new_string": "1"}, {"old_string": "three", "new_string": "3"}]);
+        let c = start_of(&mut t, &format!("MultiEdit {f}"), json!({"file_path": f, "edits": edits}));
+        assert_eq!(c["diff"], "@@ -1,3 +1,3 @@\n-one\n+1\n two\n-three\n+3\n");
+        let mut t = tr();
+        let c = start_of(&mut t, &format!("Write {f}"), json!({"file_path": f, "content": "one\nTWO\nthree\n"}));
+        assert_eq!((c["kind"]["type"].as_str(), c["diff"].as_str()), (Some("update"), Some("@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n")));
+    }
+
+    #[test]
+    fn a_deleted_and_an_added_file_with_the_same_content_are_one_move() {
+        let ch = |path: &str, kind, diff: &str| Change { path: path.into(), kind, diff: diff.into() };
+        let v = changes_json(vec![ch("/w/new.rs", "add", "x\n"), ch("/w/old.rs", "delete", "x\n"), ch("/w/o.rs", "add", "y\n")]);
+        assert_eq!(
+            v,
+            vec![
+                json!({"path": "/w/old.rs", "kind": {"type": "update", "move_path": "/w/new.rs"}, "diff": ""}),
+                json!({"path": "/w/o.rs", "kind": {"type": "add"}, "diff": "y\n"}),
+            ]
+        );
+        let d = changes_json(vec![ch("/w/gone.rs", "delete", "x\ny\n")]);
+        assert_eq!(d, vec![json!({"path": "/w/gone.rs", "kind": {"type": "delete"}, "diff": "x\ny\n"})]);
     }
 
     #[test]

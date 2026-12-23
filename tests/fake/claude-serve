@@ -24,6 +24,11 @@ case "$prompt" in *"show image"*)  # reads an image kept outside the working tre
   echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t3\",\"name\":\"Read\",\"input\":{\"file_path\":\"$img\"}}]}}"
   echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t3","content":"image"}]}}' ;;
 esac
+case "$prompt" in *"edit readme"*)  # edits a tracked file, the way claude announces it before running it
+  echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t4\",\"name\":\"Edit\",\"input\":{\"file_path\":\"$PWD/README\",\"old_string\":\"x\",\"new_string\":\"x\\ny\"}}]}}"
+  sleep 0.3; printf 'x\ny\n' > README
+  echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t4","content":"ok"}]}}' ;;
+esac
 printf 'hello\n' > hello.txt
 echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t2\",\"name\":\"Write\",\"input\":{\"file_path\":\"$PWD/hello.txt\",\"content\":\"hello\"}}]}}"
 echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"ok"}]}}'

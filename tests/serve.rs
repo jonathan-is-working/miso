@@ -209,6 +209,38 @@ fn a_turn_streams_text_a_command_and_a_file_change() {
 }
 
 #[test]
+fn an_edit_is_sent_as_the_real_server_sends_it() {
+    let f = fixture("edit", None, None);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let (_, mut notes) = call(
+        &mut ws,
+        "turn",
+        "turn/start",
+        json!({"threadId": thread, "clientUserMessageId": "c1", "input": [{"type": "text", "text": "edit readme", "text_elements": []}]}),
+    );
+    notes.extend(until_completed(&mut ws));
+    let change_of = |method: &str, file: &str| {
+        notes
+            .iter()
+            .filter(|n| n["method"] == method && n["params"]["item"]["type"] == "fileChange")
+            .flat_map(|n| n["params"]["item"]["changes"].as_array().unwrap().clone())
+            .find(|c| c["path"].as_str().unwrap().ends_with(file))
+            .unwrap_or_else(|| panic!("{method} {file}"))
+    };
+    // the client draws the item once, when it starts: a hunk with numbers and a kind, no headers
+    let started = change_of("item/started", "README");
+    assert_eq!(started["kind"], json!({"type": "update", "move_path": null}));
+    assert_eq!(started["diff"], "@@ -1 +1,2 @@\n x\n+y\n");
+    assert_eq!(change_of("item/completed", "README")["diff"], started["diff"]);
+    // a file created: its content, as the real server sends it
+    let added = change_of("item/completed", "hello.txt");
+    assert_eq!((added["kind"]["type"].as_str(), added["diff"].as_str()), (Some("add"), Some("hello\n")));
+    let turn = notes.iter().rev().find(|n| n["method"] == "turn/diff/updated").unwrap()["params"]["diff"].as_str().unwrap().to_string();
+    assert!(turn.contains("diff --git a/README b/README") && turn.contains("+y") && turn.contains("diff --git a/hello.txt"), "{turn}");
+}
+
+#[test]
 fn reading_an_image_shows_an_image_view() {
     let f = fixture("image", None, None);
     let mut ws = client(&f);

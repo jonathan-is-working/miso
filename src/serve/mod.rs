@@ -11,6 +11,7 @@ pub mod history;
 pub mod models;
 pub mod translate;
 pub mod turn;
+pub mod udiff;
 pub mod ui;
 pub mod usage;
 
