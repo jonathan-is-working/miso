@@ -133,7 +133,14 @@ fn tool_title(tool: &str) -> &'static str {
 
 /// Runs the installer (only `--refresh-models` and the tool flags) with a time limit.
 fn run_installer(dir: &Path, tools: &[String]) -> Result<String, String> {
+    run_installer_within(dir, tools, INSTALLER_TIMEOUT)
+}
+
+fn run_installer_within(dir: &Path, tools: &[String], limit: Duration) -> Result<String, String> {
+    use std::os::unix::process::CommandExt;
     let mut cmd = Command::new("bash");
+    // its own process group, so a timeout takes the installer's children down with it
+    cmd.process_group(0);
     cmd.arg("install.sh").arg("--refresh-models");
     for t in tools {
         cmd.arg(format!("--{t}"));
@@ -165,10 +172,12 @@ fn run_installer(dir: &Path, tools: &[String]) -> Result<String, String> {
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
-            Ok(None) if start.elapsed() > INSTALLER_TIMEOUT => {
+            Ok(None) if start.elapsed() > limit => {
+                // SAFETY: plain kill(2) on the group this function created
+                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("install.sh did not end within {}s", INSTALLER_TIMEOUT.as_secs()));
+                return Err(format!("install.sh did not end within {}s", limit.as_secs()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(100)),
             Err(e) => return Err(format!("install.sh: {e}")),
@@ -281,6 +290,25 @@ mod tests {
             .unwrap();
         std::fs::set_permissions(dir.join("install.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
         dir
+    }
+
+    #[test]
+    fn timeout_kills_the_installers_children() {
+        let root = tmp("group-kill");
+        let pidfile = root.join("child.pid");
+        let dir = fake_router(&root, &format!("sleep 300 &\necho $! > \"{}\"\nwait", pidfile.display()));
+        let r = run_installer_within(&dir, &[], Duration::from_millis(700));
+        assert!(r.unwrap_err().contains("did not end"));
+        let pid: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
+        let gone = (0..50).any(|_| {
+            // kill(pid, 0) fails with ESRCH once the process is gone (a zombie counts as alive, so check state)
+            let alive = std::fs::read_to_string(format!("/proc/{pid}/stat")).map(|s| !s.contains(") Z")).unwrap_or(false);
+            if alive {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            !alive
+        });
+        assert!(gone, "the sleep child survived the timeout");
     }
 
     fn tmp(name: &str) -> PathBuf {
