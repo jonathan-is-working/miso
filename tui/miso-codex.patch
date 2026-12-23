@@ -1,7 +1,7 @@
 From e408532f0ad664d663abbc0648643b6fc2454fd4 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:24:20 +0100
-Subject: [PATCH 1/6] feat(tui): add Miso branding and a family model picker
+Subject: [PATCH 1/9] feat(tui): add Miso branding and a family model picker
 
 ---
  NOTICE                                      |   2 +
@@ -323,7 +323,7 @@ index bcda59d..3cea20a 100644
 From 348596f724ed00129dc7a098b1e96aa9d4211a32 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 09:51:25 +0100
-Subject: [PATCH 2/6] feat(tui): add /usage listing the quota left on every
+Subject: [PATCH 2/9] feat(tui): add /usage listing the quota left on every
  provider
 
 ---
@@ -729,7 +729,7 @@ index 5abfb9a..1bc087e 100644
 From e4a07f725f382e92d8f2b7ad7ca0b6da8210b654 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:28:19 +0100
-Subject: [PATCH 3/6] feat(tui): show viewed-image thumbnails inline when the
+Subject: [PATCH 3/9] feat(tui): show viewed-image thumbnails inline when the
  app server shares local files
 
 ---
@@ -823,7 +823,7 @@ index b108aeb..b11c6d8 100644
 From 6a1cf4b13d790829293f884dcc94c476b794cb01 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH 4/6] feat(tui): show the routed model, ~/ path and branch in
+Subject: [PATCH 4/9] feat(tui): show the routed model, ~/ path and branch in
  the status line
 
 ---
@@ -1304,7 +1304,7 @@ index 0000000..a67443c
 From 91f71a9db3218b457233dbe6dafb3481ff36f07c Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH 5/6] feat(tui): draw hex colour literals as colour chips
+Subject: [PATCH 5/9] feat(tui): draw hex colour literals as colour chips
 
 ---
  codex-rs/tui/src/hex_chips.rs       | 206 ++++++++++++++++++++++++++++
@@ -1561,7 +1561,7 @@ index 86ed758..5a70801 100644
 From 031ca9105abc44a54e18cbeefd023689a42584db Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:00:51 +0100
-Subject: [PATCH 6/6] feat(tui): open file diffs in full, foldable
+Subject: [PATCH 6/9] feat(tui): open file diffs in full, foldable
 
 ---
  codex-rs/tui/src/transcript_view/disclosure.rs | 3 +++
@@ -1609,6 +1609,917 @@ index b11c6d8..383fd16 100644
          let manually_expanded = self.disclosure.is_expanded(&ids);
          // Viewed images are the point of the cell, so show the thumbnail without expanding.
          let reveal_image = ids.is_empty()
+-- 
+2.56.1
+
+
+From 6bf689fdee4cf713576e0f504fa46ffbb2a9810e Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:46:25 +0100
+Subject: [PATCH 7/9] feat(tui): show working subagents and review passes under
+ the prompt bar
+
+---
+ codex-rs/tui/src/bottom_pane/mod.rs     |  11 +
+ codex-rs/tui/src/chatwidget/protocol.rs |   8 +-
+ codex-rs/tui/src/lib.rs                 |   2 +
+ codex-rs/tui/src/miso_agents.rs         | 300 ++++++++++++++++++++++++
+ 4 files changed, 320 insertions(+), 1 deletion(-)
+ create mode 100644 codex-rs/tui/src/miso_agents.rs
+
+diff --git a/codex-rs/tui/src/bottom_pane/mod.rs b/codex-rs/tui/src/bottom_pane/mod.rs
+index 4999316..df5d7c9 100644
+--- a/codex-rs/tui/src/bottom_pane/mod.rs
++++ b/codex-rs/tui/src/bottom_pane/mod.rs
+@@ -360,6 +360,8 @@ pub(crate) struct BottomPane {
+     /// When a status row exists, this summary is mirrored inline in that row;
+     /// when no status row exists, it renders as its own footer row.
+     unified_exec_footer: UnifiedExecFooter,
++    /// Miso: the agents working now, under the composer.
++    miso_agents: crate::miso_agents::MisoAgents,
+     /// Preview of pending steers and queued drafts shown above the composer.
+     pending_input_preview: PendingInputPreview,
+     /// Inactive threads with pending approval requests.
+@@ -454,6 +456,7 @@ impl BottomPane {
+             inline_banner: None,
+             status_timer: crate::status_indicator_widget::StatusTimer::default(),
+             unified_exec_footer: UnifiedExecFooter::new(),
++            miso_agents: Default::default(),
+             pending_input_preview: PendingInputPreview::new(),
+             pending_thread_approvals: PendingThreadApprovals::new(),
+             esc_backtrack_hint: false,
+@@ -2916,6 +2919,7 @@ impl BottomPane {
+                 }))
+             };
+             flex2.push(/*flex*/ 0, composer);
++            flex2.push(/*flex*/ 0, RenderableItem::Borrowed(&self.miso_agents));
+             RenderableItem::Owned(Box::new(flex2))
+         }
+     }
+@@ -2942,6 +2946,13 @@ impl BottomPane {
+         }
+     }
+ 
++    /// Miso: the agent list of a `miso:agents` notification.
++    pub(crate) fn set_miso_agents(&mut self, json: &str) {
++        if self.miso_agents.update(json) {
++            self.request_redraw();
++        }
++    }
++
+     pub(crate) fn set_miso_route(&mut self, route: Option<String>) {
+         if self.composer.set_miso_route(route) {
+             self.request_redraw();
+diff --git a/codex-rs/tui/src/chatwidget/protocol.rs b/codex-rs/tui/src/chatwidget/protocol.rs
+index c96f554..3528c90 100644
+--- a/codex-rs/tui/src/chatwidget/protocol.rs
++++ b/codex-rs/tui/src/chatwidget/protocol.rs
+@@ -337,7 +337,13 @@ impl ChatWidget {
+             }
+             ServerNotification::ModelRerouted(notification) => {
+                 // Miso: `toModel` is the display text of the routed model
+-                if crate::miso_route::is_miso() {
++                if crate::miso_route::is_miso()
++                    && notification.from_model == crate::miso_agents::MARKER
++                {
++                    if !from_replay {
++                        self.bottom_pane.set_miso_agents(&notification.to_model);
++                    }
++                } else if crate::miso_route::is_miso() {
+                     self.miso_routed = Some(crate::miso_route::RoutedModel {
+                         picked: notification.from_model,
+                         label: notification.to_model,
+diff --git a/codex-rs/tui/src/lib.rs b/codex-rs/tui/src/lib.rs
+index aa2c846..74ff187 100644
+--- a/codex-rs/tui/src/lib.rs
++++ b/codex-rs/tui/src/lib.rs
+@@ -197,6 +197,8 @@ mod markdown_render;
+ mod markdown_stream;
+ mod markdown_text_merge;
+ mod mention_codec;
++mod miso_agents;
++mod miso_refresh;
+ mod miso_route;
+ mod miso_usage;
+ mod model_catalog;
+diff --git a/codex-rs/tui/src/miso_agents.rs b/codex-rs/tui/src/miso_agents.rs
+new file mode 100644
+index 0000000..8f5b97a
+--- /dev/null
++++ b/codex-rs/tui/src/miso_agents.rs
+@@ -0,0 +1,300 @@
++//! Miso: the agents working under the prompt bar.
++//!
++//! Miso (the router that hosts this client as its app server) lists the subagents the main CLI
++//! spawned and its own review passes in a `model/rerouted` notification whose `fromModel` is
++//! `miso:agents` and whose `toModel` is the JSON `{"agents": [...]}`: one row each, with its
++//! type, task, latest activity, state, elapsed time and tokens. The panel draws `● main` and one
++//! `◯` line per agent; a finished agent shows `✓` a few seconds, then goes. Inert outside Miso.
++
++use std::time::Duration;
++use std::time::Instant;
++
++use ratatui::buffer::Buffer;
++use ratatui::layout::Rect;
++use ratatui::style::Stylize;
++use ratatui::text::Line;
++use ratatui::text::Span;
++use ratatui::widgets::Paragraph;
++use ratatui::widgets::Widget;
++use serde::Deserialize;
++use unicode_width::UnicodeWidthStr;
++
++use crate::render::renderable::Renderable;
++
++/// `fromModel` of the notification that carries the agent list.
++pub(crate) const MARKER: &str = "miso:agents";
++
++/// A finished agent stays this long.
++const DONE_FOR: Duration = Duration::from_secs(4);
++/// Rows drawn at most (the rest is counted).
++const MAX_ROWS: usize = 6;
++
++#[derive(Debug, Deserialize)]
++struct Payload {
++    agents: Vec<WireAgent>,
++}
++
++#[derive(Debug, Deserialize)]
++struct WireAgent {
++    id: String,
++    name: String,
++    #[serde(default)]
++    task: String,
++    #[serde(default)]
++    activity: String,
++    #[serde(default)]
++    tokens: u64,
++    state: String,
++    #[serde(rename = "elapsedMs", default)]
++    elapsed_ms: u64,
++}
++
++#[derive(Debug, Clone, PartialEq)]
++enum State {
++    Running,
++    Done,
++    Failed,
++}
++
++#[derive(Debug, Clone)]
++struct Row {
++    id: String,
++    name: String,
++    text: String,
++    tokens: u64,
++    state: State,
++    /// Elapsed time as of `at`; a running agent adds the time since.
++    elapsed: Duration,
++    at: Instant,
++    /// When the client saw it finish.
++    finished: Option<Instant>,
++}
++
++impl Row {
++    fn elapsed(&self, now: Instant) -> Duration {
++        match self.state {
++            State::Running => self.elapsed + now.saturating_duration_since(self.at),
++            _ => self.elapsed,
++        }
++    }
++}
++
++#[derive(Debug, Default)]
++pub(crate) struct MisoAgents {
++    rows: Vec<Row>,
++}
++
++/// The notification's JSON → the row it describes.
++fn parse(json: &str) -> Option<Vec<WireAgent>> {
++    serde_json::from_str::<Payload>(json).ok().map(|p| p.agents)
++}
++
++impl MisoAgents {
++    /// Replaces the list; true when something changed on screen.
++    pub(crate) fn update(&mut self, json: &str) -> bool {
++        let Some(wire) = parse(json) else {
++            return false;
++        };
++        let now = Instant::now();
++        let rows: Vec<Row> = wire
++            .into_iter()
++            .map(|a| {
++                let state = match a.state.as_str() {
++                    "done" => State::Done,
++                    "failed" => State::Failed,
++                    _ => State::Running,
++                };
++                let before = self.rows.iter().find(|r| r.id == a.id);
++                let finished = if state == State::Running {
++                    None
++                } else {
++                    before.and_then(|r| r.finished).or(Some(now))
++                };
++                // what the agent does: its latest activity, else what it was asked
++                let text = if a.activity.is_empty() { a.task } else { a.activity };
++                Row {
++                    id: a.id,
++                    name: a.name,
++                    text,
++                    tokens: a.tokens,
++                    state,
++                    elapsed: Duration::from_millis(a.elapsed_ms),
++                    at: now,
++                    finished,
++                }
++            })
++            .collect();
++        self.rows = rows;
++        true
++    }
++
++    fn visible(&self, now: Instant) -> Vec<&Row> {
++        self.rows
++            .iter()
++            .filter(|r| {
++                r.finished
++                    .is_none_or(|f| now.saturating_duration_since(f) < DONE_FOR)
++            })
++            .collect()
++    }
++
++    fn lines(&self, width: u16, now: Instant) -> Vec<Line<'static>> {
++        let rows = self.visible(now);
++        if rows.is_empty() || width < 20 {
++            return vec![];
++        }
++        let mut lines: Vec<Line<'static>> = vec![Line::from(vec!["  ".into(), "●".green(), " main".bold()])];
++        let name_w = rows.iter().take(MAX_ROWS).map(|r| r.name.width()).max().unwrap_or(0);
++        for r in rows.iter().take(MAX_ROWS) {
++            lines.push(row_line(r, name_w, width as usize, now));
++        }
++        if rows.len() > MAX_ROWS {
++            lines.push(Line::from(
++                format!("    … {} more", rows.len() - MAX_ROWS).dim(),
++            ));
++        }
++        lines
++    }
++}
++
++/// `  ◯ name  activity            11m 55s · ↓ 113.7k tokens`
++fn row_line(r: &Row, name_w: usize, width: usize, now: Instant) -> Line<'static> {
++    let mark = match r.state {
++        State::Running => "◯".dim(),
++        State::Done => "✓".green(),
++        State::Failed => "✗".red(),
++    };
++    // a CLI that reports no tokens for its subagents (codex exec) shows the time alone
++    let right = if r.tokens == 0 {
++        elapsed_text(r.elapsed(now))
++    } else {
++        format!("{} · ↓ {} tokens", elapsed_text(r.elapsed(now)), tokens_text(r.tokens))
++    };
++    let name = format!(" {}{}  ", r.name, " ".repeat(name_w.saturating_sub(r.name.width())));
++    let used = 2 + 1 + name.width() + right.width() + 2;
++    let room = width.saturating_sub(used).max(1);
++    let text = fit(&r.text, room);
++    let pad = room.saturating_sub(text.width());
++    Line::from(vec![
++        Span::raw("  "),
++        mark,
++        Span::raw(name),
++        text.dim(),
++        Span::raw(" ".repeat(pad + 2)),
++        right.dim(),
++    ])
++}
++
++/// The text cut to `max` columns, `…` at the cut.
++fn fit(text: &str, max: usize) -> String {
++    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
++    if text.width() <= max {
++        return text;
++    }
++    let mut out = String::new();
++    for c in text.chars() {
++        if out.width() + 1 >= max {
++            break;
++        }
++        out.push(c);
++    }
++    out.push('…');
++    out
++}
++
++/// `8s`, `11m 55s`, `1h 02m`.
++pub(crate) fn elapsed_text(d: Duration) -> String {
++    let s = d.as_secs();
++    if s < 60 {
++        format!("{s}s")
++    } else if s < 3600 {
++        format!("{}m {:02}s", s / 60, s % 60)
++    } else {
++        format!("{}h {:02}m", s / 3600, (s % 3600) / 60)
++    }
++}
++
++/// `842`, `113.7k`, `1.2M`.
++pub(crate) fn tokens_text(n: u64) -> String {
++    if n < 1000 {
++        n.to_string()
++    } else if n < 1_000_000 {
++        format!("{:.1}k", n as f64 / 1000.0)
++    } else {
++        format!("{:.1}M", n as f64 / 1_000_000.0)
++    }
++}
++
++impl Renderable for MisoAgents {
++    fn render(&self, area: Rect, buf: &mut Buffer) {
++        if area.is_empty() {
++            return;
++        }
++        Paragraph::new(self.lines(area.width, Instant::now())).render(area, buf);
++    }
++
++    fn desired_height(&self, width: u16) -> u16 {
++        self.lines(width, Instant::now()).len() as u16
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use pretty_assertions::assert_eq;
++
++    fn plain(lines: &[Line<'static>]) -> Vec<String> {
++        lines
++            .iter()
++            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
++            .collect()
++    }
++
++    #[test]
++    fn formats_time_and_tokens() {
++        assert_eq!(elapsed_text(Duration::from_secs(8)), "8s");
++        assert_eq!(elapsed_text(Duration::from_secs(715)), "11m 55s");
++        assert_eq!(elapsed_text(Duration::from_secs(3720)), "1h 02m");
++        assert_eq!(tokens_text(842), "842");
++        assert_eq!(tokens_text(113_700), "113.7k");
++        assert_eq!(tokens_text(1_200_000), "1.2M");
++    }
++
++    #[test]
++    fn draws_main_and_one_line_per_agent() {
++        let mut a = MisoAgents::default();
++        assert!(a.update(
++            r#"{"agents":[
++              {"id":"1","name":"worker","task":"t","activity":"Waiting for TUI build output","tokens":113700,"state":"running","elapsedMs":715000},
++              {"id":"2","name":"worker","task":"Editing agy/AGENTS.md subagent guidance","activity":"","tokens":144400,"state":"running","elapsedMs":492000}]}"#
++        ));
++        let now = Instant::now();
++        let lines = plain(&a.lines(80, now));
++        assert_eq!(lines.len(), 3);
++        assert_eq!(lines[0], "  ● main");
++        assert!(lines[1].starts_with("  ◯ worker  Waiting for TUI build output"), "{}", lines[1]);
++        assert!(lines[1].ends_with("11m 55s · ↓ 113.7k tokens"), "{}", lines[1]);
++        assert!(lines[2].ends_with("8m 12s · ↓ 144.4k tokens"), "{}", lines[2]);
++        assert_eq!(lines[1].width(), 80);
++    }
++
++    #[test]
++    fn no_tokens_shows_the_time_alone() {
++        let mut a = MisoAgents::default();
++        a.update(r#"{"agents":[{"id":"1","name":"agent","state":"running","elapsedMs":3000}]}"#);
++        let lines = plain(&a.lines(60, Instant::now()));
++        assert!(lines[1].ends_with("  3s"), "{}", lines[1]);
++    }
++
++    #[test]
++    fn a_finished_agent_goes_after_a_while_and_an_empty_list_draws_nothing() {
++        let mut a = MisoAgents::default();
++        a.update(r#"{"agents":[{"id":"1","name":"Explore","state":"done","elapsedMs":2000}]}"#);
++        let now = Instant::now();
++        assert!(plain(&a.lines(80, now))[1].starts_with("  ✓ Explore"));
++        assert!(a.lines(80, now + DONE_FOR + Duration::from_secs(1)).is_empty());
++        a.update(r#"{"agents":[]}"#);
++        assert!(a.lines(80, now).is_empty());
++        assert!(!a.update("not json"));
++    }
++}
+-- 
+2.56.1
+
+
+From 7e9f200f736a6c2446a173303b00caaa38f99ad6 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:46:25 +0100
+Subject: [PATCH 8/9] feat(tui): add /refresh-models to re-read the models of
+ every CLI
+
+---
+ codex-rs/tui/src/app/event_dispatch.rs        |   6 +
+ codex-rs/tui/src/app_event.rs                 |   6 +
+ .../tui/src/bottom_pane/slash_commands.rs     |   1 +
+ codex-rs/tui/src/chatwidget/slash_dispatch.rs |   4 +
+ codex-rs/tui/src/miso_refresh.rs              | 105 ++++++++++++++++++
+ codex-rs/tui/src/slash_command.rs             |   6 +
+ 6 files changed, 128 insertions(+)
+ create mode 100644 codex-rs/tui/src/miso_refresh.rs
+
+diff --git a/codex-rs/tui/src/app/event_dispatch.rs b/codex-rs/tui/src/app/event_dispatch.rs
+index 47c877f..7f8e351 100644
+--- a/codex-rs/tui/src/app/event_dispatch.rs
++++ b/codex-rs/tui/src/app/event_dispatch.rs
+@@ -2584,6 +2584,12 @@ impl App {
+                 self.overlay = Some(Overlay::Analytics(view));
+                 tui.frame_requester().schedule_frame();
+             }
++            AppEvent::MisoRefreshModels => {
++                crate::miso_refresh::spawn(app_server.request_handle(), self.app_event_tx.clone());
++            }
++            AppEvent::MisoModelsRefreshed => {
++                self.chat_widget.refresh_account_scoped_models();
++            }
+             AppEvent::MisoUsage => {
+                 crate::miso_usage::spawn(app_server.request_handle(), self.app_event_tx.clone());
+             }
+diff --git a/codex-rs/tui/src/app_event.rs b/codex-rs/tui/src/app_event.rs
+index 0c329fc..b343d06 100644
+--- a/codex-rs/tui/src/app_event.rs
++++ b/codex-rs/tui/src/app_event.rs
+@@ -1061,6 +1061,12 @@ pub(crate) enum AppEvent {
+     /// Miso: `/usage` shows the quota left on every provider.
+     MisoUsage,
+ 
++    /// Miso: `/refresh-models` re-reads the models of every CLI.
++    MisoRefreshModels,
++
++    /// Miso: the refresh ended, the model list is read again.
++    MisoModelsRefreshed,
++
+     /// Open the reset-credit flow selected from the `/usage` menu.
+     OpenRateLimitResetCredits,
+ 
+diff --git a/codex-rs/tui/src/bottom_pane/slash_commands.rs b/codex-rs/tui/src/bottom_pane/slash_commands.rs
+index 12173d1..75e8fd8 100644
+--- a/codex-rs/tui/src/bottom_pane/slash_commands.rs
++++ b/codex-rs/tui/src/bottom_pane/slash_commands.rs
+@@ -425,6 +425,7 @@ mod tests {
+                 SlashCommand::Warnings,
+                 SlashCommand::Pwd,
+                 SlashCommand::Usage,
++                SlashCommand::RefreshModels,
+             ]
+         );
+     }
+diff --git a/codex-rs/tui/src/chatwidget/slash_dispatch.rs b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
+index d9aae45..c9f517f 100644
+--- a/codex-rs/tui/src/chatwidget/slash_dispatch.rs
++++ b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
+@@ -643,6 +643,9 @@ impl ChatWidget {
+                     self.open_usage_menu();
+                 }
+             }
++            SlashCommand::RefreshModels => {
++                self.app_event_tx.send(AppEvent::MisoRefreshModels);
++            }
+             SlashCommand::Ide => {
+                 self.handle_ide_command();
+             }
+@@ -1428,6 +1431,7 @@ impl ChatWidget {
+             | SlashCommand::Rc
+             | SlashCommand::Pwd
+             | SlashCommand::Usage
++            | SlashCommand::RefreshModels
+             | SlashCommand::DebugConfig
+             | SlashCommand::Ps
+             | SlashCommand::Stop
+diff --git a/codex-rs/tui/src/miso_refresh.rs b/codex-rs/tui/src/miso_refresh.rs
+new file mode 100644
+index 0000000..454ff1e
+--- /dev/null
++++ b/codex-rs/tui/src/miso_refresh.rs
+@@ -0,0 +1,105 @@
++//! Miso: `/refresh-models` re-reads the models every CLI offers.
++//!
++//! Miso's server answers `account/rateLimits/read` with `threadId = "miso:refresh-models"` by one
++//! bucket per step of the refresh: `limitName` is the title, an optional second line the notes
++//! (a note starting with `✗` is an error). The answer is shown as a history cell and the model
++//! list is read again so that `/model` offers the new models.
++
++use crate::app_event::AppEvent;
++use crate::app_event_sender::AppEventSender;
++use crate::history_cell::PlainHistoryCell;
++use codex_app_server_client::AppServerRequestHandle;
++use codex_app_server_protocol::ClientRequest;
++use codex_app_server_protocol::GetAccountRateLimitsParams;
++use codex_app_server_protocol::GetAccountRateLimitsResponse;
++use codex_app_server_protocol::RequestId;
++use ratatui::style::Stylize;
++use ratatui::text::Line;
++
++const MARKER: &str = "miso:refresh-models";
++
++/// Asks the server to refresh and inserts the report as a history cell.
++pub(crate) fn spawn(handle: AppServerRequestHandle, tx: AppEventSender) {
++    tx.send(AppEvent::InsertHistoryCell(Box::new(PlainHistoryCell::new(
++        vec![Line::from(vec!["• ".dim(), "Refreshing models…".dim()])],
++    ))));
++    tokio::spawn(async move {
++        let request = ClientRequest::GetAccountRateLimits {
++            request_id: RequestId::String(format!("miso-refresh-{}", uuid::Uuid::new_v4())),
++            params: Some(GetAccountRateLimitsParams {
++                thread_id: Some(MARKER.to_string()),
++                ..Default::default()
++            }),
++        };
++        let lines = match handle
++            .request_typed::<GetAccountRateLimitsResponse>(request)
++            .await
++        {
++            Ok(response) => {
++                let mut buckets: Vec<_> = response
++                    .rate_limits_by_limit_id
++                    .map(|m| m.into_values().collect())
++                    .unwrap_or_default();
++                buckets.sort_by_key(|b| b.limit_id.clone().unwrap_or_default());
++                report_lines(
++                    buckets
++                        .iter()
++                        .map(|b| b.limit_name.clone().unwrap_or_default())
++                        .collect(),
++                )
++            }
++            Err(err) => vec![Line::from(format!("■ /refresh-models failed: {err}")).red()],
++        };
++        tx.send(AppEvent::InsertHistoryCell(Box::new(
++            PlainHistoryCell::new(lines),
++        )));
++        tx.send(AppEvent::MisoModelsRefreshed);
++    });
++}
++
++/// `Models refreshed`, then each name as a title with its notes dim (errors red) under it.
++pub(crate) fn report_lines(names: Vec<String>) -> Vec<Line<'static>> {
++    let mut lines: Vec<Line<'static>> = vec![Line::from(vec!["• ".dim(), "Models refreshed".bold()])];
++    for name in names {
++        let (title, notes) = name.split_once('\n').unwrap_or((name.as_str(), ""));
++        lines.push(Line::from(vec!["  ".into(), title.to_string().bold()]));
++        for note in notes.split(" · ").filter(|n| !n.is_empty()) {
++            let text = format!("    {note}");
++            lines.push(if note.starts_with('✗') {
++                Line::from(text.red())
++            } else {
++                Line::from(text.dim())
++            });
++        }
++    }
++    lines
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use pretty_assertions::assert_eq;
++
++    #[test]
++    fn titles_notes_and_errors() {
++        let lines = report_lines(vec![
++            "Catalogue: 12 models\n✗ codex: boom".into(),
++            "Codex: fast luna low\nupdated: a.toml, b.toml".into(),
++        ]);
++        let text: Vec<String> = lines
++            .iter()
++            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
++            .collect();
++        assert_eq!(
++            text,
++            [
++                "• Models refreshed",
++                "  Catalogue: 12 models",
++                "    ✗ codex: boom",
++                "  Codex: fast luna low",
++                "    updated: a.toml, b.toml",
++            ]
++        );
++        assert_eq!(lines[2].spans[0].style.fg, Some(ratatui::style::Color::Red));
++    }
++}
+diff --git a/codex-rs/tui/src/slash_command.rs b/codex-rs/tui/src/slash_command.rs
+index 1bc087e..3a85637 100644
+--- a/codex-rs/tui/src/slash_command.rs
++++ b/codex-rs/tui/src/slash_command.rs
+@@ -64,6 +64,8 @@ pub enum SlashCommand {
+     #[strum(to_string = "pwd", serialize = "cwd")]
+     Pwd,
+     Usage,
++    #[strum(to_string = "refresh-models")]
++    RefreshModels,
+     DebugConfig,
+     Title,
+     Statusline,
+@@ -128,6 +130,7 @@ impl SlashCommand {
+             SlashCommand::Cd => "change the current working directory",
+             SlashCommand::Pwd => "show the current working directory",
+             SlashCommand::Usage => "show the quota left on Claude, Codex and Agy",
++            SlashCommand::RefreshModels => "re-read the models every CLI offers",
+             SlashCommand::DebugConfig => "show config layers and requirement sources for debugging",
+             SlashCommand::Title => "configure which items appear in the terminal title",
+             SlashCommand::Statusline => "configure which items appear in the status line",
+@@ -199,6 +202,7 @@ impl SlashCommand {
+                 | SlashCommand::Cd
+                 | SlashCommand::Pwd
+                 | SlashCommand::Usage
++                | SlashCommand::RefreshModels
+                 | SlashCommand::Pets
+                 | SlashCommand::Side
+                 | SlashCommand::Btw
+@@ -225,6 +229,7 @@ impl SlashCommand {
+                 | SlashCommand::Warnings
+                 | SlashCommand::Pwd
+                 | SlashCommand::Usage
++                | SlashCommand::RefreshModels
+                 | SlashCommand::Ide
+                 | SlashCommand::Rename
+         )
+@@ -311,6 +316,7 @@ impl SlashCommand {
+             | SlashCommand::Warnings
+             | SlashCommand::Pwd
+             | SlashCommand::Usage
++            | SlashCommand::RefreshModels
+             | SlashCommand::DebugConfig
+             | SlashCommand::Ps
+             | SlashCommand::Stop
+-- 
+2.56.1
+
+
+From e1bcaa67353a1ec90759361d12de6f968f3b0a68 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:46:25 +0100
+Subject: [PATCH 9/9] feat(tui): show the vim mode as a badge at the left of
+ the status line
+
+---
+ .../chat_composer/passive_hints.rs            |   8 +-
+ .../chat_composer/status_surface.rs           |  26 +++-
+ codex-rs/tui/src/bottom_pane/textarea.rs      |   1 -
+ codex-rs/tui/src/lib.rs                       |   1 +
+ codex-rs/tui/src/miso_vim.rs                  | 142 ++++++++++++++++++
+ 5 files changed, 175 insertions(+), 3 deletions(-)
+ create mode 100644 codex-rs/tui/src/miso_vim.rs
+
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer/passive_hints.rs b/codex-rs/tui/src/bottom_pane/chat_composer/passive_hints.rs
+index 63706f9..2b8eaef 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer/passive_hints.rs
++++ b/codex-rs/tui/src/bottom_pane/chat_composer/passive_hints.rs
+@@ -272,7 +272,13 @@ impl ChatComposer {
+             return None;
+         }
+         hints.add(Shell, self.shell_mode_footer_line());
+-        hints.add(Vim, self.vim_mode_indicator_span().map(Line::from));
++        // (in Miso the vim mode is the badge of the status line)
++        hints.add(
++            Vim,
++            self.vim_mode_indicator_span()
++                .filter(|_| !crate::miso_route::is_miso())
++                .map(Line::from),
++        );
+         let can_navigate = self.has_focus && self.draft.input_enabled && !self.popup_active();
+         let can_type = can_navigate && !self.blocks_direct_input;
+         let show_cycle = can_type && !self.is_task_running;
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer/status_surface.rs b/codex-rs/tui/src/bottom_pane/chat_composer/status_surface.rs
+index 9bb2fe8..602aa92 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer/status_surface.rs
++++ b/codex-rs/tui/src/bottom_pane/chat_composer/status_surface.rs
+@@ -31,7 +31,10 @@ impl ChatComposer {
+ 
+     pub(super) fn mode_indicator_line(&self, show_cycle_hint: bool) -> Option<Line<'static>> {
+         let mut spans: Vec<Span<'static>> = Vec::new();
+-        if let Some(vim_mode) = self.vim_mode_indicator_span() {
++        // (in Miso the vim mode is the badge at the left of the status line)
++        if !crate::miso_route::is_miso()
++            && let Some(vim_mode) = self.vim_mode_indicator_span()
++        {
+             spans.push(vim_mode);
+         }
+         if let Some(indicators) = status_line_right_indicator_line(
+@@ -76,6 +79,17 @@ impl ChatComposer {
+         true
+     }
+ 
++    /// Miso: the vim-mode badge drawn first on the status line (mode on only) and the columns it
++    /// takes with the space after it.
++    fn miso_vim_badge(&self) -> Option<(Span<'static>, u16)> {
++        if !crate::miso_route::is_miso() {
++            return None;
++        }
++        let badge = crate::miso_vim::badge(self.draft.textarea.vim_mode_label()?);
++        let width = badge.content.chars().count() as u16 + 1;
++        Some((badge, width))
++    }
++
+     /// The width left to the status line and the route segment drawn at its right edge, when
+     /// the row is wide enough for both.
+     fn miso_route_split(&self, width: u16) -> Option<(u16, Line<'static>)> {
+@@ -139,6 +153,9 @@ impl ChatComposer {
+         if focus == StatusLineFocus::Focused && self.active_status_transition().is_some() {
+             bounds.height = bounds.height.min(1);
+         }
++        if let Some((_, w)) = self.miso_vim_badge() {
++            bounds.width = bounds.width.saturating_sub(w);
++        }
+         if let Some((left, _)) = self.miso_route_split(bounds.width) {
+             bounds.width = left;
+         }
+@@ -214,6 +231,13 @@ impl ChatComposer {
+                     requester.schedule_frame_in(EFFORT_STATUS_LINE_FRAME_TICK);
+                 }
+             } else if let Some(status) = status {
++                // the vim-mode badge comes first, the rest of the line after it
++                let mut area = area;
++                if let Some((badge, w)) = self.miso_vim_badge() {
++                    buf.set_span(area.x, area.y, &badge, w - 1);
++                    area.x += w;
++                    area.width = area.width.saturating_sub(w);
++                }
+                 if let Some((left, route)) = self.miso_route_split(area.width) {
+                     status.render(
+                         Rect {
+diff --git a/codex-rs/tui/src/bottom_pane/textarea.rs b/codex-rs/tui/src/bottom_pane/textarea.rs
+index 42defbe..f996895 100644
+--- a/codex-rs/tui/src/bottom_pane/textarea.rs
++++ b/codex-rs/tui/src/bottom_pane/textarea.rs
+@@ -460,7 +460,6 @@ impl TextArea {
+     /// `None` means Vim editing is disabled, so callers should omit the mode
+     /// indicator rather than rendering an insert-mode label for normal
+     /// non-modal editing.
+-    #[cfg(test)]
+     pub(crate) fn vim_mode_label(&self) -> Option<&'static str> {
+         if !self.vim_enabled {
+             return None;
+diff --git a/codex-rs/tui/src/lib.rs b/codex-rs/tui/src/lib.rs
+index 74ff187..075aa63 100644
+--- a/codex-rs/tui/src/lib.rs
++++ b/codex-rs/tui/src/lib.rs
+@@ -201,6 +201,7 @@ mod miso_agents;
+ mod miso_refresh;
+ mod miso_route;
+ mod miso_usage;
++mod miso_vim;
+ mod model_catalog;
+ mod model_migration;
+ mod motion;
+diff --git a/codex-rs/tui/src/miso_vim.rs b/codex-rs/tui/src/miso_vim.rs
+new file mode 100644
+index 0000000..9977b24
+--- /dev/null
++++ b/codex-rs/tui/src/miso_vim.rs
+@@ -0,0 +1,142 @@
++//! Miso: the composer's vim mode as a badge at the far left of the status line, before the path,
++//! drawn like the lualine mode of the user's nvim: bold upper-case name, padded, on the colour of the mode, the
++//! text in the theme background. The colours come from the shared theme file `miso ui` exports as
++//! `MISO_THEME_FILE` (keys `bg`, `accent`, `ok`, `theme`, `due`, `warn`), read once; a missing or
++//! invalid file leaves the built-in Kansō-like colours. Inert outside Miso, and nothing is drawn
++//! while vim mode is off.
++
++use std::sync::OnceLock;
++
++use ratatui::style::Style;
++use ratatui::text::Span;
++
++use crate::terminal_palette::best_color;
++
++type Rgb = (u8, u8, u8);
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) struct Palette {
++    pub(crate) bg: Rgb,
++    pub(crate) accent: Rgb,
++    pub(crate) ok: Rgb,
++    pub(crate) theme: Rgb,
++    pub(crate) due: Rgb,
++    pub(crate) warn: Rgb,
++}
++
++impl Default for Palette {
++    fn default() -> Self {
++        Palette {
++            bg: (0x22, 0x26, 0x2d),
++            accent: (0x93, 0x8a, 0xa9),
++            ok: (0x8a, 0x9a, 0x7b),
++            theme: (0xa2, 0x92, 0xa3),
++            due: (0xc4, 0x74, 0x6e),
++            warn: (0xc4, 0xb2, 0x8a),
++        }
++    }
++}
++
++fn hex(s: &str) -> Option<Rgb> {
++    let h = s.strip_prefix('#')?;
++    if h.len() != 6 || !h.is_ascii() {
++        return None;
++    }
++    let p = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
++    Some((p(0)?, p(2)?, p(4)?))
++}
++
++/// The palette of a theme file's text; every missing or malformed key keeps its default.
++pub(crate) fn parse_palette(json: &str) -> Palette {
++    let mut p = Palette::default();
++    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
++        return p;
++    };
++    let get = |k: &str, into: &mut Rgb| {
++        if let Some(c) = v[k].as_str().and_then(hex) {
++            *into = c;
++        }
++    };
++    get("bg", &mut p.bg);
++    get("accent", &mut p.accent);
++    get("ok", &mut p.ok);
++    get("theme", &mut p.theme);
++    get("due", &mut p.due);
++    get("warn", &mut p.warn);
++    p
++}
++
++fn palette() -> &'static Palette {
++    static PALETTE: OnceLock<Palette> = OnceLock::new();
++    PALETTE.get_or_init(|| {
++        std::env::var_os("MISO_THEME_FILE")
++            .and_then(|f| std::fs::read_to_string(f).ok())
++            .map(|t| parse_palette(&t))
++            .unwrap_or_default()
++    })
++}
++
++/// The background of a mode's badge.
++pub(crate) fn mode_color(p: &Palette, mode: &str) -> Rgb {
++    match mode.to_ascii_uppercase().as_str() {
++        "INSERT" => p.ok,
++        "VISUAL" | "V-LINE" | "V-BLOCK" => p.theme,
++        "REPLACE" => p.due,
++        "COMMAND" => p.warn,
++        _ => p.accent,
++    }
++}
++
++/// ` NORMAL ` on the mode's colour, in the given palette.
++pub(crate) fn badge_with(p: &Palette, mode: &str) -> Span<'static> {
++    let style = Style::default()
++        .fg(best_color(p.bg))
++        .bg(best_color(mode_color(p, mode)))
++        .bold();
++    Span::styled(format!(" {} ", mode.to_ascii_uppercase()), style)
++}
++
++/// The badge of the composer's current mode (`Normal`, `Insert`, `Replace`).
++pub(crate) fn badge(mode: &str) -> Span<'static> {
++    badge_with(palette(), mode)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use pretty_assertions::assert_eq;
++
++    #[test]
++    fn each_mode_has_its_colour() {
++        let p = Palette::default();
++        assert_eq!(mode_color(&p, "Normal"), p.accent);
++        assert_eq!(mode_color(&p, "Insert"), p.ok);
++        assert_eq!(mode_color(&p, "Visual"), p.theme);
++        assert_eq!(mode_color(&p, "V-Line"), p.theme);
++        assert_eq!(mode_color(&p, "Replace"), p.due);
++        assert_eq!(mode_color(&p, "Command"), p.warn);
++    }
++
++    #[test]
++    fn the_badge_is_padded_upper_case_bold_on_the_mode_colour() {
++        let b = badge_with(&Palette::default(), "Insert");
++        assert_eq!(b.content, " INSERT ");
++        assert_eq!(b.style.fg, Some(best_color(Palette::default().bg)));
++        assert_eq!(b.style.bg, Some(best_color(Palette::default().ok)));
++        assert!(
++            b.style
++                .add_modifier
++                .contains(ratatui::style::Modifier::BOLD)
++        );
++    }
++
++    #[test]
++    fn a_theme_file_overrides_what_it_names_and_junk_changes_nothing() {
++        let p = parse_palette(r##"{"bg":"#101010","accent":"#ff0000","ok":"nope"}"##);
++        assert_eq!(p.bg, (0x10, 0x10, 0x10));
++        assert_eq!(p.accent, (255, 0, 0));
++        assert_eq!(p.ok, Palette::default().ok);
++        assert_eq!(parse_palette("not json"), Palette::default());
++        assert_eq!(parse_palette("{}"), Palette::default());
++    }
++}
 -- 
 2.56.1
 
