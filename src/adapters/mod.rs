@@ -338,6 +338,34 @@ mod interactive_tests {
         for_agent(kind).interactive_args(&Launch { exe: "x", profile: &p, prompt, resume }, "uuid-1")
     }
 
+    /// The main pass keeps the native router: nothing Miso adds takes the subagents away from
+    /// the agent it launches (the read-only review level only restricts what they may write).
+    #[test]
+    fn the_main_pass_never_disables_native_subagents() {
+        let banned = [
+            "--bare",
+            "--tools",
+            "--disallowedTools",
+            "--disallowed-tools",
+            "--allowedTools",
+            "--agents",
+            "--no-subagents",
+            "--disable",
+            "--agent",
+        ];
+        for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity] {
+            for level in ["read", "edits", "auto", "all"] {
+                let p = prof(kind, &[]);
+                let mut p = p;
+                p.extra_args = headless_permission_args(kind, level);
+                let c = for_agent(kind).command(&Launch { exe: "x", profile: &p, prompt: "p", resume: Some("r") });
+                for a in c.get_args().map(|a| a.to_string_lossy().to_string()) {
+                    assert!(!banned.iter().any(|b| a == *b || a.starts_with(&format!("{b}="))), "{kind:?}/{level}: {a}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn interactive_argv_matches_each_cli() {
         assert_eq!(
