@@ -83,6 +83,11 @@ pub fn place(png: &std::path::Path, p: &Placement, remote: bool) -> std::io::Res
     if let Some((x, y, w, h)) = p.crop {
         ctl += &format!(",x={x},y={y},w={w},h={h}");
     }
+    payload(&ctl, png, remote)
+}
+
+/// One graphics command with the file of a PNG: its path, or (remote) its pixels in chunks.
+fn payload(ctl: &str, png: &std::path::Path, remote: bool) -> std::io::Result<String> {
     if !remote {
         let abs = std::fs::canonicalize(png)?;
         return Ok(format!("\x1b_G{ctl},t=f;{}\x1b\\", b64(abs.as_os_str().as_encoded_bytes())));
@@ -95,6 +100,20 @@ pub fn place(png: &std::path::Path, p: &Placement, remote: bool) -> std::io::Res
         let head = if i == 0 { format!("{ctl},t=d,m={more}") } else { format!("q=2,m={more}") };
         out += &format!("\x1b_G{head};{}\x1b\\", std::str::from_utf8(c).unwrap_or(""));
     }
+    Ok(out)
+}
+
+/// After `place` of the first frame: the other frames of an animation, then the loop (forever).
+/// `frames` are the PNG files with their delay in milliseconds, the first one being the placed one.
+pub fn animate(frames: &[(std::path::PathBuf, u32)], remote: bool) -> std::io::Result<String> {
+    let Some((first, rest)) = frames.split_first() else { return Ok(String::new()) };
+    let mut out = String::new();
+    for (png, ms) in rest {
+        out += &payload(&format!("a=f,i={IMAGE_ID},f=100,z={ms},q=2"), png, remote)?;
+    }
+    // the root frame gets its own delay, then the animation runs in a loop
+    out += &format!("\x1b_Ga=a,i={IMAGE_ID},r=1,z={},q=2\x1b\\", first.1);
+    out += &format!("\x1b_Ga=a,i={IMAGE_ID},s=3,v=1,q=2\x1b\\");
     Ok(out)
 }
 
@@ -148,6 +167,18 @@ mod tests {
         let r = place(&f, &p, true).unwrap();
         assert!(r.contains("t=d,m=1;") && r.contains("q=2,m=0;"));
         assert!(r.matches("\x1b_G").count() >= 3);
+    }
+
+    #[test]
+    fn an_animation_sends_the_other_frames_then_loops() {
+        let d = crate::view::kind::tmp("anim");
+        let frames: Vec<_> = (0..3).map(|i| (d.join(format!("{i}.png")), 40 + i)).collect();
+        frames.iter().for_each(|(p, _)| std::fs::write(p, b"x").unwrap());
+        let s = animate(&frames, false).unwrap();
+        assert_eq!(s.matches("a=f,i=4242,f=100,").count(), 2);
+        assert!(s.contains("z=41,q=2,t=f;") && s.contains("z=42,q=2,t=f;") && !s.contains("z=40,q=2,t=f"));
+        assert!(s.contains("a=a,i=4242,r=1,z=40") && s.ends_with("a=a,i=4242,s=3,v=1,q=2\x1b\\"));
+        assert_eq!(animate(&[], false).unwrap(), "");
     }
 
     #[test]

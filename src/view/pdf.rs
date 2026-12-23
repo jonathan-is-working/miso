@@ -171,6 +171,43 @@ pub fn convert_image(tools: &Tools, src: &Path, dir: &Path) -> Result<PathBuf, S
     Ok(out)
 }
 
+/// The most frames of a GIF played (a longer one shows its first frame only).
+const MAX_FRAMES: usize = 300;
+
+/// The frames of an animated GIF as PNG files with their delay in milliseconds: `magick -coalesce`
+/// and `magick identify -format %T`. None when the picture has a single frame, too many, or
+/// anything fails (the caller keeps the first frame).
+pub fn gif_frames(tools: &Tools, src: &Path, dir: &Path) -> Option<Vec<(PathBuf, u32)>> {
+    let key = cache_key(src).ok()?;
+    let dir = dir.join(format!("gif-{}", &key[..8]));
+    std::fs::create_dir_all(&dir).ok()?;
+    let dir = std::fs::canonicalize(&dir).ok()?;
+    let ident = Command::new(&tools.magick).arg("identify").arg("-format").arg("%T\\n").arg(src).output().ok()?;
+    let delays: Vec<u32> = String::from_utf8_lossy(&ident.stdout)
+        .lines()
+        .filter_map(|l| l.trim().parse::<u32>().ok())
+        .map(|cs| if cs == 0 { 100 } else { cs * 10 })
+        .collect();
+    if !ident.status.success() || delays.len() < 2 || delays.len() > MAX_FRAMES {
+        return None;
+    }
+    let frame = |i: usize| dir.join(format!("f-{i:04}.png"));
+    if !(0..delays.len()).all(|i| fresh(&frame(i), src)) {
+        let r = Command::new(&tools.magick)
+            .arg("-background")
+            .arg("none")
+            .arg(src)
+            .arg("-coalesce")
+            .arg(dir.join("f-%04d.png"))
+            .output()
+            .ok()?;
+        if !r.status.success() || !(0..delays.len()).all(|i| frame(i).is_file()) {
+            return None;
+        }
+    }
+    Some(delays.iter().enumerate().map(|(i, d)| (frame(i), *d)).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +267,22 @@ mod tests {
         let tools = Tools { pdftotext: fake(&d, "pdftotext", "echo \"$@\""), ..Tools::default() };
         let t = page_text(&tools, Path::new("/x/a.pdf"), 7).unwrap();
         assert_eq!(t.trim(), "-f 7 -l 7 -layout /x/a.pdf -");
+    }
+
+    #[test]
+    fn gif_frames_come_from_coalesce_with_their_delays() {
+        let d = tmp("gif");
+        // identify: delays 0 and 5 and 20 hundredths; convert: three frames named by the pattern
+        let body = "if [ \"$1\" = identify ]; then printf '0\\n5\\n20\\n'; exit 0; fi\nfor last; do :; done\nfor i in 0000 0001 0002; do printf png > \"$(dirname \"$last\")/f-$i.png\"; done";
+        let tools = Tools { magick: fake(&d, "magick", body), ..Tools::default() };
+        let src = d.join("a.gif");
+        std::fs::write(&src, "GIF89a").unwrap();
+        let f = gif_frames(&tools, &src, &d.join("o")).unwrap();
+        assert_eq!(f.iter().map(|x| x.1).collect::<Vec<_>>(), [100, 50, 200]);
+        assert!(f.iter().all(|(p, _)| p.is_absolute() && p.is_file()));
+        // a single frame is not an animation
+        let one = Tools { magick: fake(&d, "magick1", "printf '7\\n'"), ..Tools::default() };
+        assert!(gif_frames(&one, &src, &d.join("o1")).is_none());
     }
 
     #[test]

@@ -23,6 +23,8 @@ pub struct ImageView {
     /// Set for PDFs: path, key of the cache folder, page count and current page.
     pdf: Option<PdfDoc>,
     note: String,
+    /// The frames of an animated GIF (PNG, delay in ms); the first one is `png`.
+    frames: Vec<(PathBuf, u32)>,
 }
 
 pub struct PdfDoc {
@@ -73,21 +75,21 @@ pub fn load(path: &Path, at: Option<usize>, tools: &Tools, cache_root: &Path, wi
             let page = at.map(|p| p as u32).unwrap_or(1).clamp(1, pages.max(1));
             let mut d = PdfDoc { path: path.to_path_buf(), cache, pages, page, texts: None };
             let (png, size) = pdf_page(tools, &mut d, page)?;
-            Content::Image(ImageView { png, size, pdf: Some(d), note: String::new() })
+            Content::Image(ImageView { png, size, pdf: Some(d), note: String::new(), frames: vec![] })
         }
         Kind::Png | Kind::Image => {
+            let is_gif = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+            let frames = if is_gif { pdf::gif_frames(tools, path, &cache_root.join("images")).unwrap_or_default() } else { vec![] };
             let (png, note) = if k == Kind::Png {
                 (path.to_path_buf(), String::new())
+            } else if let Some((first, _)) = frames.first() {
+                (first.clone(), format!("animated GIF, {} frames", frames.len()))
             } else {
-                let note = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif")) {
-                    "first frame of the GIF".into()
-                } else {
-                    String::new()
-                };
+                let note = if is_gif { "first frame of the GIF".into() } else { String::new() };
                 (pdf::convert_image(tools, path, &cache_root.join("images"))?, note)
             };
             let size = kitty::png_size(&png).ok_or_else(|| format!("{} is not a readable PNG", png.display()))?;
-            Content::Image(ImageView { png, size, pdf: None, note })
+            Content::Image(ImageView { png, size, pdf: None, note, frames })
         }
         Kind::Binary => Content::Notice(format!("{} is a binary file ({} bytes)", path.display(), md.len())),
         _ if md.len() > MAX_TEXT_BYTES => Content::Notice(format!("{} is too large to view ({} bytes)", path.display(), md.len())),
@@ -634,7 +636,15 @@ impl App {
             }
             if let Some((png, pl, at)) = &self.want {
                 match kitty::place(png, pl, kitty::is_remote()) {
-                    Ok(seq) => out += &format!("\x1b7\x1b[{};{}H{seq}\x1b8", at.y + 1, at.x + 1),
+                    Ok(mut seq) => {
+                        // an animated GIF: the rest of its frames follow the first, uncropped
+                        if let Content::Image(ImageView { frames, .. }) = &self.content {
+                            if pl.crop.is_none() && frames.first().is_some_and(|f| &f.0 == png) {
+                                seq += &kitty::animate(frames, kitty::is_remote()).unwrap_or_default();
+                            }
+                        }
+                        out += &format!("\x1b7\x1b[{};{}H{seq}\x1b8", at.y + 1, at.x + 1)
+                    }
                     Err(e) => self.msg = e.to_string(),
                 }
             }
@@ -822,6 +832,25 @@ mod tests {
         a.key(key(KeyCode::Char('N')));
         t.draw(|f| a.draw(f)).unwrap();
         assert!(screen(&t).contains("match 2/2 · page 3"), "{}", screen(&t));
+    }
+
+    #[test]
+    fn an_animated_gif_is_placed_with_its_frames_and_a_loop() {
+        let d = kind::tmp("gifapp");
+        let png = "\\211PNG\\r\\n\\032\\n\\0\\0\\0\\rIHDR\\0\\0\\0\\144\\0\\0\\0\\144";
+        let body = format!(
+            "if [ \"$1\" = identify ]; then printf '5\\n5\\n'; exit 0; fi\nfor last; do :; done\nfor i in 0000 0001; do printf '{png}' > \"$(dirname \"$last\")/f-$i.png\"; done"
+        );
+        let tools = Tools { magick: kind::fake_tool(&d, "magick", &body), ..Tools::default() };
+        let gif = d.join("a.gif");
+        std::fs::write(&gif, "GIF89a").unwrap();
+        let l = load(&gif, None, &tools, &d.join("cache"), 40).unwrap();
+        let mut a = App::new(gif, l, tools, d.join("cache"), (70, 20));
+        let mut t = Terminal::new(TestBackend::new(70, 20)).unwrap();
+        t.draw(|f| a.draw(f)).unwrap();
+        assert!(screen(&t).contains("animated GIF, 2 frames"), "{}", screen(&t));
+        let seq = a.after_draw();
+        assert!(seq.contains("a=T,f=100") && seq.contains("a=f,i=4242") && seq.contains("a=a,i=4242,s=3,v=1"), "{seq:?}");
     }
 
     #[test]
