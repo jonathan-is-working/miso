@@ -1,0 +1,297 @@
+//! `miso kitty-setup`: the kitty configuration the viewer, the diff and the drop-down terminal use.
+//!
+//! Files in the kitty config folder are written with a timestamped backup of what was there, and
+//! only when the content would change, so running it again does nothing.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const BEGIN: &str = "# >>> miso kitty-setup (managed block: rerun `miso kitty-setup` to update) >>>";
+const END: &str = "# <<< miso kitty-setup <<<";
+const QUICK_SCRIPT: &str = "miso-quick.sh";
+
+pub fn config_dir() -> Result<PathBuf, String> {
+    if let Some(d) = std::env::var_os("KITTY_CONFIG_DIRECTORY") {
+        return Ok(PathBuf::from(d));
+    }
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .ok_or("HOME is not set")?;
+    Ok(base.join("kitty"))
+}
+
+fn arg(s: &str) -> String {
+    if s.contains(' ') {
+        format!("\"{s}\"")
+    } else {
+        s.to_string()
+    }
+}
+
+/// The open-actions block, in kitty's order of matching: first match wins.
+pub fn open_actions_block(miso: &str) -> String {
+    let m = arg(miso);
+    format!(
+        "{BEGIN}
+# file:// links with a line number (`#12`) open in nvim at that line, in an overlay
+protocol file
+fragment_matches [0-9]+
+action launch --type=overlay nvim +${{FRAGMENT}} -- ${{FILE_PATH}}
+
+# `#L12` fragments open in the Miso viewer at that line
+protocol file
+fragment_matches L[0-9]+
+action launch --type=overlay {m} view ${{FILE_PATH}}#${{FRAGMENT}}
+
+# PDFs and pictures
+protocol file
+mime application/pdf,image/*
+action launch --type=overlay {m} view ${{FILE_PATH}}
+
+# markdown and tables
+protocol file
+ext md,markdown,csv,tsv
+action launch --type=overlay {m} view ${{FILE_PATH}}
+{END}
+"
+    )
+}
+
+/// `kitty.conf` lines the features need that the file does not already set.
+pub fn conf_additions(existing: &str) -> Vec<String> {
+    let set = |key: &str| existing.lines().map(str::trim).any(|l| !l.starts_with('#') && l.split_whitespace().next() == Some(key));
+    let mut v = vec![];
+    if !set("allow_remote_control") {
+        v.push("allow_remote_control socket-only".to_string());
+    }
+    if !set("listen_on") {
+        v.push("listen_on unix:@kitty".to_string());
+    }
+    if !existing.contains("--type=linenum") {
+        v.push("map ctrl+shift+p>n kitten hints --type=linenum --linenum-action=overlay nvim +{line} {path}".to_string());
+    }
+    v
+}
+
+pub fn quick_command(miso: &str) -> String {
+    format!("kitten quick-access-terminal --detach --instance-group miso -o edge=top -o lines=30 -o hide_on_focus_loss=yes {}", arg(miso))
+}
+
+fn civil(secs: u64) -> String {
+    let (days, rem) = ((secs / 86400) as i64, secs % 86400);
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}{m:02}{d:02}-{:02}{:02}{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// Replace the managed block of `existing` (or put it first, since the first matching entry wins).
+fn with_block(existing: &str, block: &str) -> String {
+    match (existing.find(BEGIN), existing.find(END)) {
+        (Some(a), Some(b)) if b > a => {
+            let end = b + END.len();
+            let end = if existing[end..].starts_with('\n') { end + 1 } else { end };
+            format!("{}{block}{}", &existing[..a], &existing[end..])
+        }
+        _ if existing.trim().is_empty() => block.to_string(),
+        _ => format!("{block}\n{existing}"),
+    }
+}
+
+#[derive(Default, Debug)]
+pub struct Report {
+    pub lines: Vec<String>,
+    pub changed: Vec<PathBuf>,
+    pub backups: Vec<PathBuf>,
+}
+
+/// Write `new` to `path` unless it already holds it; back the old file up first.
+fn write_with_backup(path: &Path, new: &str, stamp: &str, dry: bool, r: &mut Report) -> Result<(), String> {
+    let old = std::fs::read_to_string(path).ok();
+    if old.as_deref() == Some(new) {
+        r.lines.push(format!("  unchanged {}", path.display()));
+        return Ok(());
+    }
+    let verb = if dry { "would write" } else { "wrote" };
+    if old.is_some() {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let bak = path.with_file_name(format!("{name}.bak-{stamp}"));
+        if !dry {
+            std::fs::copy(path, &bak).map_err(|e| format!("backup {}: {e}", bak.display()))?;
+        }
+        r.lines.push(format!("  {verb} {} (backup {})", path.display(), bak.display()));
+        r.backups.push(bak);
+    } else {
+        r.lines.push(format!("  {verb} {}", path.display()));
+    }
+    if !dry {
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+        }
+        std::fs::write(path, new).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    r.changed.push(path.to_path_buf());
+    Ok(())
+}
+
+pub fn apply(dir: &Path, miso: &str, dry: bool, secs: u64) -> Result<Report, String> {
+    let stamp = civil(secs);
+    let mut r = Report::default();
+
+    let oa = dir.join("open-actions.conf");
+    let existing = std::fs::read_to_string(&oa).unwrap_or_default();
+    write_with_backup(&oa, &with_block(&existing, &open_actions_block(miso)), &stamp, dry, &mut r)?;
+
+    let conf = dir.join("kitty.conf");
+    let existing = std::fs::read_to_string(&conf).unwrap_or_default();
+    let add = conf_additions(&existing);
+    if add.is_empty() {
+        r.lines.push(format!("  unchanged {} (remote control and hints already set)", conf.display()));
+    } else {
+        let sep = if existing.is_empty() || existing.ends_with('\n') { "" } else { "\n" };
+        let new = format!("{existing}{sep}\n{BEGIN}\n{}\n{END}\n", add.join("\n"));
+        write_with_backup(&conf, &new, &stamp, dry, &mut r)?;
+        r.lines.push("    adds:".into());
+        r.lines.extend(add.iter().map(|l| format!("      {l}")));
+    }
+
+    let script = dir.join(QUICK_SCRIPT);
+    write_with_backup(
+        &script,
+        &format!("#!/bin/sh\n# written by `miso kitty-setup`\nexec {}\n", quick_command(miso)),
+        &stamp,
+        dry,
+        &mut r,
+    )?;
+    #[cfg(unix)]
+    if !dry && script.is_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755));
+    }
+    Ok(r)
+}
+
+pub fn gnome_commands(script: &Path) -> String {
+    let k = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/miso-quick/";
+    let s = "org.gnome.settings-daemon.plugins.media-keys";
+    format!(
+        "gsettings set {s} custom-keybindings \"['{k}']\"\n\
+         gsettings set {s}.custom-keybinding:{k} name 'Miso quick terminal'\n\
+         gsettings set {s}.custom-keybinding:{k} command '{}'\n\
+         gsettings set {s}.custom-keybinding:{k} binding '<Control><Alt>m'",
+        script.display()
+    )
+}
+
+pub fn run(dry: bool) -> Result<ExitCode, String> {
+    let dir = config_dir()?;
+    let miso = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "miso".into());
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let r = apply(&dir, &miso, dry, secs)?;
+    println!("kitty config: {}{}", dir.display(), if dry { " (dry run: nothing is written)" } else { "" });
+    for l in &r.lines {
+        println!("{l}");
+    }
+    if dry {
+        println!("\nopen-actions.conf would hold:\n{}", open_actions_block(&miso));
+    }
+    println!(
+        "\nRemote control: `allow_remote_control socket-only` with `listen_on unix:@kitty` lets programs that run on this machine as you\n\
+         (miso attach, kitten @ ...) open windows, read screen text and send keys to kitty through a socket. Nothing outside the\n\
+         machine can reach it, but any local process of yours can, so a hostile program could type into your terminals. Set\n\
+         `allow_remote_control no` to take that away; the viewer, the diff and open-actions do not need it."
+    );
+    println!("\nDrop-down Miso (a panel at the top of the screen, toggled by the same shortcut):\n  {}", quick_command(&miso));
+    println!("  launcher: {}", dir.join(QUICK_SCRIPT).display());
+    println!(
+        "\nGlobal shortcut on GNOME (printed, not run; this replaces your custom keybinding list, so merge the path\ninto it if you already have some):\n{}",
+        gnome_commands(&dir.join(QUICK_SCRIPT))
+    );
+    if !dry {
+        println!("\nreload kitty config (ctrl+shift+F5) or restart kitty");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view::tmp_dir;
+
+    #[test]
+    fn formats_timestamps() {
+        assert_eq!(civil(0), "19700101-000000");
+        assert_eq!(civil(1_800_000_000), "20270115-080000");
+    }
+
+    #[test]
+    fn first_run_writes_everything_and_second_run_changes_nothing() {
+        let d = tmp_dir("ks");
+        let r = apply(&d, "/opt/bin/miso", false, 1000).unwrap();
+        assert_eq!(r.changed.len(), 3);
+        assert!(r.backups.is_empty());
+        let oa = std::fs::read_to_string(d.join("open-actions.conf")).unwrap();
+        assert!(oa.contains("nvim +${FRAGMENT} -- ${FILE_PATH}") && oa.contains("/opt/bin/miso view ${FILE_PATH}"));
+        let conf = std::fs::read_to_string(d.join("kitty.conf")).unwrap();
+        assert!(conf.contains("allow_remote_control socket-only\nlisten_on unix:@kitty"));
+        assert!(std::fs::read_to_string(d.join(QUICK_SCRIPT)).unwrap().contains("kitten quick-access-terminal"));
+        let r = apply(&d, "/opt/bin/miso", false, 2000).unwrap();
+        assert!(r.changed.is_empty() && r.backups.is_empty(), "{r:?}");
+        assert_eq!(std::fs::read_to_string(d.join("kitty.conf")).unwrap(), conf);
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn existing_files_are_backed_up_kept_and_settings_not_duplicated() {
+        let d = tmp_dir("ks-existing");
+        std::fs::write(d.join("kitty.conf"), "font_size 14\nallow_remote_control yes\n").unwrap();
+        std::fs::write(d.join("open-actions.conf"), "ext log\naction launch tail -f ${FILE_PATH}\n").unwrap();
+        let r = apply(&d, "miso", false, 1_800_000_000).unwrap();
+        assert_eq!(r.backups.len(), 2);
+        assert!(d.join("kitty.conf.bak-20270115-080000").is_file());
+        let conf = std::fs::read_to_string(d.join("kitty.conf")).unwrap();
+        assert!(conf.starts_with("font_size 14\nallow_remote_control yes\n"));
+        assert_eq!(conf.matches("allow_remote_control").count(), 1, "an existing setting is left alone");
+        assert!(conf.contains("listen_on unix:@kitty"));
+        let oa = std::fs::read_to_string(d.join("open-actions.conf")).unwrap();
+        assert!(oa.starts_with(BEGIN) && oa.ends_with("action launch tail -f ${FILE_PATH}\n"), "{oa}");
+        assert_eq!(
+            std::fs::read_to_string(d.join("open-actions.conf.bak-20270115-080000")).unwrap(),
+            "ext log\naction launch tail -f ${FILE_PATH}\n"
+        );
+    }
+
+    #[test]
+    fn the_managed_block_is_replaced_not_stacked() {
+        let d = tmp_dir("ks-block");
+        apply(&d, "/a/miso", false, 1).unwrap();
+        let r = apply(&d, "/b/miso", false, 2).unwrap();
+        assert_eq!(r.changed, [d.join("open-actions.conf"), d.join(QUICK_SCRIPT)]);
+        let oa = std::fs::read_to_string(d.join("open-actions.conf")).unwrap();
+        assert_eq!(oa.matches(BEGIN).count(), 1);
+        assert!(oa.contains("/b/miso view") && !oa.contains("/a/miso"));
+    }
+
+    #[test]
+    fn dry_run_writes_nothing() {
+        let d = tmp_dir("ks-dry");
+        let r = apply(&d, "miso", true, 1).unwrap();
+        assert_eq!(r.changed.len(), 3);
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+        assert!(r.lines.iter().any(|l| l.contains("would write")));
+    }
+
+    #[test]
+    fn gnome_commands_are_complete() {
+        let g = gnome_commands(Path::new("/home/u/.config/kitty/miso-quick.sh"));
+        assert_eq!(g.lines().count(), 4);
+        assert!(g.contains("command '/home/u/.config/kitty/miso-quick.sh'") && g.contains("binding '<Control><Alt>m'"));
+    }
+}

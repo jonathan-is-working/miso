@@ -12,6 +12,7 @@ mod guard;
 mod headless;
 mod interactive;
 mod kdiff;
+mod kitty_setup;
 mod limits;
 mod proc;
 mod quotas;
@@ -198,6 +199,12 @@ enum Cmd {
         staged: bool,
         /// Only these files or folders
         paths: Vec<PathBuf>,
+    },
+    /// Write the kitty configuration `miso view`, `miso diff` and the drop-down terminal use (with backups)
+    KittySetup {
+        /// Show what would be written, change nothing
+        #[arg(long)]
+        dry_run: bool,
     },
     /// TUI dashboard (vim keys): claude/codex/agy quotas, usage per model, routing, history
     Dash {
@@ -539,6 +546,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         Some(Cmd::View(args)) => view::run(args),
+        Some(Cmd::KittySetup { dry_run }) => kitty_setup::run(dry_run),
         Some(Cmd::Diff { staged, paths }) => kdiff::run(staged, paths),
         Some(Cmd::Dash { no_live, once, all_time, width, height, view }) => {
             // works without a configuration (default CLI names, no unused profiles listed)
