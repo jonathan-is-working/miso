@@ -160,7 +160,7 @@ Outside kitty, PDFs and pictures print a notice naming the export command; text,
 
 **`miso kitty-setup [--dry-run]`** writes into the kitty config folder (`$KITTY_CONFIG_DIRECTORY`, else `~/.config/kitty`), after a timestamped `.bak-` copy of any file it changes, and does nothing when run again:
 
-- `open-actions.conf`: a managed block that opens `file://` links with a `#12` fragment in `nvim +12` in an overlay, `#L12` links, PDFs, pictures, markdown and CSV in `miso view`. Put your own entries after it; the first match wins.
+- `open-actions.conf`: a managed block, first match wins. PDFs and pictures open in `miso view`; markdown and tables open in `miso view` at the line of a `#12` or `#L12` fragment; any other `file://` link with a `#12` or `#L12` fragment (what a clicked `src/main.rs:42` becomes) opens in `nvim +42` in an overlay. Put your own entries after it.
 - `kitty.conf`: only the lines not set yet, `allow_remote_control socket-only`, `listen_on unix:@kitty` (needed by tools that drive kitty windows; the trade-off is explained in the output: any process of yours on the machine can then control kitty) and a `ctrl+shift+p>n` mapping that opens `path:line` hits in nvim.
 - `miso-quick.sh`: `kitten quick-access-terminal --detach --instance-group miso -o edge=top -o lines=30 miso`, a drop-down Miso toggled by running it again. The output prints the `gsettings` commands that bind it to a global shortcut on GNOME; they are not run.
 

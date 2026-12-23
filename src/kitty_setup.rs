@@ -34,25 +34,25 @@ pub fn open_actions_block(miso: &str) -> String {
     let m = arg(miso);
     format!(
         "{BEGIN}
-# file:// links with a line number (`#12`) open in nvim at that line, in an overlay
-protocol file
-fragment_matches [0-9]+
-action launch --type=overlay nvim +${{FRAGMENT}} -- ${{FILE_PATH}}
-
-# `#L12` fragments open in the Miso viewer at that line
-protocol file
-fragment_matches L[0-9]+
-action launch --type=overlay {m} view ${{FILE_PATH}}#${{FRAGMENT}}
-
 # PDFs and pictures
 protocol file
 mime application/pdf,image/*
 action launch --type=overlay {m} view ${{FILE_PATH}}
 
-# markdown and tables
+# markdown and tables: `#12` or `#L12` opens the viewer at that line
+protocol file
+ext md,markdown,csv,tsv
+fragment_matches L?[0-9]+
+action launch --type=overlay sh -c 'exec \"$0\" view \"$1#L$(echo \"$2\" | tr -d L)\"' {m} ${{FILE_PATH}} ${{FRAGMENT}}
+
 protocol file
 ext md,markdown,csv,tsv
 action launch --type=overlay {m} view ${{FILE_PATH}}
+
+# any other file with a line number (`#12` or `#L12`, as `src/main.rs:42` links) opens in nvim there
+protocol file
+fragment_matches L?[0-9]+
+action launch --type=overlay sh -c 'exec nvim +\"$(echo \"$1\" | tr -d L)\" -- \"$0\"' ${{FILE_PATH}} ${{FRAGMENT}}
 {END}
 "
     )
@@ -238,7 +238,11 @@ mod tests {
         assert_eq!(r.changed.len(), 3);
         assert!(r.backups.is_empty());
         let oa = std::fs::read_to_string(d.join("open-actions.conf")).unwrap();
-        assert!(oa.contains("nvim +${FRAGMENT} -- ${FILE_PATH}") && oa.contains("/opt/bin/miso view ${FILE_PATH}"));
+        assert!(oa.contains("exec nvim +\"$(echo \"$1\" | tr -d L)\" -- \"$0\"' ${FILE_PATH} ${FRAGMENT}"), "{oa}");
+        assert!(oa.contains("/opt/bin/miso view ${FILE_PATH}") && oa.contains("fragment_matches L?[0-9]+"));
+        // a pdf or markdown link stays in the viewer: its rules come before the nvim one
+        let (view, nvim) = (oa.find("application/pdf").unwrap(), oa.find("exec nvim").unwrap());
+        assert!(view < nvim);
         let conf = std::fs::read_to_string(d.join("kitty.conf")).unwrap();
         assert!(conf.contains("allow_remote_control socket-only\nlisten_on unix:@kitty"));
         assert!(std::fs::read_to_string(d.join(QUICK_SCRIPT)).unwrap().contains("kitten quick-access-terminal"));
