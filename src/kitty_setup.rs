@@ -34,6 +34,12 @@ pub fn open_actions_block(miso: &str) -> String {
     let m = arg(miso);
     format!(
         "{BEGIN}
+# a PDF page (`#3`, from the caption of a page shown in the transcript) opens the viewer there
+protocol file
+ext pdf
+fragment_matches [0-9]+
+action launch --type=overlay {m} view ${{FILE_PATH}}#${{FRAGMENT}}
+
 # PDFs and pictures
 protocol file
 mime application/pdf,image/*
@@ -347,6 +353,7 @@ print('PROBE' + json.dumps({'bad': [str(b) for b in bad], 'acts': acts, 'qat': s
             "file://host/w/n.md#7",
             "file://host/w/n.md",
             "file://host/w/p.png",
+            "file://host/w/a%20b.pdf#3",
         ];
         let out = std::process::Command::new("kitty")
             .args(["+runpy", PROBE])
@@ -374,7 +381,9 @@ print('PROBE' + json.dumps({'bad': [str(b) for b in bad], 'acts': acts, 'qat': s
         assert_eq!(exec(&argv(urls[2]), &bin), ["view", "/w/n.md#L3"]);
         assert_eq!(exec(&argv(urls[3]), &bin), ["view", "/w/n.md#L7"]);
         assert_eq!(argv(urls[4]), [m.clone(), "view".into(), "/w/n.md".into()]);
-        assert_eq!(argv(urls[5]), [m, "view".into(), "/w/p.png".into()]);
+        assert_eq!(argv(urls[5]), [m.clone(), "view".into(), "/w/p.png".into()]);
+        // a PDF page link opens the viewer on that page
+        assert_eq!(argv(urls[6]), [m, "view".into(), "/w/a b.pdf#3".into()]);
 
         // the quick terminal's options exist, and the hints action is one of its choices
         let names: Vec<&str> = v["qat"].as_array().unwrap().iter().filter_map(|x| x.as_str()).collect();
