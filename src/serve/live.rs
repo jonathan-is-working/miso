@@ -51,7 +51,6 @@ pub struct Row {
 }
 
 impl Row {
-    #[allow(dead_code)] // used by `miso attach`
     pub fn state(&self) -> &'static str {
         match (self.ended, self.ok) {
             (None, _) => "running",
