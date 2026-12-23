@@ -191,6 +191,28 @@ impl Running {
         Some(p.input)
     }
 
+    /// A `/command` steer still unechoed when a result arrives: claude answers a built-in command
+    /// without echoing it, and the result is its answer. They are taken as answered.
+    fn settle_commands(&self) -> Vec<SteerInput> {
+        let mut l = self.live();
+        if l.rpc.is_some() {
+            return vec![];
+        }
+        let mut out = vec![];
+        let mut i = 0;
+        while i < l.pending.len() {
+            if l.pending[i].text.trim_start().starts_with('/') {
+                if let Some(p) = l.pending.remove(i) {
+                    l.acked += 1;
+                    out.push(p.input);
+                }
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
     /// The steers written and not echoed by the time the agent stopped (an interrupt, a crash).
     pub fn unanswered(&self) -> Vec<Lost> {
         self.live().pending.drain(..).map(|p| Lost { input: p.input, unknown: p.unknown }).collect()
@@ -417,6 +439,13 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
                         ev => ev,
                     };
                     if let Event::Result { ok, detail, .. } = &ev {
+                        // a built-in command (`/help me`) is answered without an echo: the
+                        // result that follows is its answer
+                        if echoing {
+                            for s in run.settle_commands() {
+                                on_event(Event::Steered { client_id: s.client_id, items: s.items });
+                            }
+                        }
                         end.result = Some((*ok, detail.clone()));
                         // the turn is over once every message was answered and no background subagent works
                         if live {
@@ -466,6 +495,10 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
             break;
         }
     }
+    // the agent may have exited on the signal before the loop looked at the flag
+    if run.interrupt.load(Ordering::SeqCst) {
+        end.interrupted = true;
+    }
     if echoing {
         run.close_live();
     }
@@ -486,11 +519,26 @@ pub struct GitDiffer {
     prev: Option<String>,
     mark: Option<String>,
     incr: String,
-    /// Files a write tool already reported (`changes`): their change is no shell change.
-    /// with the snapshot the report was made at.
-    reported: std::collections::HashMap<String, Option<String>>,
+    /// Files a write tool already reported (`changes`), by normalised path, with the repository
+    /// and the snapshot of it the report was made at: only what changed after is a shell change.
+    reported: std::collections::HashMap<String, Reported>,
     /// Other repositories the turn works in (the thread's folder may be `~`), least recent first.
     watched: Vec<Watched>,
+}
+
+struct Reported {
+    root: Option<std::path::PathBuf>,
+    snap: Option<String>,
+}
+
+/// A path as the repository's own tools name it: its folder resolved, so that `~/x` and the
+/// real path of a link compare equal, even when the file no longer exists.
+fn norm(p: &str) -> String {
+    let path = Path::new(p);
+    match (path.parent().and_then(|d| std::fs::canonicalize(d).ok()), path.file_name()) {
+        (Some(d), Some(f)) => d.join(f).display().to_string(),
+        _ => p.to_string(),
+    }
 }
 
 /// Most repositories snapshotted besides the thread's own.
@@ -500,6 +548,8 @@ struct Watched {
     root: std::path::PathBuf,
     base: String,
     prev: String,
+    /// The latest snapshot a look took.
+    seen: String,
 }
 
 impl Watched {
@@ -507,6 +557,7 @@ impl Watched {
     /// `consume` moves that mark on (only the reader of the shell changes does).
     fn refresh(&mut self, consume: bool) -> (String, String) {
         let Ok(now) = snapshot::take(&self.root) else { return Default::default() };
+        self.seen = now.clone();
         let since_base = snapshot::diff(&self.root, &self.base, &now).map(|(d, _)| d).unwrap_or_default();
         let incr = if now == self.prev { String::new() } else { snapshot::diff_renames(&self.root, &self.prev, &now).unwrap_or_default() };
         if consume {
@@ -606,9 +657,22 @@ impl translate::Differ for GitDiffer {
                 }
             })
             .collect();
-        // remembered with the tree it was reported at: a later change of the same file is another matter
-        let at = self.prev.clone();
-        self.reported.extend(out.iter().map(|c| (c.path.clone(), at.clone())));
+        // remembered with the repository and the tree it was reported at: a later change of the
+        // same file is another matter
+        for c in &out {
+            let (root, snap) = if let Some(r) = root.as_ref().filter(|r| crate::guard::repo_relative(r, &self.cwd, &c.path).is_some()) {
+                (Some(r.clone()), self.prev.clone())
+            } else if let Some(w) = self.watched.iter().find(|w| Path::new(&c.path).starts_with(&w.root)) {
+                (Some(w.root.clone()), Some(w.seen.clone()))
+            } else {
+                // a repository the turn has not been watching: its tree as of this report
+                let dir = Path::new(&c.path).parent().map(Path::to_path_buf).unwrap_or_default();
+                let r = snapshot::root(&dir);
+                let snap = r.as_ref().and_then(|r| snapshot::take(r).ok());
+                (r, snap)
+            };
+            self.reported.insert(norm(&c.path), Reported { root, snap });
+        }
         out
     }
 
@@ -634,22 +698,47 @@ impl translate::Differ for GitDiffer {
             let (_, incr) = w.refresh(true);
             out.extend(git_changes(&w.root, &incr));
         }
-        // a file a write tool reported is the shell's only for what changed after that report
-        let now = self.prev.clone();
-        let mut since: std::collections::HashMap<String, Vec<translate::Change>> = Default::default();
-        let reported = std::mem::take(&mut self.reported);
-        out = out
-            .into_iter()
-            .filter_map(|c| {
-                let hit = reported.get(&c.path).or_else(|| c.moved_to.as_ref().and_then(|m| reported.get(m)));
-                let Some(snap) = hit else { return Some(c) };
-                let (Some(snap), Some(root), Some(now)) = (snap, &root, &now) else { return None };
-                let changes = since
-                    .entry(snap.clone())
-                    .or_insert_with(|| snapshot::diff_renames(&self.cwd, snap, now).map(|d| git_changes(root, &d)).unwrap_or_default());
-                changes.iter().find(|n| n.path == c.path).cloned()
-            })
-            .collect();
+        // a file a write tool reported is the shell's only for what changed after that report:
+        // each is read from the tree of its own repository as it was then
+        let own = root.as_ref().map(|r| norm(&r.display().to_string()));
+        let mut reported = std::mem::take(&mut self.reported);
+        let hidden = |c: &translate::Change, rep: &std::collections::HashMap<String, Reported>| {
+            rep.contains_key(&norm(&c.path)) || c.moved_to.as_ref().is_some_and(|m| rep.contains_key(&norm(m)))
+        };
+        out.retain(|c| !hidden(c, &reported));
+        let mut groups: Vec<(std::path::PathBuf, String, String, Vec<String>)> = vec![];
+        let mut kept = std::collections::HashMap::new();
+        for (path, rep) in reported.drain() {
+            let (Some(r), Some(snap)) = (rep.root.clone(), rep.snap.clone()) else { continue };
+            let now = if own.as_deref() == Some(norm(&r.display().to_string()).as_str()) {
+                if !looked {
+                    kept.insert(path, rep);
+                    continue;
+                }
+                self.prev.clone()
+            } else if let Some(w) = self.watched.iter().find(|w| w.root == r) {
+                Some(w.prev.clone())
+            } else {
+                snapshot::take(&r).ok()
+            };
+            let Some(now) = now else { continue };
+            match groups.iter_mut().find(|g| g.0 == r && g.1 == snap) {
+                Some(g) => g.3.push(path),
+                None => groups.push((r, snap, now, vec![path])),
+            }
+        }
+        self.reported = kept;
+        for (r, snap, now, paths) in groups {
+            if snap == now {
+                continue;
+            }
+            let Ok(d) = snapshot::diff_renames(&r, &snap, &now) else { continue };
+            out.extend(
+                git_changes(&r, &d)
+                    .into_iter()
+                    .filter(|c| paths.contains(&norm(&c.path)) || c.moved_to.as_ref().is_some_and(|m| paths.contains(&norm(m)))),
+            );
+        }
         out
     }
 
@@ -672,7 +761,7 @@ impl translate::Differ for GitDiffer {
                 let w = self.watched.remove(i);
                 self.watched.push(w);
             } else if let Ok(base) = snapshot::take(&root) {
-                self.watched.push(Watched { root, prev: base.clone(), base });
+                self.watched.push(Watched { root, prev: base.clone(), seen: base.clone(), base });
                 if self.watched.len() > WATCH_MAX {
                     self.watched.remove(0);
                 }
@@ -961,6 +1050,19 @@ mod tests {
     }
 
     #[test]
+    fn a_built_in_command_is_answered_by_the_result_not_lost() {
+        let r = Running::default();
+        let _rx = live(&r);
+        r.steer(input("h"), "/help me").unwrap();
+        r.steer(input("t"), "plain").unwrap();
+        let done = r.settle_commands();
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].client_id.as_deref(), Some("h"));
+        // the plain message is still unanswered
+        assert_eq!(r.unanswered().len(), 1);
+    }
+
+    #[test]
     fn a_codex_echo_is_found_among_all_the_pending_steers() {
         let r = Running::default();
         r.live().rpc = Some(std::sync::Arc::new(|_: &str, _: &str| Ok(())));
@@ -970,6 +1072,86 @@ mod tests {
         assert_eq!(r.echoed("three", None).unwrap().client_id.as_deref(), Some("c"));
         assert_eq!(r.echoed("one", None).unwrap().client_id.as_deref(), Some("a"));
         assert_eq!(r.unanswered().len(), 1);
+    }
+
+    fn reported_by_tool(d: &mut GitDiffer, f: &std::path::Path) -> Vec<translate::Change> {
+        use translate::Differ;
+        d.changes(&[f.display().to_string()])
+    }
+
+    #[test]
+    fn a_format_that_changes_nothing_shows_nothing() {
+        use translate::Differ;
+        let dir = repo("zz1");
+        let mut d = GitDiffer::start(&dir).unwrap();
+        let f = dir.join("a.txt");
+        std::fs::write(&f, "a\n").unwrap();
+        reported_by_tool(&mut d, &f);
+        assert!(d.shell_changes().is_empty());
+    }
+    #[test]
+    fn an_edit_a_format_and_an_edit_are_each_shown_once() {
+        use translate::Differ;
+        let dir = repo("zz2");
+        let mut d = GitDiffer::start(&dir).unwrap();
+        let f = dir.join("README");
+        std::fs::write(&f, "x\n1\n").unwrap();
+        reported_by_tool(&mut d, &f);
+        std::fs::write(&f, "x\n1\nfmt\n").unwrap();
+        let s = d.shell_changes();
+        assert_eq!(s.len(), 1);
+        assert!(s[0].diff.contains("+fmt") && !s[0].diff.contains("\n+1\n"), "{s:?}");
+        std::fs::write(&f, "x\n1\nfmt\n2\n").unwrap();
+        let e = reported_by_tool(&mut d, &f);
+        assert!(e[0].diff.contains("+2"), "{e:?}");
+        assert!(d.shell_changes().is_empty());
+        std::fs::write(&f, "x\n1\nfmt\n2\nagain\n").unwrap();
+        let s = d.shell_changes();
+        assert_eq!(s.len(), 1);
+        assert!(s[0].diff.contains("+again") && !s[0].diff.contains("\n+2\n"), "{s:?}");
+    }
+    #[test]
+    fn a_shell_revert_of_an_edit_of_the_same_turn_is_shown() {
+        use translate::Differ;
+        let dir = repo("zz3");
+        let mut d = GitDiffer::start(&dir).unwrap();
+        let f = dir.join("README");
+        std::fs::write(&f, "x\n1\n").unwrap();
+        reported_by_tool(&mut d, &f);
+        std::fs::write(&f, "x\n").unwrap(); // git checkout README
+        let s = d.shell_changes();
+        assert_eq!(s.len(), 1, "the revert by the shell: {s:?}");
+    }
+    #[test]
+    fn a_formatter_in_a_watched_repository_is_shown() {
+        use translate::Differ;
+        let home = std::env::temp_dir().join(format!("zzhome-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let dir = std::fs::canonicalize(repo("zz4")).unwrap();
+        let f = dir.join("README");
+        let mut d = GitDiffer::start(&home).unwrap();
+        d.watch(&[f.display().to_string()]);
+        std::fs::write(&f, "x\n1\n").unwrap();
+        reported_by_tool(&mut d, &f);
+        std::fs::write(&f, "x\n1\nfmt\n").unwrap();
+        let s = d.shell_changes();
+        assert_eq!(s.len(), 1, "the shell's change in the watched repo: {s:?}");
+    }
+
+    #[test]
+    fn a_formatter_in_a_repository_the_thread_never_named_is_shown() {
+        use translate::Differ;
+        let home = std::env::temp_dir().join(format!("zzhome2-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let dir = std::fs::canonicalize(repo("other")).unwrap();
+        let f = dir.join("README");
+        let mut d = GitDiffer::start(&home).unwrap();
+        std::fs::write(&f, "x\n1\n").unwrap();
+        reported_by_tool(&mut d, &f);
+        std::fs::write(&f, "x\n1\nfmt\n").unwrap();
+        let s = d.shell_changes();
+        assert_eq!(s.len(), 1, "{s:?}");
+        assert!(s[0].diff.contains("+fmt"), "{}", s[0].diff);
     }
 
     #[test]

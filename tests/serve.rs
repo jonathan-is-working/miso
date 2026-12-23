@@ -1413,6 +1413,40 @@ fn interrupting_with_a_message_pending_stops_the_agent_and_its_children() {
 }
 
 #[test]
+fn esc_while_claude_waits_for_a_background_subagent_ends_the_turn_as_interrupted() {
+    let (f, pid, _) = live_fixture("steer-bg-esc", &[("FAKE_TOOL_SLEEP", "30".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:bg go");
+    let mut notes = until(&mut ws, &|m| m["method"] == "item/completed" && m["params"]["item"]["text"] == "launched");
+    notes.extend(steer(&mut ws, &thread, &turn, "b1", "pending").1);
+    let t0 = Instant::now();
+    send(&mut ws, json!({"id": "int", "method": "turn/interrupt", "params": {"threadId": thread, "turnId": turn}}));
+    let n = until_completed(&mut ws);
+    assert_eq!(n.last().unwrap()["params"]["turn"]["status"], "interrupted");
+    assert!(t0.elapsed() < Duration::from_secs(15));
+    assert!(!commentary(&n).iter().any(|c| c.contains("send it again")), "{:?}", commentary(&n));
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn a_built_in_command_steer_is_not_waited_for_nor_called_lost() {
+    let (f, pid, _) = live_fixture("steer-builtin", &[("FAKE_TOOL_SLEEP", "1.5".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:tool go");
+    let mut notes = until(&mut ws, &is_command_start);
+    notes.extend(steer(&mut ws, &thread, &turn, "h1", "/help me").1);
+    let t0 = Instant::now();
+    notes.extend(until_completed(&mut ws));
+    assert!(t0.elapsed() < Duration::from_secs(10), "waited for an echo that never comes");
+    assert!(!commentary(&notes).iter().any(|c| c.contains("send it again")), "{:?}", commentary(&notes));
+    assert!(user_texts(&completed_items(&notes)).iter().any(|u| u.0 == "h1"));
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
+    assert_agent_gone(&pid);
+}
+
+#[test]
 fn an_agent_that_takes_no_message_while_it_works_has_the_client_queue_it() {
     let f = single_agent_fixture("steer-agy", "antigravity", "agy-files");
     let mut f = f;

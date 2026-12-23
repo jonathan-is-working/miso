@@ -9,7 +9,7 @@ Messages are echoed (`--replay-user-messages`) when the agent takes them in, lik
 a tool boundary; one that arrives after the last boundary starts a new turn.
 FAKE_LOG receives `stdin: <text>` for every message read, FAKE_PID the pid.
 """
-import json, os, queue, sys, threading, time
+import json, signal, os, queue, sys, threading, time
 
 prompt = sys.argv[1]
 sid = "fake-live-session"
@@ -69,6 +69,8 @@ def boundary():
         t = text_of(line)
         log("stdin: " + t)
         seen.append(t)
+        if t.startswith("/help"):
+            continue  # a built-in command is answered by the result, never echoed
         echo(t, json.loads(line).get("uuid"))
 
 
@@ -105,6 +107,8 @@ elif "live:bg" in prompt:
     out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "ag1", "content": "Async agent launched"}]}, "parent_tool_use_id": None})
     assistant([{"type": "text", "text": "launched"}])
     result("launched")
+    # on Esc claude leaves at once and cleanly
+    signal.signal(signal.SIGINT, lambda *_: os._exit(0))
     # with the stdin closed claude drops its background work (after its ceiling) and exits
     end = time.time() + nap
     while time.time() < end:
