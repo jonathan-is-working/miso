@@ -111,7 +111,8 @@ fn working_bytes(repo: &Path, rel: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Copy the changed files into `<out>/HEAD` and `<out>/worktree` (or `index`).
-/// A renamed file is stored under its new name on both sides, so it shows as an edit.
+/// A renamed file keeps its old name on the left and its new one on the right: `kitten diff` pairs
+/// the two by content and shows the rename.
 pub fn build_trees(repo: &Path, staged: bool, paths: &[PathBuf], out: &Path) -> Result<Trees, String> {
     let changes = changes(repo, staged, paths)?;
     let (left, right) = (out.join("HEAD"), out.join(if staged { "index" } else { "worktree" }));
@@ -126,7 +127,7 @@ pub fn build_trees(repo: &Path, staged: bool, paths: &[PathBuf], out: &Path) -> 
             other => other.new_path(),
         };
         if !matches!(c, Change::Added(_)) && head {
-            write_file(&left, new, &show(format!("HEAD:{old}"))?)?;
+            write_file(&left, old, &show(format!("HEAD:{old}"))?)?;
         }
         if !matches!(c, Change::Deleted(_)) {
             let data = if staged { show(format!(":{new}"))? } else { working_bytes(repo, new)? };
@@ -226,8 +227,9 @@ mod tests {
         assert!(!t.right.join("gone.txt").exists());
         assert!(!t.left.join("fresh.txt").exists());
         assert_eq!(read(t.right.join("fresh.txt")).as_deref(), Some("new\n"));
-        // the rename sits under its new name on both sides
-        assert!(read(t.left.join("new name.txt")).unwrap().starts_with("a long enough line"));
+        // the rename keeps its old name on the left and its new name on the right
+        assert!(read(t.left.join("old name.txt")).unwrap().starts_with("a long enough line"));
+        assert!(!t.left.join("new name.txt").exists() && !t.right.join("old name.txt").exists());
         assert!(t.right.join("new name.txt").exists());
         assert_eq!(t.changes.len(), 4);
     }

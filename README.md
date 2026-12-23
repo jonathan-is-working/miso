@@ -156,7 +156,7 @@ Outside kitty, PDFs and pictures print a notice naming the export command; text,
 
 **Export, for scripts and the TUI.** `miso view --export-pages doc.pdf --dir out [--first N --last M] [--width PX]` writes one PNG per page and prints one absolute path per line (cached: an unchanged PDF is not rendered again). `miso view --export logo.svg --dir out` converts a picture to PNG and prints its path.
 
-**`miso diff [--staged] [<path>...]`** copies the changed files (HEAD on the left, the working tree or, with `--staged`, the index on the right; untracked files, deletions and renames included) into a temporary folder pair and opens `kitten diff` on it. Renames show as an edit under the new name. Outside kitty, or without `kitten`, it runs `git diff --color` through git's pager.
+**`miso diff [--staged] [<path>...]`** copies the changed files (HEAD on the left, the working tree or, with `--staged`, the index on the right; untracked files, deletions and renames included) into a temporary folder pair and opens `kitten diff` on it. A rename keeps its old name on the left and its new one on the right, so `kitten diff` pairs them. Outside kitty, or without `kitten`, it runs `git diff --color` through git's pager.
 
 **`miso kitty-setup [--dry-run]`** writes into the kitty config folder (`$KITTY_CONFIG_DIRECTORY`, else `~/.config/kitty`), after a timestamped `.bak-` copy of any file it changes, and does nothing when run again:
 
