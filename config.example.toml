@@ -58,6 +58,17 @@ learn = true
 # "augment": every model the native CLIs offer is a routing candidate next to your [[profile]]
 # entries; "off": only your own profiles are (cost control, e.g. a single cheap profile).
 catalog = "augment"
+# Continuity: for each message of a conversation, keep the agent that holds it (its session and
+# prompt cache are warm, and it delegates reading to the cheap native subagents of its own CLI:
+# ~/.claude/agents, ~/.codex/agents, ~/.gemini/config/agents) unless a switch clearly wins, so no
+# selector call is made. It switches when the agent is under switch_min_quota_pct % of quota or
+# failed, or when the task needs a class it cannot reach (a long conversation, switch_cost_tokens
+# or more, only switches at high risk or a wide scope while the agent can delegate). A model
+# picked by hand always wins. "off": the previous routing. Fusion tiers only (eco never uses it);
+# the rules are the [[continuity_rule]] entries of the decision table.
+continuity = "on"
+switch_min_quota_pct = 15
+switch_cost_tokens = 40000
 # A decision table of your own (class and review rules, see src/fusion/table.toml in the
 # sources) replaces the embedded one. Without this line, ~/.config/miso/fusion-table.toml is read
 # when it exists. A broken table is a startup error naming the file and the rule.
