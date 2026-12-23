@@ -14,6 +14,7 @@ mod interactive;
 mod limits;
 mod proc;
 mod quotas;
+mod refresh;
 mod registry;
 mod selector;
 mod serve;
@@ -128,6 +129,8 @@ enum Cmd {
         #[arg(long)]
         refresh: bool,
     },
+    /// Re-read the models every CLI offers (the /model list and the native model router's files)
+    RefreshModels,
     /// Pick a session to resume in the Codex UI (same as `miso ui -- resume`)
     Sessions,
     /// Reopen a session in the Codex UI: without an id the most recent one of this folder
@@ -293,6 +296,16 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
                 extra.push(cli.prompt.join(" "));
             }
             serve::ui::run(load_cfg()?, cwd.clone(), &extra)
+        }
+        Some(Cmd::RefreshModels) => {
+            let cfg = load_cfg()?;
+            for b in refresh::run_real(&cfg) {
+                println!("{}", st.bold(&b.title));
+                for n in &b.notes {
+                    println!("  {}", if n.starts_with('✗') { st.red(n) } else { st.dim(n) });
+                }
+            }
+            Ok(ExitCode::SUCCESS)
         }
         Some(Cmd::Models { refresh }) => {
             let cfg = load_cfg()?;

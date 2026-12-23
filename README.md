@@ -88,6 +88,7 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 | `miso continue "<prompt>"` | Continue the current project's task natively with zero selector calls |
 | `miso route [--tier T \| --eco] "<prompt>"` | Preview routing decision and quota checks without launching an agent (also lists agents cooling down). With a review tier it also shows the review the prompt would get: pattern and roles |
 | `miso models [--refresh]` | List native models and supported reasoning efforts across all CLIs |
+| `miso refresh-models` | Re-read the models of every CLI (and refresh the native model router's files); `/refresh-models` in the TUI |
 | `miso profiles` · `miso doctor` | Inspect configured profiles and verify installed CLIs and selector; clears an agent held out for a login failure once its login check passes |
 | `miso status` · `miso history` | Inspect the current project's task state and recent runs |
 | `miso stats [--days N] [--json] [--project]` | What the local history says about the routing: per profile (success, median duration, cost, undo and override rates), per review pattern (accept rate, escalations, extra cost) and per kind of request. Local data only |

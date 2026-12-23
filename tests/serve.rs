@@ -379,6 +379,44 @@ fn unknown_methods_get_a_json_rpc_error() {
 
 #[test]
 fn rate_limits_are_read_before_a_turn_and_pushed_after_it() {
+#[test]
+fn refresh_models_reports_the_catalogue_and_the_native_router_without_failing() {
+    // a fake native router (never the real installer) and its models.json
+    let root = std::env::temp_dir().join(format!("miso-serve-refresh-router-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("router/lib")).unwrap();
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    std::fs::write(root.join("router/lib/router_models.py"), "").unwrap();
+    std::fs::write(
+        root.join("router/install.sh"),
+        "#!/usr/bin/env bash\necho '  install codex/balanced_worker.toml'\necho '  unchanged agy/x.md'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("home/models.json"),
+        r#"{"tools":{"codex":{"tiers":{"fast":{"model":"gpt-6-luna","effort":"low"}}},"agy":{"tiers":{"fast":{"model":"gemini-helium-low","level":"low"}}}}}"#,
+    )
+    .unwrap();
+    let router = root.join("router");
+    let make = move |fake: &Path| {
+        format!(
+            "reference = \"fake\"\n[cli]\nclaude = \"{}\"\ncodex = \"/nonexistent/codex\"\nantigravity = \"/nonexistent/agy\"\n[native_router]\npath = \"{}\"\n[[profile]]\nid = \"fake\"\nagent = \"claude\"\nmodel = \"m\"\neffort = \"low\"\n",
+            fake.display(),
+            router.display()
+        )
+    };
+    let f = fixture_with("refresh", &make, &[("NATIVE_MODEL_ROUTER_HOME", root.join("home").display().to_string())]);
+    let mut ws = client(&f);
+    handshake(&mut ws, &f.project);
+    let (r, _) = call(&mut ws, "rf", "account/rateLimits/read", json!({"threadId": "miso:refresh-models"}));
+    let names: Vec<String> =
+        r["result"]["rateLimitsByLimitId"].as_object().unwrap().values().map(|b| b["limitName"].as_str().unwrap().to_string()).collect();
+    assert!(names.iter().any(|n| n.starts_with("Catalogue: ") && n.contains("Claude 9")), "{names:?}");
+    assert!(names.iter().any(|n| n == "Codex: fast luna low\nupdated: codex/balanced_worker.toml"), "{names:?}");
+    assert!(names.iter().any(|n| n == "Agy: fast helium low"), "{names:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
     let f = fixture("usage", None, None);
     let mut ws = client(&f);
     let thread = handshake(&mut ws, &f.project);

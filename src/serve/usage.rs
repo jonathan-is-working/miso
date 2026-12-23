@@ -168,7 +168,7 @@ pub fn provider_buckets(agents: &[(&str, Option<&AgentQuota>)], now: u64) -> Vec
     out
 }
 
-fn bucket(id: &str, title: &str, note: &str, wins: &[Win], extras: &[Extra]) -> Value {
+pub fn bucket(id: &str, title: &str, note: &str, wins: &[Win], extras: &[Extra]) -> Value {
     let mut b = snapshot(wins, extras);
     b["limitId"] = json!(id);
     b["limitName"] = json!(if note.is_empty() { title.to_string() } else { format!("{title}\n{note}") });

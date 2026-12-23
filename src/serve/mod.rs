@@ -356,8 +356,15 @@ fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, v: Value) {
         // reading a quota can take seconds (`claude -p /usage`): answered from a thread
         let (sh, tx) = (sh.clone(), tx.clone());
         let all = v["params"]["threadId"].as_str() == Some(usage::ALL_PROVIDERS);
+        let refresh = v["params"]["threadId"].as_str() == Some(crate::refresh::MARKER);
         std::thread::spawn(move || {
-            let result = if all { all_providers(&sh) } else { usage::read_result(rate_limits(&sh)) };
+            let result = if refresh {
+                refresh_models(&sh)
+            } else if all {
+                all_providers(&sh)
+            } else {
+                usage::read_result(rate_limits(&sh))
+            };
             let _ = tx.send(json!({"id": id, "result": result}));
         });
         return;
@@ -367,6 +374,17 @@ fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, v: Value) {
         Err((code, message)) => json!({"id": id, "error": {"code": code, "message": message}}),
     };
     let _ = tx.send(reply);
+}
+
+/// The answer to `/refresh-models`: the refresh report as one bucket per block (`limitName` is
+/// "title\nnotes", the client draws it as a history cell).
+fn refresh_models(sh: &Shared) -> Value {
+    let buckets: Vec<Value> = crate::refresh::run_real(&sh.cfg)
+        .into_iter()
+        .enumerate()
+        .map(|(i, b)| usage::bucket(&format!("refresh:{i:02}"), &b.title, &b.notes.join(" · "), &[], &[]))
+        .collect();
+    usage::providers_result(buckets)
 }
 
 /// `MISO_SERVE_TRACE=1`: every frame, in both directions, goes to `serve-trace.jsonl`.

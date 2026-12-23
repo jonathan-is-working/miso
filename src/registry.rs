@@ -312,6 +312,9 @@ pub struct Config {
     /// `[routing]`: eco / fusion mode and the review tiers.
     #[serde(default)]
     pub routing: RoutingConfig,
+    /// `[native_router]`: the user's native model router, refreshed by `miso refresh-models`.
+    #[serde(default)]
+    pub native_router: NativeRouterConfig,
     /// The fusion decision table in force (embedded, or the `routing.table` file).
     #[serde(skip)]
     pub table: std::sync::Arc<crate::fusion::table::Table>,
@@ -331,6 +334,23 @@ fn d_min_remaining() -> f64 {
 
 fn d_avoid_below() -> f64 {
     20.0
+}
+
+/// `[native_router]`
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct NativeRouterConfig {
+    /// Folder of the native-model-router checkout (else found from its `models.json`, else
+    /// `~/Projects/native-model-router`).
+    pub path: Option<String>,
+    /// Tools the refresh renders files for: any of "claude", "codex", "agy".
+    pub tools: Vec<String>,
+}
+
+impl Default for NativeRouterConfig {
+    fn default() -> Self {
+        NativeRouterConfig { path: None, tools: vec!["codex".into(), "agy".into()] }
+    }
 }
 
 /// `[routing]`: `eco` keeps the quota-saving routing (one pass, cheapest capable
