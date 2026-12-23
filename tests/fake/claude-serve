@@ -2,6 +2,7 @@
 # Fake `claude` for the app-server tests: streams text, runs a command, writes a file.
 # FAKE_SLEEP=n keeps the turn open n seconds (interrupt tests). Records argv in $FAKE_LOG.
 echo "$*" >> "${FAKE_LOG:-/dev/null}"
+[ "$*" = "-p /model" ] && { echo 'Usage: /model <name>. Available: sonnet, opus, haiku, fable, best, or a full model ID.'; exit 0; }
 case "$*" in *"/usage"*)  # the quota probe
   echo '{"result":"Current session: 25% used · resets 7pm (UTC)\nCurrent week (all models): 8% used · resets Nov 20, 7pm (UTC)"}'
   exit 0 ;;
@@ -16,7 +17,6 @@ echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"typ
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Looking around."}]}}'
 echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo hi"}}]}}'
 echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"hi"}]}}'
-[ -n "$FAKE_EXTRA_FILE" ] && [ ! -e "$FAKE_EXTRA_FILE" ] && printf 'not the draft\n' > "$FAKE_EXTRA_FILE"
 case "$prompt" in *"use agents"*)  # two parallel native subagents, as `claude -p --output-format stream-json` reports them
   echo '{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"ag1","name":"Agent","input":{"subagent_type":"Explore","description":"List the files","prompt":"list"}},{"type":"tool_use","id":"ag2","name":"Agent","input":{"subagent_type":"worker","description":"Edit the docs","prompt":"edit"}}]}}'
   sleep 0.4
@@ -27,6 +27,7 @@ case "$prompt" in *"use agents"*)  # two parallel native subagents, as `claude -
   echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"ag1","content":"2 files"}]}}'
   echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"ag2","content":"done"}]}}' ;;
 esac
+[ -n "$FAKE_EXTRA_FILE" ] && [ ! -e "$FAKE_EXTRA_FILE" ] && printf 'not the draft\n' > "$FAKE_EXTRA_FILE"
 case "$*" in *"--model e"*) printf 'better\n' > hello.txt; echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"escalated: fixed\"}]}}"; echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"escalated: fixed\",\"session_id\":\"$sid\",\"total_cost_usd\":0.02,\"usage\":{\"input_tokens\":20,\"output_tokens\":9}}"; exit 0 ;; esac
 case "$prompt" in *"show image"*)  # reads an image kept outside the working tree
   img="${TMPDIR:-/tmp}/miso-fake-pic-$$.png"

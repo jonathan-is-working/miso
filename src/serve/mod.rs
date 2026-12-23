@@ -1253,6 +1253,7 @@ mod tests {
         let cat = Catalog {
             fetched_at: 0,
             errors: vec![],
+            claude_discovered: false,
             models: vec![
                 info(AgentKind::Claude, "opus", "Opus 5.5", &["low", "medium", "high", "xhigh", "max"]),
                 info(AgentKind::Codex, "gpt-6", "GPT-6", &["low", "high", "ultra"]),

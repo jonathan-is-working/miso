@@ -70,6 +70,8 @@ fn spawn_server(dir: &Path, project: &Path, envs: &[(String, String)]) -> (Child
         .env("MISO_STATE_DIR", dir.join("state"))
         // codex's own rate limits are read from its session files: never the machine's
         .env("CODEX_HOME", dir.join("codex-home"))
+        // the native model router's catalogue is read from here: never the machine's
+        .env("NATIVE_MODEL_ROUTER_HOME", dir.join("router-home"))
         .env("NO_COLOR", "1")
         .env("MISO_SERVE_TOKEN", TOKEN)
         .stdout(Stdio::piped());
@@ -208,8 +210,6 @@ fn a_turn_streams_text_a_command_and_a_file_change() {
     assert!(f.project.join("hello.txt").exists());
 }
 
-#[test]
-fn an_edit_is_sent_as_the_real_server_sends_it() {
 /// The agent lists of a turn, in order (`model/rerouted` with the `miso:agents` marker).
 fn agent_lists(notes: &[Value]) -> Vec<Value> {
     notes
@@ -251,6 +251,8 @@ fn native_subagents_are_listed_while_they_work_and_the_list_ends_with_the_turn()
     assert!(!notes.iter().any(|n| n["params"]["item"]["command"].as_str().is_some_and(|c| c == "ls")), "{notes:?}");
 }
 
+#[test]
+fn an_edit_is_sent_as_the_real_server_sends_it() {
     let f = fixture("edit", None, None);
     let mut ws = client(&f);
     let thread = handshake(&mut ws, &f.project);
@@ -378,8 +380,6 @@ fn unknown_methods_get_a_json_rpc_error() {
 }
 
 #[test]
-fn rate_limits_are_read_before_a_turn_and_pushed_after_it() {
-#[test]
 fn refresh_models_reports_the_catalogue_and_the_native_router_without_failing() {
     // a fake native router (never the real installer) and its models.json
     let root = std::env::temp_dir().join(format!("miso-serve-refresh-router-{}", std::process::id()));
@@ -417,6 +417,8 @@ fn refresh_models_reports_the_catalogue_and_the_native_router_without_failing() 
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn rate_limits_are_read_before_a_turn_and_pushed_after_it() {
     let f = fixture("usage", None, None);
     let mut ws = client(&f);
     let thread = handshake(&mut ws, &f.project);
@@ -526,6 +528,10 @@ fn a_cascade_at_tier_high_shows_the_judge_and_accepts() {
     assert!(!all.contains("◆ escalate"), "an accepted draft is not escalated: {all}");
     assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
     assert_eq!(std::fs::read_to_string(f.project.join("hello.txt")).unwrap(), "hello\n");
+    // the judge shows under the prompt bar while it works
+    let judged =
+        agent_lists(&notes).iter().any(|l| l["agents"].as_array().unwrap().iter().any(|a| a["name"] == "judge" && a["state"] == "running"));
+    assert!(judged, "{:?}", agent_lists(&notes));
     // every pass is a task of the history: main, then the judge of the same chain
     let t = tasks_json(&f);
     let tasks = t["tasks"].as_array().unwrap();
@@ -566,10 +572,6 @@ fn a_rejected_draft_is_put_back_and_the_escalation_streams() {
     assert_eq!(roles, ["main", "judge", "escalate"]);
     assert_eq!(t["tasks"][1]["runs"][0]["verdict"], "reject");
 }
-    // the judge shows under the prompt bar while it works
-    let judged =
-        agent_lists(&notes).iter().any(|l| l["agents"].as_array().unwrap().iter().any(|a| a["name"] == "judge" && a["state"] == "running"));
-    assert!(judged, "{:?}", agent_lists(&notes));
 
 #[test]
 fn interrupting_during_the_review_stops_the_whole_chain() {
