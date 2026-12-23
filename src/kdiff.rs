@@ -120,17 +120,24 @@ pub fn build_trees(repo: &Path, staged: bool, paths: &[PathBuf], out: &Path) -> 
     std::fs::create_dir_all(&right).map_err(|e| e.to_string())?;
     let head = has_head(repo);
     let show = |spec: String| git(repo, &["show", &spec]);
+    // a side that cannot be read (a submodule, a directory where a file was, a file git cannot
+    // show) is a note in its place: one odd entry must not hide the other changes
+    let note = |r: Result<Vec<u8>, String>| r.unwrap_or_else(|e| format!("<cannot show this side: {e}>\n").into_bytes());
     for c in &changes {
         let new = c.new_path();
+        // git lists an untracked repository (or a directory) as `name/`: nothing to compare
+        if new.ends_with('/') {
+            continue;
+        }
         let old = match c {
             Change::Renamed(o, _) => o.as_str(),
             other => other.new_path(),
         };
         if !matches!(c, Change::Added(_)) && head {
-            write_file(&left, old, &show(format!("HEAD:{old}"))?)?;
+            write_file(&left, old, &note(show(format!("HEAD:{old}"))))?;
         }
         if !matches!(c, Change::Deleted(_)) {
-            let data = if staged { show(format!(":{new}"))? } else { working_bytes(repo, new)? };
+            let data = note(if staged { show(format!(":{new}")) } else { working_bytes(repo, new) });
             write_file(&right, new, &data)?;
         }
     }
@@ -247,6 +254,24 @@ mod tests {
         assert!(t.right.ends_with("index"));
         let t = build_trees(&r, false, &[PathBuf::from("gone.txt")], &tmp_dir("kdiff-paths")).unwrap();
         assert_eq!(t.changes, [Change::Modified("gone.txt".into())]);
+    }
+
+    #[test]
+    fn a_nested_repository_or_a_directory_in_place_of_a_file_does_not_stop_the_diff() {
+        let r = repo();
+        std::fs::write(r.join("keep.txt"), "one\nTWO\n").unwrap();
+        // an untracked repository inside the work tree is listed by git as `inner/`
+        let inner = r.join("inner");
+        std::fs::create_dir_all(&inner).unwrap();
+        g(&inner, &["init", "-q"]);
+        std::fs::write(inner.join("f"), "x").unwrap();
+        // a tracked file replaced by a directory
+        std::fs::remove_file(r.join("gone.txt")).unwrap();
+        std::fs::create_dir(r.join("gone.txt")).unwrap();
+        std::fs::write(r.join("gone.txt/inside"), "x").unwrap();
+        let t = build_trees(&r, false, &[], &tmp_dir("kdiff-odd")).expect("one odd entry must not fail the whole diff");
+        assert_eq!(std::fs::read_to_string(t.right.join("keep.txt")).unwrap(), "one\nTWO\n");
+        assert!(t.changes.iter().any(|c| c.new_path() == "keep.txt"));
     }
 
     #[test]
