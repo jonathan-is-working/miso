@@ -124,10 +124,14 @@ fn write_index(state: &Path, thread: &str, rows: &mut [Row]) {
     }
     let path = index_path(state, thread);
     let Some(dir) = path.parent() else { return };
-    let tmp = dir.join(format!("{thread}.json.tmp"));
+    // one temp file per write: servers of the same thread (and the heartbeat) can write at once
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = dir.join(format!("{thread}.json.{me}-{}.tmp", SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let _ = std::fs::create_dir_all(dir);
     if let Ok(body) = serde_json::to_string(rows) {
-        let _ = std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, &path));
+        if std::fs::write(&tmp, body).and_then(|()| std::fs::rename(&tmp, &path)).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
     }
 }
 
@@ -437,12 +441,69 @@ pub fn claude_transcript(home: &Path, session: &str, tool_use_id: &str) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     fn tmp(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("miso-live-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    fn row(id: &str) -> Row {
+        Row {
+            id: id.into(),
+            name: id.into(),
+            kind: "fusion".into(),
+            agent: "claude".into(),
+            started: 1,
+            ended: Some(2),
+            ok: Some(true),
+            transcript: None,
+            miso_log: "x".into(),
+            model: None,
+            task: "t".repeat(2000),
+            session: None,
+            pid: None,
+            heartbeat: None,
+        }
+    }
+
+    /// Several servers can write the index of one thread: a reader must never see half a file.
+    #[test]
+    fn concurrent_writers_never_leave_a_torn_index() {
+        let d = tmp("race");
+        write_index(&d, "t-r", &mut [row("seed")]);
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let reader = {
+            let (d, stop) = (d.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut torn = 0;
+                while !stop.load(Ordering::SeqCst) {
+                    let body = std::fs::read_to_string(index_path(&d, "t-r")).unwrap_or_default();
+                    if serde_json::from_str::<Vec<Row>>(&body).is_err() {
+                        torn += 1;
+                    }
+                }
+                torn
+            })
+        };
+        let writers: Vec<_> = (0..6)
+            .map(|w| {
+                let d = d.clone();
+                std::thread::spawn(move || {
+                    for i in 0..150 {
+                        write_index(&d, "t-r", &mut [row(&format!("w{w}-{i}")), row("b")]);
+                    }
+                })
+            })
+            .collect();
+        writers.into_iter().for_each(|w| w.join().unwrap());
+        stop.store(true, Ordering::SeqCst);
+        assert_eq!(reader.join().unwrap(), 0, "a reader saw a torn or missing index");
+        let left: Vec<_> = std::fs::read_dir(d.join("agents")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, [std::ffi::OsString::from("t-r.json")], "no temp file is left behind");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -463,7 +524,7 @@ mod tests {
         let rows = read_index(&d, "t-1");
         assert!(rows.iter().all(|r| r.ended.is_some()));
         assert_eq!(rows[0].state(), "done");
-        assert!(!d.join("agents/t-1.json.tmp").exists());
+        assert!(std::fs::read_dir(d.join("agents")).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".tmp")));
         let _ = std::fs::remove_dir_all(&d);
     }
 
