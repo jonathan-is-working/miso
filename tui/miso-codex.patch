@@ -1,0 +1,321 @@
+From e408532f0ad664d663abbc0648643b6fc2454fd4 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 01:24:20 +0100
+Subject: [PATCH] feat(tui): add Miso branding and a family model picker
+
+---
+ NOTICE                                      |   2 +
+ codex-rs/tui/src/app/event_dispatch.rs      |   3 +
+ codex-rs/tui/src/app_event.rs               |   3 +
+ codex-rs/tui/src/chatwidget.rs              |   2 +-
+ codex-rs/tui/src/chatwidget/model_popups.rs | 137 ++++++++++++++++++--
+ codex-rs/tui/src/history_cell/session.rs    |  14 +-
+ codex-rs/tui/src/onboarding/welcome.rs      |   4 +-
+ codex-rs/tui/src/style.rs                   |   4 +-
+ 8 files changed, 148 insertions(+), 21 deletions(-)
+
+diff --git a/NOTICE b/NOTICE
+index 2805899..f68379a 100644
+--- a/NOTICE
++++ b/NOTICE
+@@ -4,3 +4,5 @@ Copyright 2025 OpenAI
+ This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
+ Copyright (c) 2016-2022 Florian Dehau
+ Copyright (c) 2023-2025 The Ratatui Developers
++
++The terminal UI (codex-rs/tui) in this tree is modified for Miso (branding, provider-family model picker).
+diff --git a/codex-rs/tui/src/app/event_dispatch.rs b/codex-rs/tui/src/app/event_dispatch.rs
+index 5234c60..017b93d 100644
+--- a/codex-rs/tui/src/app/event_dispatch.rs
++++ b/codex-rs/tui/src/app/event_dispatch.rs
+@@ -3092,6 +3092,9 @@ impl App {
+             AppEvent::OpenAllModelsPopup => {
+                 self.chat_widget.open_all_models_popup();
+             }
++            AppEvent::OpenFamilyModelsPopup { family } => {
++                self.chat_widget.open_family_models_popup(family);
++            }
+             AppEvent::OpenFullAccessConfirmation {
+                 preset,
+                 return_to_permissions,
+diff --git a/codex-rs/tui/src/app_event.rs b/codex-rs/tui/src/app_event.rs
+index 516df03..b1ecd20 100644
+--- a/codex-rs/tui/src/app_event.rs
++++ b/codex-rs/tui/src/app_event.rs
+@@ -1842,6 +1842,9 @@ pub(crate) enum AppEvent {
+     /// Open the full model picker (non-auto models).
+     OpenAllModelsPopup,
+ 
++    /// Miso: open the models of one provider family.
++    OpenFamilyModelsPopup { family: String },
++
+     /// Open the confirmation prompt before enabling full access mode.
+     OpenFullAccessConfirmation {
+         preset: ApprovalPreset,
+diff --git a/codex-rs/tui/src/chatwidget.rs b/codex-rs/tui/src/chatwidget.rs
+index d333995..6bbfae2 100644
+--- a/codex-rs/tui/src/chatwidget.rs
++++ b/codex-rs/tui/src/chatwidget.rs
+@@ -2277,7 +2277,7 @@ impl Drop for ChatWidget {
+     }
+ }
+ 
+-const PLACEHOLDER: &str = "Ask Codex to do anything";
++const PLACEHOLDER: &str = "Ask Miso to do anything";
+ const SIDE_PLACEHOLDER: &str = "Ask a follow-up question";
+ 
+ // Extract the first bold (Markdown) element in the form **...** from `s`.
+diff --git a/codex-rs/tui/src/chatwidget/model_popups.rs b/codex-rs/tui/src/chatwidget/model_popups.rs
+index e8b5e3c..6b36812 100644
+--- a/codex-rs/tui/src/chatwidget/model_popups.rs
++++ b/codex-rs/tui/src/chatwidget/model_popups.rs
+@@ -12,6 +12,7 @@ pub(super) const MODEL_OPTIONS_VIEW_ID: &str = "model-options";
+ pub(super) const MODEL_LOADING_VIEW_ID: &str = "model-loading";
+ pub(super) const MODEL_SELECTION_VIEW_ID: &str = "model-selection";
+ pub(super) const ALL_MODELS_SELECTION_VIEW_ID: &str = "all-models-selection";
++pub(super) const FAMILY_MODELS_VIEW_ID: &str = "family-models-selection";
+ 
+ impl ChatWidget {
+     /// Open a popup to choose a quick auto model. Selecting "All models"
+@@ -279,8 +280,122 @@ impl ChatWidget {
+             return;
+         }
+ 
+-        let mut items: Vec<SelectionItem> = Vec::new();
++        // Miso: more than one provider family -> pick the family first.
++        let families = Self::miso_families(&presets);
++        if families.len() > 1 {
++            let model_ids: Vec<String> = families.iter().map(|f| (*f).to_string()).collect();
++            let (current_model, _) = self.selected_model_and_effort();
++            let items: Vec<SelectionItem> = families
++                .iter()
++                .map(|family| {
++                    let count = presets
++                        .iter()
++                        .filter(|p| Self::miso_family(&p.model) == *family)
++                        .count();
++                    let family_owned = (*family).to_string();
++                    let scoped = self.scope_model_picker_event();
++                    let actions: Vec<SelectionAction> = vec![Box::new(move |tx| {
++                        tx.send(scoped(AppEvent::OpenFamilyModelsPopup {
++                            family: family_owned.clone(),
++                        }));
++                    })];
++                    SelectionItem {
++                        search_value: Some((*family).to_string()),
++                        name: (*family).to_string(),
++                        description: Some(format!("{count} model{}", if count == 1 { "" } else { "s" })),
++                        is_current: Self::miso_family(&current_model) == *family,
++                        actions,
++                        dismiss_on_select: false,
++                        dismiss_parent_on_child_accept: true,
++                        ..Default::default()
++                    }
++                })
++                .collect();
++            let header = self.model_menu_header("Select Model", "Choose a provider family.");
++            self.show_model_selection_view(
++                model_ids,
++                SelectionViewParams {
++                    view_id: Some(view_id),
++                    items,
++                    header,
++                    is_searchable: true,
++                    auto_number_shortcuts: false,
++                    search_placeholder: Some("Type to filter".to_string()),
++                    ..SelectionViewParams::picker()
++                },
++            );
++            return;
++        }
++
+         let model_ids = presets.iter().map(|preset| preset.model.clone()).collect();
++        let items = self.miso_model_items(presets);
++        let header = self.model_menu_header("Select Model and Effort", "");
++        self.show_model_selection_view(
++            model_ids,
++            SelectionViewParams {
++                view_id: Some(view_id),
++                items,
++                header,
++                is_searchable: true,
++                auto_number_shortcuts: false,
++                search_placeholder: Some("Type to filter".to_string()),
++                ..SelectionViewParams::picker()
++            },
++        );
++    }
++
++    /// Miso: the provider family of a model id (`miso-*`, `claude:`, `codex:`, `antigravity:`).
++    fn miso_family(model: &str) -> &'static str {
++        if model.starts_with("miso-") {
++            "Miso"
++        } else if model.starts_with("claude:") {
++            "Claude"
++        } else if model.starts_with("codex:") {
++            "Codex"
++        } else if model.starts_with("antigravity:") {
++            "Agy"
++        } else {
++            "Other"
++        }
++    }
++
++    /// Families present in `presets`, in the fixed Miso / Claude / Codex / Agy / Other order.
++    fn miso_families(presets: &[ModelPreset]) -> Vec<&'static str> {
++        ["Miso", "Claude", "Codex", "Agy", "Other"]
++            .into_iter()
++            .filter(|family| presets.iter().any(|p| Self::miso_family(&p.model) == *family))
++            .collect()
++    }
++
++    /// Open the model list of one family (second step of the Miso picker).
++    pub(crate) fn open_family_models_popup(&mut self, family: String) {
++        let presets: Vec<ModelPreset> = self
++            .model_catalog
++            .try_list_models()
++            .unwrap_or_default()
++            .into_iter()
++            .filter(|preset| preset.show_in_picker && Self::miso_family(&preset.model) == family)
++            .collect();
++        if presets.is_empty() {
++            self.add_info_message(format!("No {family} models available."), /*hint*/ None);
++            return;
++        }
++        let items = self.miso_model_items(presets);
++        let header = self.model_menu_header(&format!("Select {family} Model"), "");
++        self.bottom_pane.show_selection_view(SelectionViewParams {
++            view_id: Some(FAMILY_MODELS_VIEW_ID),
++            items,
++            header,
++            is_searchable: true,
++            auto_number_shortcuts: false,
++            search_placeholder: Some("Type to filter".to_string()),
++            ..SelectionViewParams::picker()
++        });
++    }
++
++    /// Rows of a model list; the "Family · " prefix of the display name is dropped.
++    fn miso_model_items(&self, presets: Vec<ModelPreset>) -> Vec<SelectionItem> {
++        let mut items: Vec<SelectionItem> = Vec::new();
+         let (current_model, _) = self.selected_model_and_effort();
+         for preset in presets.into_iter() {
+             let description =
+@@ -301,8 +416,13 @@ impl ChatWidget {
+                     model: preset_for_event,
+                 }));
+             })];
++            let name = match preset.display_name.split_once(" · ") {
++                Some((_, rest)) => rest.to_string(),
++                None => preset.display_name.clone(),
++            };
+             items.push(SelectionItem {
+-                name: preset.display_name.clone(),
++                search_value: Some(format!("{name} {}", preset.model)),
++                name,
+                 description,
+                 is_current,
+                 secondary_action: direct_effort.and_then(|effort| {
+@@ -314,17 +434,7 @@ impl ChatWidget {
+                 ..Default::default()
+             });
+         }
+-
+-        let header = self.model_menu_header("Select Model and Effort", "");
+-        self.show_model_selection_view(
+-            model_ids,
+-            SelectionViewParams {
+-                view_id: Some(view_id),
+-                items,
+-                header,
+-                ..SelectionViewParams::picker()
+-            },
+-        );
++        items
+     }
+ 
+     fn model_selection_actions(
+@@ -676,6 +786,7 @@ impl ChatWidget {
+             header,
+             items,
+             initial_selected_idx,
++            auto_number_shortcuts: false,
+             ..SelectionViewParams::picker()
+         });
+     }
+diff --git a/codex-rs/tui/src/history_cell/session.rs b/codex-rs/tui/src/history_cell/session.rs
+index 4ac47df..2f2703d 100644
+--- a/codex-rs/tui/src/history_cell/session.rs
++++ b/codex-rs/tui/src/history_cell/session.rs
+@@ -40,12 +40,20 @@ pub(crate) fn with_border_with_inner_width(
+     out
+ }
+ 
++/// Miso: the version shown in the header (`MISO_VERSION`, else the Codex build's own).
++fn miso_version(default: &str) -> String {
++    std::env::var("MISO_VERSION")
++        .ok()
++        .filter(|v| !v.trim().is_empty())
++        .unwrap_or_else(|| default.to_string())
++}
++
+ /// Brand title shared by the session header and the status card; each owns its own indentation.
+ pub(crate) fn codex_title(version: &str) -> Vec<Span<'static>> {
+     vec![
+         ">_ ".fg(accent_color()),
+-        "OpenAI Codex".bold(),
+-        format!(" (v{version})").dim(),
++        "Miso".bold(),
++        format!(" (v{})", miso_version(version)).dim(),
+     ]
+ }
+ 
+@@ -406,7 +414,7 @@ impl HistoryCell for SessionHeaderHistoryCell {
+ 
+     fn raw_lines(&self) -> Vec<Line<'static>> {
+         let mut lines = vec![
+-            Line::from(format!("OpenAI Codex (v{})", self.version)),
++            Line::from(format!("Miso (v{})", miso_version(self.version))),
+             Line::from(format!(
+                 "model: {}{}",
+                 self.model,
+diff --git a/codex-rs/tui/src/onboarding/welcome.rs b/codex-rs/tui/src/onboarding/welcome.rs
+index 127cdfb..2e13738 100644
+--- a/codex-rs/tui/src/onboarding/welcome.rs
++++ b/codex-rs/tui/src/onboarding/welcome.rs
+@@ -133,8 +133,8 @@ impl WidgetRef for &WelcomeWidget {
+         lines.push(Line::from(vec![
+             "  ".into(),
+             "Welcome to ".into(),
+-            "Codex".bold(),
+-            ", OpenAI's command-line coding agent".into(),
++            "Miso".bold(),
++            ", the multi-agent coding router".into(),
+         ]));
+ 
+         Paragraph::new(lines)
+diff --git a/codex-rs/tui/src/style.rs b/codex-rs/tui/src/style.rs
+index bcda59d..3cea20a 100644
+--- a/codex-rs/tui/src/style.rs
++++ b/codex-rs/tui/src/style.rs
+@@ -19,7 +19,7 @@ use ratatui::style::Color;
+ use ratatui::style::Modifier;
+ use ratatui::style::Style;
+ 
+-const LIGHT_BG_ACCENT_RGB: (u8, u8, u8) = (28, 100, 200);
++const LIGHT_BG_ACCENT_RGB: (u8, u8, u8) = (98, 76, 131); // Miso
+ 
+ /// ChatGPT Blue 100 (#A4CDFB), used for selection fills on light backgrounds.
+ pub(crate) const CHATGPT_BLUE_100: (u8, u8, u8) = (164, 205, 251);
+@@ -28,7 +28,7 @@ pub(crate) const CHATGPT_BLUE_100: (u8, u8, u8) = (164, 205, 251);
+ pub(crate) const CHATGPT_BLUE_200: (u8, u8, u8) = (99, 168, 248);
+ 
+ /// Shared accent for picker selection backgrounds and transcript foreground emphasis.
+-pub(crate) const UI_ACCENT: (u8, u8, u8) = CHATGPT_BLUE_200;
++pub(crate) const UI_ACCENT: (u8, u8, u8) = (187, 154, 247); // Miso
+ 
+ /// The result marker inherits the row fill, including the reverse-video selection fallback.
+ pub(crate) fn task_marker(unread: bool, row: Style) -> ratatui::text::Span<'static> {
+-- 
+2.56.1
+

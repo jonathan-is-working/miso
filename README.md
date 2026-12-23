@@ -143,7 +143,7 @@ miso serve --listen ws://127.0.0.1:0   # only the server (port 0: a free port, p
 MISO_TOKEN=<token> codex --remote ws://127.0.0.1:PORT --remote-auth-token-env MISO_TOKEN   # any Codex TUI (0.179); `miso serve` prints the line
 ```
 
-- The TUI runs with its own `CODEX_HOME` (`~/.miso/codex-home`, `MISO_CODEX_HOME` to change it): your `~/.codex` is never read or written. `MISO_CODEX_BIN` points to another `codex` executable.
+- The TUI runs with its own `CODEX_HOME` (`~/.miso/codex-home`, `MISO_CODEX_HOME` to change it): your `~/.codex` is never read or written. `MISO_CODEX_BIN` points to another TUI executable (see Miso TUI below).
 - The model picker lists `miso · standard | high | max | eco` (the tier, Miso picks the agent) and each enabled profile (a manual choice). A line `◆ agent · model · effort · source: reason` opens each answer to show which agent took it; a thread keeps one native session per agent, so follow-ups resume.
 - Commands, file changes, plans, token usage, `/diff` and interrupt (Esc) are translated from the agents' events.
 - **Fusion in the TUI.** With the model `miso · high` or `miso · max` (or `[routing] tier = "high"|"max"`, the default model of the picker), a turn that wrote files in a git repository is reviewed like `miso run --tier high`: the main pass streams as usual, then the plan (`◆ fusion·high · cascade — ... · judge a, escalate b`), each judge or critic as one dim line (`◇ judge codex-default: revise · 2 issues (high)` and its issues), an escalation or revision under a header (`◆ escalate claude-sonnet`) that streams like a normal pass, a line when a rejected draft was put back (with its snapshot and `git restore` command) and a final summary (`◆ fusion·high · cascade · main → judge x reject (2 issues) → draft put back → escalated to y`). Reviewers run read-only and the working tree is checked after each pass. Esc stops the whole chain. A profile picked by hand is a single pass. Every pass is recorded in `tasks.json` (role, verdict, tier, `chain_id`), so `miso stats` and learning include served turns.
@@ -156,6 +156,13 @@ MISO_TOKEN=<token> codex --remote ws://127.0.0.1:PORT --remote-auth-token-env MI
 Limits: approvals are not forwarded (agents run headless with `[chat] permissions`, and the TUI's permission switcher changes nothing); a review shows its passes as commentary lines (no collapsible group); a pass cannot be steered while it runs; plugins, skills and apps are stubbed (empty or an error); history keeps the items of each turn but not the agents' own transcripts (the native session does); the status line shows the usage of the thread's agent under the name of the `codex` bucket, the only one the client reads; the server is meant for loopback only; ACP profiles are not supported.
 
 ---
+
+### Miso TUI
+
+`miso ui` runs the Miso build of the Codex terminal UI: a local, modified copy of the Apache-2.0 [openai/codex](https://github.com/openai/codex) TUI (tag `rust-v0.179.0`) with the Miso name, accent colour and a model picker in three steps (family Miso / Claude / Codex / Agy, then the model, then the reasoning level; type to filter, Esc goes back).
+
+- **Build.** `scripts/build-tui.sh` builds `vendor/codex` (gitignored, local branch `miso`; the script clones the tag and applies `tui/miso-codex.patch` on a fresh checkout) and installs `~/.miso/bin/miso-tui` (`MISO_TUI_DEST` to change it). The first build takes a while (a Rust 1.99 toolchain, installed for that folder only, and a few GB of build output).
+- **Lookup.** `MISO_CODEX_BIN`, then `~/.miso/bin/miso-tui`, then a `miso-tui` next to the `miso` executable, then `codex` on PATH. With the stock `codex`, `miso ui` prints one line and works as before (no family step).
 
 ## 🔌 ACP agents
 

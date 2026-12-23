@@ -13,9 +13,22 @@ pub fn codex_home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join(".miso/codex-home")
 }
 
-/// The codex executable the TUI runs.
-pub fn codex_bin() -> String {
-    std::env::var("MISO_CODEX_BIN").unwrap_or_else(|_| "codex".into())
+/// The TUI executable and whether it is the Miso build (`false`: the stock `codex` on PATH).
+///
+/// Looked up in order: `MISO_CODEX_BIN`, `~/.miso/bin/miso-tui`, a `miso-tui` next to the miso
+/// executable, then `codex` on PATH.
+pub fn tui_bin() -> (String, bool) {
+    if let Ok(b) = std::env::var("MISO_CODEX_BIN") {
+        return (b, true);
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("miso-tui")));
+    for c in [Some(home.join(".miso/bin/miso-tui")), beside].into_iter().flatten() {
+        if c.is_file() {
+            return (c.to_string_lossy().into_owned(), true);
+        }
+    }
+    ("codex".into(), false)
 }
 
 /// The variable that carries the run's token to the client.
@@ -31,7 +44,7 @@ pub fn client_command(bin: &str, addr: std::net::SocketAddr, home: &Path, token:
     if !extra.iter().any(|a| a == "--cd" || a == "-C" || a.starts_with("--cd=")) {
         c.arg("--cd").arg(cwd);
     }
-    c.args(extra).env("CODEX_HOME", home).env(TOKEN_ENV, token);
+    c.args(extra).env("CODEX_HOME", home).env(TOKEN_ENV, token).env("MISO_VERSION", env!("CARGO_PKG_VERSION"));
     c
 }
 
@@ -96,9 +109,13 @@ pub fn run(cfg: Config, cwd: PathBuf, extra: &[String]) -> Result<ExitCode, Stri
         super::shutdown(&sh);
         std::process::exit(130);
     });
-    let mut cmd = client_command(&codex_bin(), server.addr, &home, &token, &cwd, extra);
+    let (bin, miso_build) = tui_bin();
+    if !miso_build {
+        eprintln!("miso ui: miso-tui not found, using the stock Codex UI (build it with scripts/build-tui.sh)");
+    }
+    let mut cmd = client_command(&bin, server.addr, &home, &token, &cwd, extra);
     cmd.current_dir(&cwd);
-    let status = cmd.status().map_err(|e| format!("cannot start `{}`: {e} (set MISO_CODEX_BIN)", codex_bin()));
+    let status = cmd.status().map_err(|e| format!("cannot start `{bin}`: {e} (set MISO_CODEX_BIN)"));
     server.stop();
     let status = status?;
     Ok(ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8))
