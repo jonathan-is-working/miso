@@ -262,7 +262,16 @@ impl Runner for ServeRunner<'_> {
         }));
         // Codex subagents are only announced by thread id: their rollout files say more
         let mut watch = (profile.agent == AgentKind::Codex).then(super::codex_watch::Watch::default);
+        let mut rec = super::live::Recorder::start(
+            &self.sh.state_dir,
+            self.thread,
+            &agent_id,
+            headless::word(spec.role),
+            profile.agent,
+            profile.model.as_deref(),
+        );
         let out = run_pass(cfg, &profile, &spec.prompt, spec.resume.as_deref(), self.cwd, self.run, &mut |ev| {
+            rec.on_event(ev);
             if let Some(w) = watch.as_mut() {
                 for extra in w.on_event(ev) {
                     (self.send)(lock(self.tr).event(extra));
@@ -293,6 +302,7 @@ impl Runner for ServeRunner<'_> {
                 lock(&self.sh.usage).events.insert(spec.profile.agent as usize, w.clone());
             }
         });
+        rec.finish(out.status == Status::Finished);
         (self.send)(lock(self.tr).event(Event::SubagentEnd { id: agent_id, ok: out.status == Status::Finished }));
         if !spec.read_only {
             (self.send)(lock(self.tr).flush());
@@ -510,7 +520,9 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
     let profile = exec::headless_profile(&sh.cfg, &decision.profile);
     lock(&sh.usage).agent = Some((kind, decision.profile.model.clone()));
     let mut seen_text = false;
+    let mut rec = super::live::Recorder::start(&sh.state_dir, id, "main", "main", kind, decision.profile.model.as_deref());
     let main = run_pass(&sh.cfg, &profile, request, resume.as_deref(), cwd, run, &mut |ev| {
+        rec.on_event(ev);
         seen_text |= matches!(ev, Event::Text(_) | Event::TextDelta(_));
         match ev {
             Event::Result { final_text: Some(t), .. } if !seen_text => send(lock(tr).event(Event::Text(t.clone()))),
@@ -520,6 +532,7 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
             ev => send(lock(tr).event(ev.clone())),
         }
     });
+    rec.finish(main.status == Status::Finished);
     if let Some(t) = lock(&sh.threads).get_mut(id) {
         if let Some(s) = &main.session {
             t.sessions[kind as usize] = Some(s.clone());
