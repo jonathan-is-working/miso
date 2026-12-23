@@ -109,6 +109,7 @@ pub fn ensure_home_config(conf: &Path) {
 }
 
 pub fn run(cfg: Config, cwd: PathBuf, extra: &[String]) -> Result<ExitCode, String> {
+    let cfg_ui = cfg.ui.clone();
     let home = codex_home();
     std::fs::create_dir_all(&home).map_err(|e| format!("cannot create {}: {e}", home.display()))?;
     // shown settings of the isolated home, written once: the tool calls stay visible after a turn
@@ -127,6 +128,10 @@ pub fn run(cfg: Config, cwd: PathBuf, extra: &[String]) -> Result<ExitCode, Stri
     }
     let mut cmd = client_command(&bin, server.addr, &home, &token, &cwd, extra);
     cmd.current_dir(&cwd);
+    let user_home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    if let Some(theme) = cfg_ui.theme_file_in(&user_home) {
+        cmd.env("MISO_THEME_FILE", theme);
+    }
     let status = cmd.status().map_err(|e| format!("cannot start `{bin}`: {e} (set MISO_CODEX_BIN)"));
     server.stop();
     let status = status?;
@@ -135,6 +140,24 @@ pub fn run(cfg: Config, cwd: PathBuf, extra: &[String]) -> Result<ExitCode, Stri
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_theme_file_is_the_configured_one_else_the_default_when_it_exists() {
+        use crate::registry::UiConfig;
+        let home = std::env::temp_dir().join(format!("miso-ui-theme-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("second-brain/data")).unwrap();
+        let ui = UiConfig::default();
+        assert_eq!(ui.theme_file_in(&home), None, "no file: the TUI keeps its own colours");
+        std::fs::write(home.join("second-brain/data/theme.json"), "{}").unwrap();
+        assert_eq!(ui.theme_file_in(&home), Some(home.join("second-brain/data/theme.json")));
+        std::fs::write(home.join("mine.json"), "{}").unwrap();
+        let mine = UiConfig { theme_file: Some("~/mine.json".into()) };
+        assert_eq!(mine.theme_file_in(&home), Some(home.join("mine.json")));
+        let gone = UiConfig { theme_file: Some("/nonexistent/theme.json".into()) };
+        assert_eq!(gone.theme_file_in(&home), None);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     use super::*;
 
     #[test]

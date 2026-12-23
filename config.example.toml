@@ -40,6 +40,12 @@ avoid_below_pct = 20
 #     configuration, never a review. Set mode = "eco" to get the old behaviour back.
 # Override per run with --eco / --tier <standard|high|max|eco>, per session with /eco, /tier,
 # /fusion or Ctrl-F.
+# The Miso TUI draws the vim mode (/vim) as a badge at the right of the status line, in the colours
+# of a shared theme file (JSON with hex colours: bg, accent, ok, theme, due, warn). Default:
+# ~/second-brain/data/theme.json when it exists, else built-in colours.
+# [ui]
+# theme_file = "~/second-brain/data/theme.json"
+
 # `miso refresh-models` (and /refresh-models in the TUI) also refreshes the native model router
 # (your checkout with install.sh and lib/router_models.py), when you have it.
 # Without `path` it is found from the `source` of ~/.native-model-router/models.json, then

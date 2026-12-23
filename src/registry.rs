@@ -312,6 +312,9 @@ pub struct Config {
     /// `[routing]`: eco / fusion mode and the review tiers.
     #[serde(default)]
     pub routing: RoutingConfig,
+    /// `[ui]`: how the Miso TUI looks.
+    #[serde(default)]
+    pub ui: UiConfig,
     /// `[native_router]`: the user's native model router, refreshed by `miso refresh-models`.
     #[serde(default)]
     pub native_router: NativeRouterConfig,
@@ -334,6 +337,31 @@ fn d_min_remaining() -> f64 {
 
 fn d_avoid_below() -> f64 {
     20.0
+}
+
+/// `[ui]`
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct UiConfig {
+    /// Theme file (JSON, hex colours under `bg`, `accent`, `ok`, `theme`, `due`, `warn`) the TUI
+    /// takes the colour of its vim-mode badge from. Default: `~/second-brain/data/theme.json`
+    /// when it exists.
+    pub theme_file: Option<String>,
+}
+
+impl UiConfig {
+    /// The theme file to export as `MISO_THEME_FILE`: the configured one, else the default one,
+    /// when it exists (a missing file leaves the TUI its built-in colours).
+    pub fn theme_file_in(&self, home: &std::path::Path) -> Option<std::path::PathBuf> {
+        let path = match &self.theme_file {
+            Some(p) => match p.strip_prefix("~/") {
+                Some(rest) => home.join(rest),
+                None => std::path::PathBuf::from(p),
+            },
+            None => home.join("second-brain/data/theme.json"),
+        };
+        path.is_file().then_some(path)
+    }
 }
 
 /// `[native_router]`
