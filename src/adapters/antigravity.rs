@@ -69,7 +69,8 @@ impl Adapter for Antigravity {
                         }
                     }
                     // a subagent (`invoke_subagent`): launched at once, it works in the background; the
-                    // result comes back as a `system_message` step, which is what ends it
+                    // result comes back as a `system_message` step, which is what ends it; that step names
+                    // no subagent (see the test), so the oldest running one ends
                     Some("subagent") => {
                         let conv = s["conversation_id"].as_str().unwrap_or("");
                         for (i, a) in s["subagent_info"]["subagents"].as_array().into_iter().flatten().enumerate() {
@@ -192,6 +193,23 @@ mod tests {
         let back =
             r#"{"event":"step_update","step_update":{"conversation_id":"c","step_index":4,"state":"DONE","step_type":"system_message"}}"#;
         assert_eq!(a.parse_line(back), vec![Event::SubagentEnd { id: "<oldest>".into(), ok: true }]);
+    }
+
+    #[test]
+    fn the_recorded_handback_step_names_nobody_so_the_oldest_subagent_ends() {
+        // In the recorded stream the `system_message` step that hands a subagent's result back has
+        // only the conversation, the step index, the state and a duration: nothing says which
+        // subagent it is (the child's own conversation id shows up on the launch step only). If
+        // agy ever adds a field here, this test tells: match on it, keep oldest-first as fallback.
+        let text = include_str!("../../tests/fixtures/antigravity/subagent.jsonl");
+        let step: serde_json::Value = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .find(|v| v["step_update"]["step_type"] == "system_message")
+            .unwrap();
+        let mut keys: Vec<&str> = step["step_update"].as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["conversation_id", "duration_seconds", "state", "step_index", "step_type"]);
     }
 
     #[test]
