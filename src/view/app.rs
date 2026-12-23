@@ -71,8 +71,11 @@ pub fn load(path: &Path, at: Option<usize>, tools: &Tools, cache_root: &Path, wi
         }
         Kind::Pdf => {
             let pages = pdf::page_count(tools, path)?;
+            if pages == 0 {
+                return Err(format!("{} has no pages", path.display()));
+            }
             let cache = cache_root.join(pdf::cache_key(path)?);
-            let page = at.map(|p| p as u32).unwrap_or(1).clamp(1, pages.max(1));
+            let page = at.map_or(1, |p| u32::try_from(p).unwrap_or(u32::MAX)).clamp(1, pages);
             let mut d = PdfDoc { path: path.to_path_buf(), cache, pages, page, texts: None };
             let (png, size) = pdf_page(tools, &mut d, page)?;
             Content::Image(ImageView { png, size, pdf: Some(d), note: String::new(), frames: vec![] })
@@ -662,10 +665,26 @@ impl App {
     }
 }
 
+/// What a panic writes before the terminal is restored: the picture is taken off the screen.
+fn panic_cleanup(out: &mut impl Write) {
+    let _ = out.write_all(kitty::delete().as_bytes()).and_then(|()| out.flush());
+}
+
+/// Chained after `ratatui::init`'s hook (which restores the terminal), so a panic in the viewer
+/// leaves neither raw mode nor a placed image behind.
+fn install_panic_cleanup() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        panic_cleanup(&mut std::io::stdout().lock());
+        previous(info);
+    }));
+}
+
 pub fn run_tui(path: PathBuf, l: Loaded, tools: Tools, cache_root: PathBuf) -> Result<(), String> {
     let size = ratatui::crossterm::terminal::size().unwrap_or((80, 24));
     let mut app = App::new(path, l, tools, cache_root, size);
     let mut term = ratatui::init();
+    install_panic_cleanup();
     let mut result = Ok(());
     loop {
         if let Err(e) = term.draw(|f| app.draw(f)) {
@@ -851,6 +870,96 @@ mod tests {
         assert!(screen(&t).contains("animated GIF, 2 frames"), "{}", screen(&t));
         let seq = a.after_draw();
         assert!(seq.contains("a=T,f=100") && seq.contains("a=f,i=4242") && seq.contains("a=a,i=4242,s=3,v=1"), "{seq:?}");
+    }
+
+    /// Draws `a` on terminals of odd sizes, scrolls it, searches it: none of it may panic.
+    fn poke(mut a: App) {
+        for (w, h) in [(1u16, 1u16), (2, 2), (3, 1), (40, 8), (200, 3)] {
+            let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+            a.w = w as usize;
+            a.h = h.saturating_sub(1) as usize;
+            t.draw(|f| a.draw(f)).unwrap();
+            for c in "jjjkGgl$0h/x\n:5\nnN".chars() {
+                a.key(key(match c {
+                    '\n' => KeyCode::Enter,
+                    c => KeyCode::Char(c),
+                }));
+                t.draw(|f| a.draw(f)).unwrap();
+            }
+            a.key(key(KeyCode::Esc));
+            a.after_draw();
+        }
+    }
+
+    #[test]
+    fn odd_text_does_not_panic_the_viewer() {
+        let cases: [(&str, Vec<u8>); 9] = [
+            ("empty.txt", vec![]),
+            ("empty.md", vec![]),
+            ("empty.csv", vec![]),
+            ("blank.md", b"\n\n   \n".to_vec()),
+            ("ragged.csv", b"a,b,c\n1\n1,2,3,4,5\n\n,,\n\"x\n".to_vec()),
+            ("ragged.tsv", b"a\tb\n\t\t\t\n".to_vec()),
+            ("latin1.txt", b"caf\xe9 \xff\xfe\n\x1b]52;c;eA==\x07 tab\there\r\n".to_vec()),
+            ("emoji.md", "# \u{1f600} 中文标题\n\n| a | b |\n|--|--|\n| 1 |\n\n```\ncode\n```\n> quote\n".as_bytes().to_vec()),
+            ("one.txt", b"no newline at the end".to_vec()),
+        ];
+        for (name, body) in cases {
+            let d = kind::tmp("odd");
+            let p = d.join(name);
+            std::fs::write(&p, &body).unwrap();
+            for width in [0, 1, 2, 40] {
+                let l = load(&p, None, &Tools::default(), &d.join("cache"), width).unwrap_or_else(|e| panic!("{name}: {e}"));
+                dump(&l.content, &p);
+                poke(App::new(p.clone(), l, Tools::default(), d.join("cache"), (40, 8)));
+            }
+            let l = load(&p, Some(usize::MAX), &Tools::default(), &d.join("cache"), 40).unwrap();
+            poke(App::new(p.clone(), l, Tools::default(), d.join("cache"), (40, 8)));
+        }
+    }
+
+    #[test]
+    fn a_directory_with_odd_names_lists() {
+        let d = kind::tmp("oddnames");
+        for n in ["with space.txt", "quo'te\".md", "hash#1.md", "-dash"] {
+            std::fs::write(d.join(n), "x").unwrap();
+        }
+        let l = load(&d, None, &Tools::default(), &d.join("cache"), 40).unwrap();
+        poke(App::new(d.clone(), l, Tools::default(), d.join("cache"), (40, 8)));
+    }
+
+    #[test]
+    fn a_pdf_with_no_pages_says_so() {
+        let d = kind::tmp("pdf0");
+        let tools = Tools { pdfinfo: kind::fake_tool(&d, "pdfinfo", "echo 'Pages: 0'"), ..Tools::default() };
+        let pdf = d.join("z.pdf");
+        std::fs::write(&pdf, "%PDF").unwrap();
+        let err = load(&pdf, None, &tools, &d.join("cache"), 40).err().expect("an error");
+        assert!(err.contains("no pages"), "{err}");
+    }
+
+    #[test]
+    fn a_page_number_too_big_for_u32_clamps_to_the_last_page() {
+        let d = kind::tmp("pdfbig");
+        let png = "\\211PNG\\r\\n\\032\\n\\0\\0\\0\\rIHDR\\0\\0\\3\\350\\0\\0\\7\\320";
+        let tools = Tools {
+            pdfinfo: kind::fake_tool(&d, "pdfinfo", "echo 'Pages: 3'"),
+            pdftoppm: kind::fake_tool(&d, "pdftoppm", &format!("for last; do :; done\nprintf '{png}' > \"$last.png\"")),
+            ..Tools::default()
+        };
+        let pdf = d.join("b.pdf");
+        std::fs::write(&pdf, "%PDF").unwrap();
+        // 2^32 + 1 truncates to page 1 with a plain `as u32`
+        let l = load(&pdf, Some((1usize << 32) + 1), &tools, &d.join("cache"), 40).unwrap();
+        let Content::Image(ImageView { pdf: Some(doc), .. }) = &l.content else { panic!("an image") };
+        assert_eq!(doc.page, 3);
+    }
+
+    #[test]
+    fn a_panic_takes_the_picture_off_the_screen() {
+        let mut out = Vec::new();
+        panic_cleanup(&mut out);
+        assert_eq!(String::from_utf8(out).unwrap(), kitty::delete());
     }
 
     #[test]
