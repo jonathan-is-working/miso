@@ -7,6 +7,7 @@
 //! At the fusion tiers a turn is followed by the review chain of `miso run` (see `turn`).
 
 pub mod agents;
+pub mod codex_watch;
 pub mod exec;
 pub mod history;
 pub mod models;

@@ -260,7 +260,14 @@ impl Runner for ServeRunner<'_> {
             name: headless::word(spec.role).into(),
             task: who.clone(),
         }));
+        // Codex subagents are only announced by thread id: their rollout files say more
+        let mut watch = (profile.agent == AgentKind::Codex).then(super::codex_watch::Watch::default);
         let out = run_pass(cfg, &profile, &spec.prompt, spec.resume.as_deref(), self.cwd, self.run, &mut |ev| {
+            if let Some(w) = watch.as_mut() {
+                for extra in w.on_event(ev) {
+                    (self.send)(lock(self.tr).event(extra));
+                }
+            }
             let progress = match ev {
                 Event::ToolCall { title, .. } => Some((Some(title.clone()), 0)),
                 Event::Tool(t) => Some((Some(t.clone()), 0)),
