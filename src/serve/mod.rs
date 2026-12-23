@@ -10,6 +10,7 @@ pub mod agents;
 pub mod codex_watch;
 pub mod exec;
 pub mod history;
+pub mod live;
 pub mod models;
 pub mod translate;
 pub mod turn;

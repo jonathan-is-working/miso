@@ -25,13 +25,14 @@ impl Drop for Fixture {
 
 type Ws = WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
 
+fn plain_config(fake: &Path) -> String {
+    format!(
+        "reference = \"fake\"\n[cli]\nclaude = \"{}\"\ncodex = \"/nonexistent/codex\"\nantigravity = \"/nonexistent/agy\"\n[chat]\npermissions = \"edits\"\n[[profile]]\nid = \"fake\"\nagent = \"claude\"\nmodel = \"m\"\neffort = \"low\"\n",
+        fake.display()
+    )
+}
+
 fn fixture(tag: &str, sleep: Option<&str>, log: Option<&Path>) -> Fixture {
-    let plain = |fake: &Path| {
-        format!(
-            "reference = \"fake\"\n[cli]\nclaude = \"{}\"\ncodex = \"/nonexistent/codex\"\nantigravity = \"/nonexistent/agy\"\n[chat]\npermissions = \"edits\"\n[[profile]]\nid = \"fake\"\nagent = \"claude\"\nmodel = \"m\"\neffort = \"low\"\n",
-            fake.display()
-        )
-    };
     let mut envs: Vec<(&str, String)> = vec![];
     if let Some(l) = log {
         envs.push(("FAKE_LOG", l.display().to_string()));
@@ -39,7 +40,7 @@ fn fixture(tag: &str, sleep: Option<&str>, log: Option<&Path>) -> Fixture {
     if let Some(s) = sleep {
         envs.push(("FAKE_SLEEP", s.to_string()));
     }
-    fixture_with(tag, &plain, &envs)
+    fixture_with(tag, &plain_config, &envs)
 }
 
 fn fixture_with(tag: &str, make_cfg: &dyn Fn(&Path) -> String, envs: &[(&str, String)]) -> Fixture {
@@ -864,4 +865,65 @@ fn a_saved_default_model_and_level_survive_a_restart() {
     until_completed(&mut ws);
     let all = std::fs::read_to_string(&log).unwrap();
     assert!(all.lines().any(|l| l.starts_with("ARGV") && l.contains("--model haiku --effort high")), "{all}");
+}
+
+/// `miso attach` against the state of the fixture's server.
+fn attach(f: &Fixture, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_miso"))
+        .arg("attach")
+        .args(args)
+        .current_dir(&f.project)
+        .env("MISO_CONFIG", f.dir.join("config.toml"))
+        .env("MISO_STATE_DIR", f.dir.join("state"))
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_native_subagent_can_be_listed_and_followed_while_miso_logs_the_pass() {
+    // the claude home holds the transcript of the first subagent, as Claude Code writes it
+    let dir = std::env::temp_dir().join(format!("miso-serve-attach-home-{}", std::process::id()));
+    let sub = dir.join("projects/-proj/fake-serve-session/subagents");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("agent-a1.meta.json"), r#"{"toolUseId":"ag1","agentType":"Explore"}"#).unwrap();
+    let transcript = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude/subagent_transcript.jsonl");
+    std::fs::copy(transcript, sub.join("agent-a1.jsonl")).unwrap();
+    let f = fixture_with("attach", &plain_config, &[("CLAUDE_CONFIG_DIR", dir.display().to_string())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    run_turn(&mut ws, &thread, "t1", "use agents please");
+
+    // the index: the main pass and both subagents, with where to read them
+    let out = attach(&f, &["--list", "--json", "--thread", &thread]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let rows: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let ids: Vec<&str> = rows.as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["main", "ag1", "ag2"]);
+    assert!(rows.as_array().unwrap().iter().all(|r| r["state"] == "done" && r["agent"] == "claude" && r["thread"] == thread.as_str()));
+    assert_eq!((rows[0]["kind"].as_str(), rows[1]["kind"].as_str()), (Some("fusion"), Some("native")));
+    assert_eq!(rows[1]["name"], "Explore");
+    assert!(rows[1]["transcript"].as_str().is_some_and(|p| p.ends_with("agent-a1.jsonl")), "{}", rows[1]);
+    assert!(rows[2]["transcript"].is_null(), "no transcript for the second: Miso's log stands in");
+    let log = rows[0]["miso_log"].as_str().unwrap();
+    assert!(Path::new(log).is_file());
+    assert!(std::fs::read_to_string(log).unwrap().lines().any(|l| l.contains("\"sub_start\"")));
+    assert!(f.dir.join("state/serve/agents").join(format!("{thread}.json")).is_file());
+
+    // the plain list, then the follow of each source, which ends by itself on a pipe
+    let list = String::from_utf8_lossy(&attach(&f, &["--list", "--thread", &thread]).stdout).to_string();
+    assert!(list.contains("ag1") && list.contains("native") && list.contains("done"), "{list}");
+    let out = attach(&f, &["--thread", &thread, "--exit-on-end", "ag1"]);
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(text.contains("task: Count the files") && text.contains("There are 4 files.") && text.contains("finished"), "{text}");
+    let out = attach(&f, &["--thread", &thread, "--exit-on-end", "main"]);
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(text.contains("▸ Bash echo hi") && text.contains("finished"), "{text}");
+    let out = attach(&f, &["--thread", &thread, "--exit-on-end", "ag2"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("no native transcript"), "{}", String::from_utf8_lossy(&out.stdout));
+    // without a thread: the newest one of the folder
+    assert!(attach(&f, &["--list"]).status.success());
+    assert!(!attach(&f, &["--thread", "nope", "--list"]).status.success());
+    let _ = std::fs::remove_dir_all(&dir);
 }
