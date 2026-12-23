@@ -328,9 +328,9 @@ pub fn fmt_tokens(n: u64) -> String {
 
 /// `● name · agent · model · 12s · ↓ 1.2k tokens`.
 pub fn header(row: &Row, model: Option<&str>, tokens: u64, now: u64) -> String {
-    let mark = match row.state() {
+    let mark = match row.state_at(now) {
         "running" => "●",
-        "failed" => "✗",
+        "failed" | "lost" => "✗",
         _ => "✓",
     };
     let elapsed = row.ended.unwrap_or(now).saturating_sub(row.started);
@@ -339,6 +339,9 @@ pub fn header(row: &Row, model: Option<&str>, tokens: u64, now: u64) -> String {
 }
 
 pub fn footer(row: &Row, tokens: u64) -> String {
+    if row.ended.is_none() {
+        return format!("✗ lost (server gone) ({} tokens)", fmt_tokens(tokens));
+    }
     let d = fmt_dur(row.ended.unwrap_or(row.started).saturating_sub(row.started));
     if row.state() == "failed" {
         format!("✗ failed ({d} · {} tokens)", fmt_tokens(tokens))
@@ -498,7 +501,7 @@ pub fn rows_json(thread: &str, rows: &[Row], now: u64) -> Value {
             .map(|r| {
                 let mut v = serde_json::to_value(r).unwrap_or(Value::Null);
                 v["thread"] = json!(thread);
-                v["state"] = json!(r.state());
+                v["state"] = json!(r.state_at(now));
                 v["elapsedMs"] = json!(r.ended.unwrap_or(now).saturating_sub(r.started));
                 v
             })
@@ -514,7 +517,7 @@ fn list_text(rows: &[Row], now: u64) -> String {
             "{:>2}  {:<22} {:<8} {:<7} {:<7} {:<10} {:>7}  {}\n",
             i + 1,
             r.id,
-            r.state(),
+            r.state_at(now),
             r.agent,
             r.kind,
             r.name,
@@ -663,11 +666,11 @@ fn follow(state: &Path, thread: &str, id: &str, exit_on_end: bool) -> Result<(),
             }
         }
         screen.header(&header(&row, reader.model.as_deref(), reader.tokens, live::now_ms()));
-        if row.ended.is_some() && lines.is_empty() && !finished {
+        if (row.ended.is_some() || row.lost(live::now_ms())) && lines.is_empty() && !finished {
             for o in reader.flush() {
                 screen.show(&o);
             }
-            screen.show(&out(if row.state() == "failed" { Kind::Error } else { Kind::Note }, footer(&row, reader.tokens)));
+            screen.show(&out(if row.state_at(live::now_ms()) != "done" { Kind::Error } else { Kind::Note }, footer(&row, reader.tokens)));
             finished = true;
             ended_at = Some(Instant::now());
             // nobody to press q: leave
@@ -736,6 +739,8 @@ mod tests {
             model: None,
             task: String::new(),
             session: None,
+            pid: None,
+            heartbeat: None,
         }
     }
 
@@ -925,6 +930,26 @@ mod tests {
         for k in ["id", "name", "kind", "agent", "started", "transcript", "miso_log"] {
             assert!(v[0].get(k).is_some(), "{k}");
         }
+    }
+
+    #[test]
+    fn a_running_row_whose_server_is_gone_is_lost() {
+        let mut r = row("a", "fusion", None);
+        assert_eq!(r.state_at(50_000), "running", "no heartbeat: an older Miso, never lost");
+        r.heartbeat = Some(40_000);
+        r.pid = Some(std::process::id());
+        assert_eq!(r.state_at(45_000), "running");
+        assert_eq!(r.state_at(51_000), "lost", "silent for more than 10 s");
+        assert!(header(&r, None, 0, 51_000).starts_with("✗ "));
+        assert!(footer(&r, 0).contains("lost (server gone)"));
+        // a fresh heartbeat of a pid that does not exist
+        r.heartbeat = Some(50_000);
+        r.pid = Some(u32::MAX - 1);
+        assert_eq!(r.state_at(51_000), "lost", "dead pid");
+        let json = rows_json("t", &[r.clone()], 51_000);
+        assert_eq!(json[0]["state"], "lost");
+        r.ended = Some(50_500);
+        assert_eq!(r.state_at(99_000), "done", "an ended row is never lost");
     }
 
     #[test]

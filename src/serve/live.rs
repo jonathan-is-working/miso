@@ -48,9 +48,40 @@ pub struct Row {
     /// The native session of the pass that spawned a native subagent (where its transcript lives).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The serving process that runs this row (set while it runs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// Unix milliseconds of the serving process's last sign of life while the row runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heartbeat: Option<u64>,
+}
+
+/// A running row whose heartbeat is older than this has lost its server.
+pub const HEARTBEAT_STALE_MS: u64 = 10_000;
+/// How often the serving process refreshes the heartbeat of its running rows.
+const HEARTBEAT_EVERY: Duration = Duration::from_secs(2);
+
+fn pid_alive(pid: u32) -> bool {
+    pid == std::process::id() || Path::new(&format!("/proc/{pid}")).exists() || !Path::new("/proc/self").exists()
 }
 
 impl Row {
+    /// Running, but its server is gone (dead pid or silent heartbeat). Rows without a heartbeat
+    /// (written by an older Miso) are never lost.
+    pub fn lost(&self, now: u64) -> bool {
+        self.ended.is_none()
+            && self.heartbeat.is_some_and(|h| now.saturating_sub(h) > HEARTBEAT_STALE_MS || self.pid.is_some_and(|p| !pid_alive(p)))
+    }
+
+    /// `state()`, with `lost` for a running row whose server is gone.
+    pub fn state_at(&self, now: u64) -> &'static str {
+        if self.lost(now) {
+            "lost"
+        } else {
+            self.state()
+        }
+    }
+
     pub fn state(&self) -> &'static str {
         match (self.ended, self.ok) {
             (None, _) => "running",
@@ -85,7 +116,12 @@ pub fn read_index(state: &Path, thread: &str) -> Vec<Row> {
     std::fs::read_to_string(index_path(state, thread)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
-fn write_index(state: &Path, thread: &str, rows: &[Row]) {
+fn write_index(state: &Path, thread: &str, rows: &mut [Row]) {
+    // rows of another (dead) server keep their own pid and old heartbeat
+    let (me, now) = (std::process::id(), now_ms());
+    for r in rows.iter_mut().filter(|r| r.ended.is_none() && r.pid.is_none_or(|p| p == me)) {
+        (r.pid, r.heartbeat) = (Some(me), Some(now));
+    }
     let path = index_path(state, thread);
     let Some(dir) = path.parent() else { return };
     let tmp = dir.join(format!("{thread}.json.tmp"));
@@ -104,6 +140,25 @@ fn with_rows<R>(state: &Path, thread: &str, f: impl FnOnce(&mut Vec<Row>) -> R) 
     let r = f(rows);
     write_index(state, thread, rows);
     r
+}
+
+/// Refreshes the heartbeat of the running rows of this process every couple of seconds.
+fn ensure_heartbeat() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = std::thread::Builder::new().name("miso-heartbeat".into()).spawn(|| loop {
+            std::thread::sleep(HEARTBEAT_EVERY);
+            let mut g = ROWS.lock().unwrap_or_else(|e| e.into_inner());
+            for (path, rows) in g.get_or_insert_with(HashMap::new).iter_mut() {
+                if rows.iter().any(|r| r.ended.is_none() && r.pid == Some(std::process::id())) {
+                    if let (Some(dir), Some(name)) = (path.parent(), path.file_stem().and_then(|n| n.to_str())) {
+                        let state = dir.parent().unwrap_or(dir);
+                        write_index(state, name, rows);
+                    }
+                }
+            }
+        });
+    });
 }
 
 pub fn now_ms() -> u64 {
@@ -186,6 +241,7 @@ impl Recorder {
             enabled,
         };
         if enabled {
+            ensure_heartbeat();
             let row = Row {
                 id: id.into(),
                 name: name.into(),
@@ -199,6 +255,8 @@ impl Recorder {
                 model: model.map(String::from),
                 task: String::new(),
                 session: None,
+                pid: None,
+                heartbeat: None,
             };
             with_rows(state, thread, |rows| {
                 rows.retain(|r| r.id != id);
@@ -244,6 +302,8 @@ impl Recorder {
                     model: None,
                     task: task.clone(),
                     session: self.session.clone(),
+                    pid: None,
+                    heartbeat: None,
                 };
                 if !self.live.contains(id) {
                     self.live.push(id.clone());
@@ -405,6 +465,25 @@ mod tests {
         assert_eq!(rows[0].state(), "done");
         assert!(!d.join("agents/t-1.json.tmp").exists());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_running_row_carries_the_pid_and_heartbeat_of_its_server_and_a_dead_server_keeps_its_own() {
+        let d = tmp("heartbeat");
+        let mut rec = Recorder::start(&d, "t-hb", "main", "main", AgentKind::Claude, None);
+        let r = read_index(&d, "t-hb").remove(0);
+        assert_eq!(r.pid, Some(std::process::id()));
+        assert!(r.heartbeat.is_some_and(|h| now_ms().saturating_sub(h) < 5_000));
+        assert!(!r.lost(now_ms()));
+        rec.finish(true);
+        // an index left by a dead server is not refreshed by this one
+        let mut stale = read_index(&d, "t-hb");
+        stale[0].ended = None;
+        (stale[0].pid, stale[0].heartbeat) = (Some(u32::MAX - 1), Some(1));
+        write_index(&d, "t-hb2", &mut stale);
+        let again = read_index(&d, "t-hb2");
+        assert_eq!((again[0].pid, again[0].heartbeat), (Some(u32::MAX - 1), Some(1)));
+        assert!(again[0].lost(now_ms()));
     }
 
     #[test]
