@@ -227,7 +227,8 @@ pub fn start(
         approval: pair(&pairs, "approval_policy").map(String::from),
         prompt: p.prompt.to_string(),
         model: p.model.map(String::from),
-        effort: p.effort.map(String::from),
+        // the one that wins in the arguments, as for `exec`; none sent when there is none
+        effort: pair(&pairs, "model_reasoning_effort").map(String::from),
         resume: p.resume.map(String::from),
     };
     let l = link.clone();
@@ -552,6 +553,16 @@ mod tests {
         assert_eq!(pair(&pairs, "sandbox_mode"), Some("workspace-write"));
         assert_eq!(pair(&pairs, "approval_policy"), Some("never"));
         assert_eq!(pair(&pairs, "model"), None);
+    }
+
+    #[test]
+    fn the_effort_sent_with_the_turn_is_the_last_one_of_the_arguments() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // the profile's effort comes first, an argument after it wins
+        let mut pairs = vec!["model_reasoning_effort=\"low\"".to_string()];
+        pairs.extend(config_pairs(&a(&["-c", "model_reasoning_effort=\"high\"", APP_FLAG])));
+        assert_eq!(pair(&pairs, "model_reasoning_effort"), Some("high"));
+        assert_eq!(pair(&pairs[..1], "model_reasoning_effort"), Some("low"));
     }
 
     #[test]
