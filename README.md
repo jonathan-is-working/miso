@@ -161,7 +161,7 @@ Limits: approvals are not forwarded (agents run headless with `[chat] permission
 
 `miso ui` runs the Miso build of the Codex terminal UI: a local, modified copy of the Apache-2.0 [openai/codex](https://github.com/openai/codex) TUI (tag `rust-v0.179.0`) with the Miso name, accent colour and a model picker in three steps (family Miso / Claude / Codex / Agy, then the model, then the reasoning level; type to filter, Esc goes back).
 
-- **Build.** `scripts/build-tui.sh` builds `vendor/codex` (gitignored, local branch `miso`; the script clones the tag and applies `tui/miso-codex.patch` on a fresh checkout) and installs `~/.miso/bin/miso-tui` (`MISO_TUI_DEST` to change it). The first build takes a while (a Rust 1.99 toolchain, installed for that folder only, and a few GB of build output).
+- **Build.** `scripts/build-tui.sh` builds `vendor/codex` (gitignored, local branch `miso`; the script clones the tag and applies `tui/miso-codex.patch` on a fresh checkout) and installs `~/.miso/bin/miso-tui` (`MISO_TUI_DEST` to change it). The first build takes a while (a Rust 1.99 toolchain, installed for that folder only, and about 14 GB of build output and git dependencies).
 - **Lookup.** `MISO_CODEX_BIN`, then `~/.miso/bin/miso-tui`, then a `miso-tui` next to the `miso` executable, then `codex` on PATH. With the stock `codex`, `miso ui` prints one line and works as before (no family step).
 
 ## 🔌 ACP agents
