@@ -1,7 +1,7 @@
 From e408532f0ad664d663abbc0648643b6fc2454fd4 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:24:20 +0100
-Subject: [PATCH 1/2] feat(tui): add Miso branding and a family model picker
+Subject: [PATCH 1/5] feat(tui): add Miso branding and a family model picker
 
 ---
  NOTICE                                      |   2 +
@@ -323,7 +323,7 @@ index bcda59d..3cea20a 100644
 From 348596f724ed00129dc7a098b1e96aa9d4211a32 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 09:51:25 +0100
-Subject: [PATCH 2/2] feat(tui): add /usage listing the quota left on every
+Subject: [PATCH 2/5] feat(tui): add /usage listing the quota left on every
  provider
 
 ---
@@ -722,6 +722,838 @@ index 5abfb9a..1bc087e 100644
              SlashCommand::DebugConfig => "show config layers and requirement sources for debugging",
              SlashCommand::Title => "configure which items appear in the terminal title",
              SlashCommand::Statusline => "configure which items appear in the status line",
+-- 
+2.56.1
+
+
+From e4a07f725f382e92d8f2b7ad7ca0b6da8210b654 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 11:28:19 +0100
+Subject: [PATCH 3/5] feat(tui): show viewed-image thumbnails inline when the
+ app server shares local files
+
+---
+ codex-rs/tui/src/app.rs                    |  2 +-
+ codex-rs/tui/src/app/owned_transcript.rs   |  3 +--
+ codex-rs/tui/src/lib.rs                    | 20 ++++++++++++++++++++
+ codex-rs/tui/src/transcript_view/layout.rs |  8 +++++++-
+ 4 files changed, 29 insertions(+), 4 deletions(-)
+
+diff --git a/codex-rs/tui/src/app.rs b/codex-rs/tui/src/app.rs
+index 1087acf..e0c2610 100644
+--- a/codex-rs/tui/src/app.rs
++++ b/codex-rs/tui/src/app.rs
+@@ -1760,7 +1760,7 @@ impl App {
+         let cell_size = protocol.and_then(|_| crate::tui::image_cells::terminal_cell_size());
+         self.transcript_view.cell_size = cell_size;
+         let protocol = protocol.filter(|_| {
+-            !self.app_server_target.uses_remote_workspace()
++            self.app_server_target.shares_local_files()
+                 && crate::projectless::has_only_local_environments(&self.environment_manager)
+         });
+         self.chat_widget
+diff --git a/codex-rs/tui/src/app/owned_transcript.rs b/codex-rs/tui/src/app/owned_transcript.rs
+index 3295d16..e32043c 100644
+--- a/codex-rs/tui/src/app/owned_transcript.rs
++++ b/codex-rs/tui/src/app/owned_transcript.rs
+@@ -222,8 +222,7 @@ impl App {
+         source: ThreadId,
+     ) -> Option<impl Future<Output = bool> + use<>> {
+         // A queued switch can still paint cells belonging to the outgoing thread.
+-        if self.app_server_target.uses_remote_workspace() || self.pending_thread_switch_resets != 0
+-        {
++        if !self.app_server_target.shares_local_files() || self.pending_thread_switch_resets != 0 {
+             return None;
+         }
+         let owner = self.thread_view_key(source).backend_id;
+diff --git a/codex-rs/tui/src/lib.rs b/codex-rs/tui/src/lib.rs
+index 2810b30..fca26b8 100644
+--- a/codex-rs/tui/src/lib.rs
++++ b/codex-rs/tui/src/lib.rs
+@@ -381,6 +381,26 @@ impl AppServerTarget {
+         matches!(self, Self::Remote { .. } | Self::Cloud)
+     }
+ 
++    /// A remote app server on this machine (loopback or Unix socket, as Miso runs it) sees the
++    /// same files, so local image previews stay correct.
++    pub(crate) fn shares_local_files(&self) -> bool {
++        match self {
++            Self::Remote { endpoint } => match endpoint {
++                RemoteAppServerEndpoint::UnixSocket { .. } => true,
++                RemoteAppServerEndpoint::WebSocket { websocket_url, .. } => {
++                    let rest = websocket_url
++                        .strip_prefix("ws://")
++                        .or_else(|| websocket_url.strip_prefix("wss://"))
++                        .unwrap_or("");
++                    ["127.0.0.1:", "localhost:", "[::1]:"]
++                        .iter()
++                        .any(|host| rest.starts_with(host))
++                }
++            },
++            _ => !self.uses_remote_workspace(),
++        }
++    }
++
+     fn uses_embedded_network_policy(&self) -> bool {
+         matches!(
+             self,
+diff --git a/codex-rs/tui/src/transcript_view/layout.rs b/codex-rs/tui/src/transcript_view/layout.rs
+index b108aeb..b11c6d8 100644
+--- a/codex-rs/tui/src/transcript_view/layout.rs
++++ b/codex-rs/tui/src/transcript_view/layout.rs
+@@ -201,7 +201,13 @@ impl TranscriptView {
+         let ids = cell.activity_ids();
+         let disclosure = !self.detailed && mode == HistoryRenderMode::Rich && !ids.is_empty();
+         let manually_expanded = self.disclosure.is_expanded(&ids);
+-        let reveal_image = ids.is_empty() || manually_expanded || self.detailed;
++        // Viewed images are the point of the cell, so show the thumbnail without expanding.
++        let reveal_image = ids.is_empty()
++            || manually_expanded
++            || self.detailed
++            || cell
++                .as_any()
++                .is::<crate::history_cell::ViewImageHistoryCell>();
+         if manually_expanded {
+             self.disclosure.expanded.extend(ids);
+         }
+-- 
+2.56.1
+
+
+From 6a1cf4b13d790829293f884dcc94c476b794cb01 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 11:34:21 +0100
+Subject: [PATCH 4/5] feat(tui): show the routed model, ~/ path and branch in
+ the status line
+
+---
+ codex-rs/tui/src/app/exit_summary.rs          |  29 +++-
+ codex-rs/tui/src/bottom_pane/chat_composer.rs |   1 +
+ .../bottom_pane/chat_composer/footer_state.rs |   2 +
+ .../chat_composer/status_surface.rs           |  50 +++++-
+ codex-rs/tui/src/bottom_pane/mod.rs           |   6 +
+ .../tui/src/bottom_pane/status_line_style.rs  |   9 +-
+ codex-rs/tui/src/chatwidget.rs                |   2 +
+ codex-rs/tui/src/chatwidget/constructor.rs    |   1 +
+ codex-rs/tui/src/chatwidget/protocol.rs       |  11 +-
+ .../tui/src/chatwidget/status_surfaces.rs     |  21 ++-
+ codex-rs/tui/src/lib.rs                       |   1 +
+ codex-rs/tui/src/miso_route.rs                | 142 ++++++++++++++++++
+ 12 files changed, 257 insertions(+), 18 deletions(-)
+ create mode 100644 codex-rs/tui/src/miso_route.rs
+
+diff --git a/codex-rs/tui/src/app/exit_summary.rs b/codex-rs/tui/src/app/exit_summary.rs
+index 10f40e9..7069270 100644
+--- a/codex-rs/tui/src/app/exit_summary.rs
++++ b/codex-rs/tui/src/app/exit_summary.rs
+@@ -209,13 +209,22 @@ impl AppExitInfo {
+                 }
+             };
+             lines.push(message.to_string());
+-            let mut resume_command = disconnect.command.clone();
+-            resume_command.extend(["resume".to_string(), thread_id.to_string()]);
+-            lines.push("To reconnect, run:".to_string());
+-            lines.push(format!(
+-                "  {}",
+-                color_command(escape_command(&resume_command)),
+-            ));
++            if crate::miso_route::is_miso() {
++                // Miso: the reconnect command of this run (port, token) cannot work later
++                lines.push("To resume this session, run:".to_string());
++                lines.push(format!(
++                    "  {}",
++                    color_command(crate::miso_route::resume_command(&thread_id.to_string())),
++                ));
++            } else {
++                let mut resume_command = disconnect.command.clone();
++                resume_command.extend(["resume".to_string(), thread_id.to_string()]);
++                lines.push("To reconnect, run:".to_string());
++                lines.push(format!(
++                    "  {}",
++                    color_command(escape_command(&resume_command)),
++                ));
++            }
+             if let Some(stop_hint) = &disconnect.stop_hint {
+                 let mut agents_command = disconnect.command;
+                 agents_command.push("agents".to_string());
+@@ -242,7 +251,11 @@ impl AppExitInfo {
+             lines.push("To continue this session, run:".to_string());
+             lines.push(format!(
+                 "  {}",
+-                color_command(format!("codex resume {}", thread.thread_id)),
++                color_command(if crate::miso_route::is_miso() {
++                    crate::miso_route::resume_command(&thread.thread_id.to_string())
++                } else {
++                    format!("codex resume {}", thread.thread_id)
++                }),
+             ));
+             if let Some(thread_name) = thread.thread_name.filter(|name| !name.is_empty()) {
+                 lines.push(format!(
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer.rs b/codex-rs/tui/src/bottom_pane/chat_composer.rs
+index be20084..6c38d0d 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer.rs
++++ b/codex-rs/tui/src/bottom_pane/chat_composer.rs
+@@ -818,6 +818,7 @@ impl ChatComposer {
+                 labeled_status_line: Default::default(),
+                 status_line_area: std::cell::Cell::default(),
+                 status_line_enabled: false,
++                miso_route: None,
+                 side_conversation_context_label: None,
+                 active_agent_label: None,
+                 external_editor_key: default_keymap
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer/footer_state.rs b/codex-rs/tui/src/bottom_pane/chat_composer/footer_state.rs
+index 8969a87..f5c5bcb 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer/footer_state.rs
++++ b/codex-rs/tui/src/bottom_pane/chat_composer/footer_state.rs
+@@ -445,6 +445,8 @@ pub(super) struct FooterState {
+     pub(super) labeled_status_line: std::cell::RefCell<Option<StatusLine>>,
+     pub(super) status_line_area: std::cell::Cell<Rect>,
+     pub(super) status_line_enabled: bool,
++    /// Miso: the routed model, drawn at the far right of the status line.
++    pub(super) miso_route: Option<String>,
+     pub(super) side_conversation_context_label: Option<String>,
+     pub(super) active_agent_label: Option<String>,
+     pub(super) external_editor_key: Option<ShortcutHint>,
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer/status_surface.rs b/codex-rs/tui/src/bottom_pane/chat_composer/status_surface.rs
+index b36eb1b..9bb2fe8 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer/status_surface.rs
++++ b/codex-rs/tui/src/bottom_pane/chat_composer/status_surface.rs
+@@ -4,8 +4,22 @@
+ 
+ use super::*;
+ use crate::bottom_pane::footer::status_line_right_indicator_line;
++use crate::style::secondary_text_style;
+ use ratatui::layout::Size;
+ 
++/// Columns kept between the status line and the Miso route segment.
++const MISO_ROUTE_GAP: u16 = 2;
++/// The status line keeps at least this much room; below it the route segment is dropped.
++const MISO_ROUTE_MIN_LEFT: u16 = 24;
++
++/// `Miso → label`, the arrow and name dim, the model in the model accent.
++pub(crate) fn miso_route_line(label: &str) -> Line<'static> {
++    Line::from(vec![
++        Span::styled("Miso → ", secondary_text_style()),
++        Span::styled(label.to_string(), Style::default().fg(Color::Cyan).bold()),
++    ])
++}
++
+ impl ChatComposer {
+     pub(crate) fn status_line_area(&self) -> Rect {
+         self.footer.status_line_area.get()
+@@ -53,6 +67,24 @@ impl ChatComposer {
+         true
+     }
+ 
++    /// Miso: sets the `Miso → model` segment at the right of the status line.
++    pub(crate) fn set_miso_route(&mut self, route: Option<String>) -> bool {
++        if self.footer.miso_route == route {
++            return false;
++        }
++        self.footer.miso_route = route;
++        true
++    }
++
++    /// The width left to the status line and the route segment drawn at its right edge, when
++    /// the row is wide enough for both.
++    fn miso_route_split(&self, width: u16) -> Option<(u16, Line<'static>)> {
++        let line = miso_route_line(self.footer.miso_route.as_deref()?);
++        let w = line.width() as u16;
++        let left = width.checked_sub(w + MISO_ROUTE_GAP)?;
++        (left >= MISO_ROUTE_MIN_LEFT).then_some((left, line))
++    }
++
+     pub(crate) fn set_status_line_enabled(&mut self, enabled: bool) -> bool {
+         if self.footer.status_line_enabled == enabled {
+             return false;
+@@ -107,6 +139,9 @@ impl ChatComposer {
+         if focus == StatusLineFocus::Focused && self.active_status_transition().is_some() {
+             bounds.height = bounds.height.min(1);
+         }
++        if let Some((left, _)) = self.miso_route_split(bounds.width) {
++            bounds.width = left;
++        }
+         self.with_status_surface_content(focus, |status| {
+             status.map_or(0, |status| status.height(bounds))
+         })
+@@ -179,7 +214,20 @@ impl ChatComposer {
+                     requester.schedule_frame_in(EFFORT_STATUS_LINE_FRAME_TICK);
+                 }
+             } else if let Some(status) = status {
+-                status.render(area, buf, focus);
++                if let Some((left, route)) = self.miso_route_split(area.width) {
++                    status.render(
++                        Rect {
++                            width: left,
++                            ..area
++                        },
++                        buf,
++                        focus,
++                    );
++                    let x = area.x + area.width - route.width() as u16;
++                    buf.set_line(x, area.y, &route, route.width() as u16);
++                } else {
++                    status.render(area, buf, focus);
++                }
+             }
+         });
+     }
+diff --git a/codex-rs/tui/src/bottom_pane/mod.rs b/codex-rs/tui/src/bottom_pane/mod.rs
+index d54e4b2..4999316 100644
+--- a/codex-rs/tui/src/bottom_pane/mod.rs
++++ b/codex-rs/tui/src/bottom_pane/mod.rs
+@@ -2942,6 +2942,12 @@ impl BottomPane {
+         }
+     }
+ 
++    pub(crate) fn set_miso_route(&mut self, route: Option<String>) {
++        if self.composer.set_miso_route(route) {
++            self.request_redraw();
++        }
++    }
++
+     pub(crate) fn set_status_line_enabled(&mut self, enabled: bool) {
+         if self.composer.set_status_line_enabled(enabled) {
+             self.request_redraw();
+diff --git a/codex-rs/tui/src/bottom_pane/status_line_style.rs b/codex-rs/tui/src/bottom_pane/status_line_style.rs
+index e656f76..646c003 100644
+--- a/codex-rs/tui/src/bottom_pane/status_line_style.rs
++++ b/codex-rs/tui/src/bottom_pane/status_line_style.rs
+@@ -139,12 +139,16 @@ where
+     F: Fn(StatusLineAccent) -> Option<Style>,
+ {
+     let mut line = HyperlinkLine::default();
++    let miso = crate::miso_route::is_miso();
++    let mut previous = None;
+     for (item, mut text) in segments {
+         // Paragraph skips control characters, so they must not enter this single row's link offsets.
+         text.retain(|ch| !ch.is_control());
+         if !line.line.spans.is_empty() {
+-            line.line
+-                .push_span(STATUS_LINE_SEPARATOR.set_style(secondary_text_style()));
++            line.line.push_span(
++                crate::miso_route::separator(previous, item, miso, STATUS_LINE_SEPARATOR)
++                    .set_style(secondary_text_style()),
++            );
+         }
+         let style = if use_theme_colors
+             && matches!(
+@@ -175,6 +179,7 @@ where
+         } else {
+             style
+         };
++        previous = Some(item);
+         if item == StatusLineItem::PullRequestNumber {
+             line.push_span(Span::styled(text, style.underlined()), pull_request_url);
+         } else {
+diff --git a/codex-rs/tui/src/chatwidget.rs b/codex-rs/tui/src/chatwidget.rs
+index 6bbfae2..17a3c3e 100644
+--- a/codex-rs/tui/src/chatwidget.rs
++++ b/codex-rs/tui/src/chatwidget.rs
+@@ -609,6 +609,8 @@ pub(crate) struct ChatWidget {
+     pub(crate) initial_user_message: Option<UserMessage>,
+     status_account_display: Option<StatusAccountDisplay>,
+     pub(crate) remote_connection: Option<RemoteConnectionStatus>,
++    /// Miso: the model the last turn was routed to.
++    pub(crate) miso_routed: Option<crate::miso_route::RoutedModel>,
+     pub(crate) app_server_path_convention: Option<PathConvention>,
+     pub(crate) statusline_feature_enabled: bool,
+     /// The startup choice stays fixed, but the active server can forbid provider reads.
+diff --git a/codex-rs/tui/src/chatwidget/constructor.rs b/codex-rs/tui/src/chatwidget/constructor.rs
+index 12d97e9..ec901f0 100644
+--- a/codex-rs/tui/src/chatwidget/constructor.rs
++++ b/codex-rs/tui/src/chatwidget/constructor.rs
+@@ -216,6 +216,7 @@ impl ChatWidget {
+             initial_user_message,
+             status_account_display,
+             remote_connection: None,
++            miso_routed: None,
+             app_server_path_convention: None,
+             statusline_feature_enabled: false,
+             statusline_blocked_by_policy: false,
+diff --git a/codex-rs/tui/src/chatwidget/protocol.rs b/codex-rs/tui/src/chatwidget/protocol.rs
+index f0ab1da..c96f554 100644
+--- a/codex-rs/tui/src/chatwidget/protocol.rs
++++ b/codex-rs/tui/src/chatwidget/protocol.rs
+@@ -335,7 +335,16 @@ impl ChatWidget {
+             ServerNotification::SkillsChanged(_) => {
+                 self.refresh_skills_for_current_cwd(/*force_reload*/ true);
+             }
+-            ServerNotification::ModelRerouted(_) => {}
++            ServerNotification::ModelRerouted(notification) => {
++                // Miso: `toModel` is the display text of the routed model
++                if crate::miso_route::is_miso() {
++                    self.miso_routed = Some(crate::miso_route::RoutedModel {
++                        picked: notification.from_model,
++                        label: notification.to_model,
++                    });
++                    self.refresh_status_line();
++                }
++            }
+             ServerNotification::ModelVerification(notification) => {
+                 self.on_app_server_model_verification(&notification.verifications)
+             }
+diff --git a/codex-rs/tui/src/chatwidget/status_surfaces.rs b/codex-rs/tui/src/chatwidget/status_surfaces.rs
+index 4a3e08a..b06610d 100644
+--- a/codex-rs/tui/src/chatwidget/status_surfaces.rs
++++ b/codex-rs/tui/src/chatwidget/status_surfaces.rs
+@@ -219,12 +219,20 @@ impl ChatWidget {
+             return;
+         }
+ 
++        let miso = crate::miso_route::is_miso();
+         let mut segments = Vec::new();
+         for item in &selections.status_line_items {
+             if let Some(value) = self.status_line_value_for_item(*item) {
+-                segments.push((*item, value));
++                segments.push((*item, crate::miso_route::segment_text(*item, value, miso)));
+             }
+         }
++        let route = miso.then(|| {
++            let picked = self.current_model().to_string();
++            crate::miso_route::route_label(self.miso_routed.as_ref(), &picked, || {
++                self.status_model_display_name()
++            })
++        });
++        self.bottom_pane.set_miso_route(route);
+ 
+         let line = status_line_from_segments(
+             segments,
+@@ -545,11 +553,12 @@ impl ChatWidget {
+         if self
+             .remote_connection
+             .as_ref()
+-            .is_none_or(|connection| connection.is_local_daemon)
+-            && self
+-                .default_environment_cwd
+-                .as_ref()
+-                .is_none_or(|cwd| cwd.is_server_local)
++            .is_none_or(|connection| connection.is_local_daemon || crate::miso_route::is_miso())
++            && (crate::miso_route::is_miso()
++                || self
++                    .default_environment_cwd
++                    .as_ref()
++                    .is_none_or(|cwd| cwd.is_server_local))
+         {
+             format_directory_display(&cwd, /*max_width*/ None)
+         } else {
+diff --git a/codex-rs/tui/src/lib.rs b/codex-rs/tui/src/lib.rs
+index fca26b8..ec1c259 100644
+--- a/codex-rs/tui/src/lib.rs
++++ b/codex-rs/tui/src/lib.rs
+@@ -196,6 +196,7 @@ mod markdown_render;
+ mod markdown_stream;
+ mod markdown_text_merge;
+ mod mention_codec;
++mod miso_route;
+ mod miso_usage;
+ mod model_catalog;
+ mod model_migration;
+diff --git a/codex-rs/tui/src/miso_route.rs b/codex-rs/tui/src/miso_route.rs
+new file mode 100644
+index 0000000..a67443c
+--- /dev/null
++++ b/codex-rs/tui/src/miso_route.rs
+@@ -0,0 +1,142 @@
++//! Miso: what the status line shows about where a turn was routed and where it runs.
++//!
++//! Miso (the router that hosts this client as its app server) tells the client which model it
++//! routed a turn to with a `model/rerouted` notification whose `toModel` is the display text
++//! ("GPT-6.2-Sol · low"). The status line draws it at its far right as `Miso → …`, and shows the
++//! picked tier or model until the first turn. Everything here is inert outside Miso.
++
++use crate::bottom_pane::StatusLineItem;
++
++/// Set by `miso ui` when it launches this client.
++pub(crate) fn is_miso() -> bool {
++    std::env::var_os("MISO_VERSION").is_some()
++}
++
++/// The command that reopens a thread of Miso's server (the exit summary prints it).
++pub(crate) fn resume_command(thread_id: &str) -> String {
++    format!("miso resume {thread_id}")
++}
++
++/// The route Miso reported for a turn, remembered with the model the user had picked then.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub(crate) struct RoutedModel {
++    pub(crate) picked: String,
++    pub(crate) label: String,
++}
++
++/// The text after `Miso → `: the routed model while the pick is the one it was routed for,
++/// else the pick itself (`miso-standard` shows as `standard`).
++pub(crate) fn route_label(
++    routed: Option<&RoutedModel>,
++    picked: &str,
++    picked_display: impl FnOnce() -> String,
++) -> String {
++    if let Some(r) = routed
++        && r.picked == picked
++    {
++        return r.label.clone();
++    }
++    match picked.strip_prefix("miso-") {
++        Some(tier) => tier.to_string(),
++        None => picked_display(),
++    }
++}
++
++/// The text of one status-line segment: the branch is bracketed in Miso, `[main]`.
++pub(crate) fn segment_text(item: StatusLineItem, text: String, miso: bool) -> String {
++    if miso && item == StatusLineItem::GitBranch {
++        format!("[{text}]")
++    } else {
++        text
++    }
++}
++
++/// What goes between two segments: the branch sits right next to the path in Miso.
++pub(crate) fn separator(
++    previous: Option<StatusLineItem>,
++    item: StatusLineItem,
++    miso: bool,
++    default: &'static str,
++) -> &'static str {
++    if miso && item == StatusLineItem::GitBranch && previous == Some(StatusLineItem::CurrentDir) {
++        " "
++    } else {
++        default
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use pretty_assertions::assert_eq;
++
++    #[test]
++    fn the_branch_is_bracketed_and_hugs_the_path_only_in_miso() {
++        assert_eq!(
++            segment_text(StatusLineItem::GitBranch, "main".into(), true),
++            "[main]"
++        );
++        assert_eq!(
++            segment_text(StatusLineItem::GitBranch, "main".into(), false),
++            "main"
++        );
++        assert_eq!(
++            segment_text(StatusLineItem::CurrentDir, "~/p".into(), true),
++            "~/p"
++        );
++        let sep = |prev, item, miso| separator(prev, item, miso, " · ");
++        assert_eq!(
++            sep(
++                Some(StatusLineItem::CurrentDir),
++                StatusLineItem::GitBranch,
++                true
++            ),
++            " "
++        );
++        assert_eq!(
++            sep(
++                Some(StatusLineItem::CurrentDir),
++                StatusLineItem::GitBranch,
++                false
++            ),
++            " · "
++        );
++        assert_eq!(
++            sep(
++                Some(StatusLineItem::ThreadName),
++                StatusLineItem::GitBranch,
++                true
++            ),
++            " · "
++        );
++    }
++
++    #[test]
++    fn the_exit_summary_resumes_with_miso() {
++        assert_eq!(resume_command("01a2"), "miso resume 01a2");
++    }
++
++    #[test]
++    fn the_route_shows_until_the_pick_changes() {
++        let r = RoutedModel {
++            picked: "miso-standard".into(),
++            label: "GPT-6.2-Sol · low".into(),
++        };
++        assert_eq!(
++            route_label(Some(&r), "miso-standard", || unreachable!()),
++            "GPT-6.2-Sol · low"
++        );
++        assert_eq!(
++            route_label(Some(&r), "miso-high", || unreachable!()),
++            "high"
++        );
++        assert_eq!(
++            route_label(None, "miso-standard", || unreachable!()),
++            "standard"
++        );
++        assert_eq!(
++            route_label(Some(&r), "codex:gpt-6", || "Codex · GPT-6".into()),
++            "Codex · GPT-6"
++        );
++    }
++}
+-- 
+2.56.1
+
+
+From 91f71a9db3218b457233dbe6dafb3481ff36f07c Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 11:34:21 +0100
+Subject: [PATCH 5/5] feat(tui): draw hex colour literals as colour chips
+
+---
+ codex-rs/tui/src/hex_chips.rs       | 206 ++++++++++++++++++++++++++++
+ codex-rs/tui/src/lib.rs             |   1 +
+ codex-rs/tui/src/markdown_render.rs |   6 +
+ 3 files changed, 213 insertions(+)
+ create mode 100644 codex-rs/tui/src/hex_chips.rs
+
+diff --git a/codex-rs/tui/src/hex_chips.rs b/codex-rs/tui/src/hex_chips.rs
+new file mode 100644
+index 0000000..f22649e
+--- /dev/null
++++ b/codex-rs/tui/src/hex_chips.rs
+@@ -0,0 +1,206 @@
++//! Miso: hex colour literals in the transcript (`#fff`, `#1e90ff`, `#1e90ff80`) are drawn as a
++//! chip of that colour, the text kept and its foreground black or white for contrast, on top of
++//! whatever markdown styling the span already has. Terminals without 256 colours are left alone.
++
++use ratatui::style::Color;
++use ratatui::style::Style;
++use ratatui::text::Line;
++use ratatui::text::Span;
++
++use crate::terminal_palette::best_color;
++
++/// A hex literal found in a text: byte range and its colour.
++#[derive(Debug, PartialEq, Eq)]
++pub(crate) struct HexLiteral {
++    pub(crate) start: usize,
++    pub(crate) end: usize,
++    pub(crate) rgb: (u8, u8, u8),
++}
++
++fn blocks_before(c: char) -> bool {
++    c.is_alphanumeric() || matches!(c, '_' | '-' | '/' | '&' | '#')
++}
++
++fn blocks_after(c: char) -> bool {
++    c.is_alphanumeric() || matches!(c, '_' | '-' | '/' | '#')
++}
++
++/// `#RGB`, `#RRGGBB` and `#RRGGBBAA`, standing alone: not inside a word, a path, a URL or an
++/// issue reference (`#123` is not a colour; `#000` and `#fff` are).
++pub(crate) fn find_hex_literals(text: &str) -> Vec<HexLiteral> {
++    let mut found = Vec::new();
++    let bytes = text.as_bytes();
++    let mut i = 0;
++    while i < bytes.len() {
++        if bytes[i] != b'#' {
++            i += 1;
++            continue;
++        }
++        let before_ok = text[..i]
++            .chars()
++            .next_back()
++            .is_none_or(|c| !blocks_before(c));
++        let digits = bytes[i + 1..]
++            .iter()
++            .take_while(|b| b.is_ascii_hexdigit())
++            .count();
++        let end = i + 1 + digits;
++        let after_ok = text[end..].chars().next().is_none_or(|c| !blocks_after(c));
++        let hex = &text[i + 1..end];
++        let plausible = match digits {
++            3 => {
++                hex.bytes().any(|b| b.is_ascii_alphabetic())
++                    || hex.bytes().all(|b| b == hex.as_bytes()[0])
++            }
++            6 | 8 => true,
++            _ => false,
++        };
++        if before_ok && after_ok && plausible {
++            let channel = |s: &str, short: bool| {
++                let v = u8::from_str_radix(s, 16).unwrap_or(0);
++                if short { v * 17 } else { v }
++            };
++            let rgb = if digits == 3 {
++                (
++                    channel(&hex[0..1], true),
++                    channel(&hex[1..2], true),
++                    channel(&hex[2..3], true),
++                )
++            } else {
++                (
++                    channel(&hex[0..2], false),
++                    channel(&hex[2..4], false),
++                    channel(&hex[4..6], false),
++                )
++            };
++            found.push(HexLiteral { start: i, end, rgb });
++        }
++        i = end.max(i + 1);
++    }
++    found
++}
++
++/// Black on light colours, white on dark ones.
++pub(crate) fn contrast_fg(rgb: (u8, u8, u8)) -> Color {
++    let luma = (299 * u32::from(rgb.0) + 587 * u32::from(rgb.1) + 114 * u32::from(rgb.2)) / 1000;
++    if luma >= 140 {
++        Color::Black
++    } else {
++        Color::White
++    }
++}
++
++/// Splits spans around their hex literals; the literal spans get the chip colours, `paint`
++/// maps a colour to what the terminal can show (`None`: no chip).
++fn chip_spans(
++    spans: Vec<Span<'static>>,
++    paint: &dyn Fn((u8, u8, u8)) -> Option<Color>,
++) -> Vec<Span<'static>> {
++    let mut out = Vec::with_capacity(spans.len());
++    for span in spans {
++        let found = find_hex_literals(&span.content);
++        if found.is_empty() {
++            out.push(span);
++            continue;
++        }
++        let mut at = 0;
++        for lit in found {
++            let Some(bg) = paint(lit.rgb) else { continue };
++            if lit.start > at {
++                out.push(Span::styled(
++                    span.content[at..lit.start].to_string(),
++                    span.style,
++                ));
++            }
++            let chip = span
++                .style
++                .patch(Style::default().bg(bg).fg(contrast_fg(lit.rgb)));
++            out.push(Span::styled(
++                span.content[lit.start..lit.end].to_string(),
++                chip,
++            ));
++            at = lit.end;
++        }
++        if at < span.content.len() {
++            out.push(Span::styled(span.content[at..].to_string(), span.style));
++        }
++    }
++    out
++}
++
++/// Draws the hex literals of a line as colour chips, for the terminal's colour depth.
++pub(crate) fn chip_line(line: &mut Line<'static>) {
++    if !line.spans.iter().any(|s| s.content.contains('#')) {
++        return;
++    }
++    let paint = |rgb| match best_color(rgb) {
++        Color::Reset => None,
++        c => Some(c),
++    };
++    line.spans = chip_spans(std::mem::take(&mut line.spans), &paint);
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use pretty_assertions::assert_eq;
++    use ratatui::style::Stylize;
++
++    fn lits(text: &str) -> Vec<&str> {
++        find_hex_literals(text)
++            .iter()
++            .map(|l| &text[l.start..l.end])
++            .collect()
++    }
++
++    #[test]
++    fn three_six_and_eight_digit_literals_are_found_standing_alone() {
++        assert_eq!(
++            lits("white #FFFFFF, red #ff0000 and #f00."),
++            ["#FFFFFF", "#ff0000", "#f00"]
++        );
++        assert_eq!(lits("(#1e90ff80)"), ["#1e90ff80"]);
++        assert_eq!(lits("#000 #fff"), ["#000", "#fff"]);
++    }
++
++    #[test]
++    fn issue_refs_urls_and_longer_words_are_not_colours() {
++        let none: Vec<&str> = vec![];
++        assert_eq!(lits("fixes #123 and #1234"), none);
++        assert_eq!(lits("https://x.org/p#abc #12345 #fffffff"), none);
++        assert_eq!(lits("a#fff foo#ffffff #ggg #ab"), none);
++    }
++
++    #[test]
++    fn the_value_is_expanded_and_the_text_colour_follows_the_luminance() {
++        let l = find_hex_literals("#f80 #102030");
++        assert_eq!(l[0].rgb, (255, 136, 0));
++        assert_eq!(l[1].rgb, (16, 32, 48));
++        assert_eq!(contrast_fg((255, 255, 255)), Color::Black);
++        assert_eq!(contrast_fg((0, 0, 0)), Color::White);
++        assert_eq!(contrast_fg((255, 0, 0)), Color::White);
++        assert_eq!(contrast_fg((255, 255, 0)), Color::Black);
++    }
++
++    #[test]
++    fn a_chip_keeps_the_literal_and_the_markdown_style_around_it() {
++        let paint = |rgb: (u8, u8, u8)| Some(Color::Rgb(rgb.0, rgb.1, rgb.2));
++        let bold = Span::raw("is #FFFFFF ok").bold();
++        let spans = chip_spans(vec![bold.clone(), Span::raw("none")], &paint);
++        let texts: Vec<&str> = spans.iter().map(|s| s.content.as_ref()).collect();
++        assert_eq!(texts, ["is ", "#FFFFFF", " ok", "none"]);
++        assert_eq!(spans[0].style, bold.style);
++        assert_eq!(spans[1].style.bg, Some(Color::Rgb(255, 255, 255)));
++        assert_eq!(spans[1].style.fg, Some(Color::Black));
++        assert!(
++            spans[1]
++                .style
++                .add_modifier
++                .contains(ratatui::style::Modifier::BOLD)
++        );
++        // a terminal that cannot show the colour keeps the span whole
++        let spans = chip_spans(vec![bold], &|_| None);
++        assert_eq!(spans.len(), 1);
++        assert_eq!(spans[0].content, "is #FFFFFF ok");
++    }
++}
+diff --git a/codex-rs/tui/src/lib.rs b/codex-rs/tui/src/lib.rs
+index ec1c259..aa2c846 100644
+--- a/codex-rs/tui/src/lib.rs
++++ b/codex-rs/tui/src/lib.rs
+@@ -189,6 +189,7 @@ pub(crate) mod live_wrap;
+ mod local_settings;
+ mod rendered_selection;
+ pub use live_wrap::RowBuilder;
++mod hex_chips;
+ mod local_chatgpt_auth;
+ mod managed_new_thread_defaults;
+ mod markdown;
+diff --git a/codex-rs/tui/src/markdown_render.rs b/codex-rs/tui/src/markdown_render.rs
+index 86ed758..5a70801 100644
+--- a/codex-rs/tui/src/markdown_render.rs
++++ b/codex-rs/tui/src/markdown_render.rs
+@@ -644,6 +644,12 @@ impl<'a, 'policy> Writer<'a, 'policy> {
+             self.handle_event(ev, range, iter);
+         }
+         self.flush_current_line();
++        // Miso: hex colour literals become colour chips
++        if crate::miso_route::is_miso() {
++            for line in &mut self.text {
++                crate::hex_chips::chip_line(&mut line.line);
++            }
++        }
+     }
+ 
+     fn handle_event<I>(&mut self, event: Event<'a>, range: Range<usize>, iter: &mut I)
 -- 
 2.56.1
 
