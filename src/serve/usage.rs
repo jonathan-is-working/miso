@@ -102,6 +102,88 @@ pub fn read_result(snap: Value) -> Value {
     })
 }
 
+/// Marker the client's `/usage` sends as `threadId` of `account/rateLimits/read`: the answer is then
+/// one bucket per provider (and quota scope) instead of the current agent's snapshot.
+pub const ALL_PROVIDERS: &str = "miso:usage";
+
+/// A human name for an agent as the client shows it.
+fn agent_label(name: &str) -> &'static str {
+    match name {
+        "claude" => "Claude",
+        "codex" => "Codex",
+        _ => "Agy",
+    }
+}
+
+/// One bucket (a `RateLimitSnapshot`) per quota scope of each agent. `limitName` is the title; a
+/// second line, when there is one, is a note the client shows dim (an error, a missing reading).
+/// `agents` lists (internal name, quota reading) in display order.
+pub fn provider_buckets(agents: &[(&str, Option<&AgentQuota>)], now: u64) -> Vec<Value> {
+    let mut out = vec![];
+    for (name, q) in agents {
+        let label = agent_label(name);
+        let Some(q) = q else {
+            out.push(bucket(name, label, "not installed", &[], &[]));
+            continue;
+        };
+        // "all models" and the unnamed scope are the agent itself (codex has no scopes worth showing)
+        let key = |scope: &str| -> String {
+            if scope.to_lowercase().contains("all models") || *name == "codex" {
+                String::new()
+            } else {
+                scope.to_string()
+            }
+        };
+        let mut scopes: Vec<String> = vec![];
+        for r in &q.rows {
+            if !scopes.contains(&key(&r.scope)) {
+                scopes.push(key(&r.scope));
+            }
+        }
+        let mut first = true;
+        for scope in &scopes {
+            let wins: Vec<Win> = {
+                let mut w: Vec<Win> = vec![];
+                for r in q.rows.iter().filter(|r| key(&r.scope) == *scope) {
+                    let (Some(mins), Some(used)) = (mins_of(&r.window), r.used) else { continue };
+                    let used = if r.resets_at.is_some_and(|t| t <= now) { 0.0 } else { used };
+                    if !w.iter().any(|x| x.mins == mins) {
+                        w.push(Win { mins, used, resets_at: r.resets_at.filter(|t| *t > now) });
+                    }
+                }
+                w.sort_by_key(|w| w.mins);
+                w
+            };
+            let title = if scope.is_empty() { label.to_string() } else { format!("{label} · {scope}") };
+            let note = if first { q.error.clone().unwrap_or_default() } else { String::new() };
+            let extras: &[Extra] = if first { &q.extra } else { &[] };
+            out.push(bucket(&format!("{name}:{scope}"), &title, &note, &wins, extras));
+            first = false;
+        }
+        if scopes.is_empty() {
+            let note = q.error.clone().unwrap_or_else(|| "no quota reported".into());
+            out.push(bucket(name, label, &note, &[], &q.extra));
+        }
+    }
+    out
+}
+
+fn bucket(id: &str, title: &str, note: &str, wins: &[Win], extras: &[Extra]) -> Value {
+    let mut b = snapshot(wins, extras);
+    b["limitId"] = json!(id);
+    b["limitName"] = json!(if note.is_empty() { title.to_string() } else { format!("{title}\n{note}") });
+    b
+}
+
+/// The `account/rateLimits/read` result for `ALL_PROVIDERS`.
+pub fn providers_result(buckets: Vec<Value>) -> Value {
+    let first = buckets.first().cloned().unwrap_or_else(|| snapshot(&[], &[]));
+    let mut r = read_result(first);
+    let map: serde_json::Map<String, Value> = buckets.into_iter().map(|b| (b["limitId"].as_str().unwrap_or("").to_string(), b)).collect();
+    r["rateLimitsByLimitId"] = Value::Object(map);
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,5 +261,32 @@ mod tests {
         let r = read_result(s);
         assert_eq!(r["ordinaryUsageAllowed"], true);
         assert!(r["rateLimitsByLimitId"]["codex"].is_object());
+    }
+
+    #[test]
+    fn providers_get_one_bucket_per_scope_with_notes() {
+        let claude = quota(
+            "claude",
+            vec![
+                row("", Window::Session, 0.19, Some(5000)),
+                row("", Window::Week, 0.07, None),
+                row("Sonnet only", Window::Week, 0.5, None),
+            ],
+            vec![],
+        );
+        let mut agy = quota("antigravity", vec![], vec![]);
+        agy.error = Some("exit 1".into());
+        let b = provider_buckets(&[("claude", Some(&claude)), ("codex", None), ("antigravity", Some(&agy))], 1000);
+        assert_eq!(b.len(), 4);
+        assert_eq!(b[0]["limitName"], "Claude");
+        assert_eq!(b[0]["primary"]["usedPercent"], 19);
+        assert_eq!(b[0]["secondary"]["usedPercent"], 7);
+        assert_eq!(b[1]["limitName"], "Claude · Sonnet only");
+        assert_eq!(b[1]["secondary"]["usedPercent"], 50);
+        assert_eq!(b[2]["limitName"], "Codex\nnot installed");
+        assert_eq!(b[3]["limitName"], "Agy\nexit 1");
+        let r = providers_result(b);
+        assert_eq!(r["rateLimitsByLimitId"].as_object().unwrap().len(), 4);
+        assert_eq!(r["rateLimits"]["limitId"], "claude:");
     }
 }

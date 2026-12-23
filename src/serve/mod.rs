@@ -348,8 +348,10 @@ fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, v: Value) {
     if method == "account/rateLimits/read" {
         // reading a quota can take seconds (`claude -p /usage`): answered from a thread
         let (sh, tx) = (sh.clone(), tx.clone());
+        let all = v["params"]["threadId"].as_str() == Some(usage::ALL_PROVIDERS);
         std::thread::spawn(move || {
-            let _ = tx.send(json!({"id": id, "result": usage::read_result(rate_limits(&sh))}));
+            let result = if all { all_providers(&sh) } else { usage::read_result(rate_limits(&sh)) };
+            let _ = tx.send(json!({"id": id, "result": result}));
         });
         return;
     }
@@ -671,6 +673,16 @@ fn rate_limits(sh: &Shared) -> Value {
     let q = reading.first();
     let wins = usage::windows(agent, model.as_deref(), q, &events, now_secs());
     usage::snapshot(&wins, q.map(|q| q.extra.as_slice()).unwrap_or(&[]))
+}
+
+/// `/usage`: the quota of every provider, one bucket per provider and scope.
+fn all_providers(sh: &Shared) -> Value {
+    let kinds = [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity];
+    let readings = crate::limits::gather_cached(&sh.cfg, &kinds);
+    let names = ["claude", "codex", "antigravity"];
+    let agents: Vec<(&str, Option<&crate::quotas::AgentQuota>)> =
+        names.iter().map(|n| (*n, readings.iter().find(|q| q.agent == *n))).collect();
+    usage::providers_result(usage::provider_buckets(&agents, now_secs()))
 }
 
 /// After a turn: the client's usage display follows the agent that just ran.

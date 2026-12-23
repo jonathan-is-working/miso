@@ -304,6 +304,25 @@ fn rate_limits_are_read_before_a_turn_and_pushed_after_it() {
     assert!(rl["primary"]["resetsAt"].as_i64().unwrap() > 1_700_000_000);
 }
 
+#[test]
+fn usage_lists_every_provider_without_failing_on_missing_ones() {
+    let f = fixture("usage-all", None, None);
+    let mut ws = client(&f);
+    handshake(&mut ws, &f.project);
+    let (r, _) = call(&mut ws, "u", "account/rateLimits/read", json!({"threadId": "miso:usage"}));
+    let by = r["result"]["rateLimitsByLimitId"].as_object().unwrap();
+    let name = |id: &str| {
+        by.values().find(|b| b["limitId"].as_str().is_some_and(|l| l.starts_with(id))).map(|b| b["limitName"].as_str().unwrap().to_string())
+    };
+    // the fake claude answers /usage; the others are not installed
+    assert_eq!(name("claude").as_deref(), Some("Claude"));
+    assert_eq!(name("codex").as_deref(), Some("Codex\nnot installed"));
+    assert_eq!(name("antigravity").as_deref(), Some("Agy\nnot installed"));
+    let claude = by.values().find(|b| b["limitName"] == "Claude").unwrap();
+    assert_eq!(claude["primary"]["usedPercent"], 25);
+    assert_eq!(claude["secondary"]["usedPercent"], 8);
+}
+
 /// Tier high with a staffed team: a main claude, a codex judge (`FAKE_VERDICT`) and a stronger claude to escalate to.
 fn fusion_fixture(tag: &str, verdict: &str, judge_sleep: &str, log: Option<&Path>) -> Fixture {
     fusion_fixture_env(tag, verdict, judge_sleep, log, &[])
