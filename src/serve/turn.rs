@@ -437,6 +437,9 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
             })
             .unwrap_or((None, None, None))
     };
+    // a client that sent nothing for this thread gets the default it saved
+    let model = model.or_else(|| super::saved_default(sh, "model"));
+    let effort = effort.or_else(|| super::saved_default(sh, "model_reasoning_effort"));
     let pick = exec::pick_of_model(&sh.cfg, model.as_deref()).unwrap_or_else(|| exec::Pick::Tier(Tier::from_config(&sh.cfg.routing)));
     let (decision, notes) = match exec::route(&sh.cfg, cwd, request, &pick, effort.as_deref(), holder) {
         Ok(r) => r,

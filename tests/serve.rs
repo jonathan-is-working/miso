@@ -782,3 +782,86 @@ fn a_second_reviewed_turn_in_the_same_repository_runs_without_review() {
     let first = until_completed(&mut ws1);
     assert!(commentary(&first).iter().any(|l| l.starts_with("◇ judge judge-bal: accept")));
 }
+
+/// The exact argv each agent receives for the model and level picked in the client's menu.
+#[test]
+fn the_picked_reasoning_level_reaches_each_agent_as_its_own_flag() {
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/argv");
+    let log = std::env::temp_dir().join(format!("miso-serve-effort-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let cfg = |_: &Path| {
+        let f = fake.display();
+        format!(
+            "reference = \"cl\"\n[cli]\nclaude = \"{f}\"\ncodex = \"{f}\"\nantigravity = \"{f}\"\n[chat]\npermissions = \"edits\"\n\
+             [[profile]]\nid = \"cl\"\nagent = \"claude\"\nmodel = \"haiku\"\neffort = \"medium\"\n\
+             [[profile]]\nid = \"cx\"\nagent = \"codex\"\nmodel = \"gpt-6-luna\"\neffort = \"medium\"\n\
+             [[profile]]\nid = \"ag\"\nagent = \"antigravity\"\nmodel = \"gemini-helium-medium\"\n"
+        )
+    };
+    let f = fixture_with("effort", &cfg, &[("FAKE_LOG", log.display().to_string())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let cases = [
+        ("claude:haiku", "low", "--model haiku --effort low"),
+        ("claude:haiku", "high", "--model haiku --effort high"),
+        ("codex:gpt-6-luna", "low", "-m gpt-6-luna -c model_reasoning_effort=\"low\""),
+        ("codex:gpt-6-luna", "high", "-m gpt-6-luna -c model_reasoning_effort=\"high\""),
+        ("agy:gemini-helium-medium", "low", "--model=gemini-helium-low"),
+        ("agy:gemini-helium-medium", "high", "--model=gemini-helium-high"),
+    ];
+    for (i, (model, effort, want)) in cases.iter().enumerate() {
+        let before = std::fs::read_to_string(&log).unwrap_or_default().lines().filter(|l| l.starts_with("ARGV")).count();
+        call(
+            &mut ws,
+            &format!("t{i}"),
+            "turn/start",
+            json!({"threadId": thread, "model": model, "effort": effort, "input": [{"type": "text", "text": "go", "text_elements": []}]}),
+        );
+        until_completed(&mut ws);
+        let all = std::fs::read_to_string(&log).unwrap();
+        let runs: Vec<&str> = all.lines().filter(|l| l.starts_with("ARGV")).collect();
+        assert_eq!(runs.len(), before + 1, "{all}");
+        let argv = runs[before];
+        assert!(argv.contains(want), "{model} {effort}: wanted `{want}` in `{argv}`");
+        if model.starts_with("agy") {
+            assert!(!argv.contains("--effort"), "{argv}");
+        }
+    }
+}
+
+/// `Enter` in the client's picker saves the model and level as defaults (`config/batchWrite`):
+/// a later session that sends neither must still run them.
+#[test]
+fn a_saved_default_model_and_level_survive_a_restart() {
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/argv");
+    let log = std::env::temp_dir().join(format!("miso-serve-default-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let cfg = |_: &Path| {
+        let f = fake.display();
+        format!(
+            "reference = \"cl\"\n[cli]\nclaude = \"{f}\"\ncodex = \"/nonexistent/codex\"\nantigravity = \"/nonexistent/agy\"\n[[profile]]\nid = \"cl\"\nagent = \"claude\"\nmodel = \"haiku\"\neffort = \"medium\"\n"
+        )
+    };
+    let mut f = fixture_with("default", &cfg, &[("FAKE_LOG", log.display().to_string())]);
+    {
+        let mut ws = client(&f);
+        handshake(&mut ws, &f.project);
+        let edits = json!({"edits": [
+            {"keyPath": "model", "mergeStrategy": "replace", "value": "claude:haiku"},
+            {"keyPath": "model_reasoning_effort", "mergeStrategy": "replace", "value": "high"}]});
+        let (r, _) = call(&mut ws, "w", "config/batchWrite", edits);
+        assert_eq!(r["result"]["status"], "ok");
+    }
+    restart(&mut f);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let (c, _) = call(&mut ws, "c", "config/read", json!({}));
+    assert_eq!(
+        (c["result"]["config"]["model"].as_str(), c["result"]["config"]["model_reasoning_effort"].as_str()),
+        (Some("claude:haiku"), Some("high"))
+    );
+    call(&mut ws, "t", "turn/start", json!({"threadId": thread, "input": [{"type": "text", "text": "go", "text_elements": []}]}));
+    until_completed(&mut ws);
+    let all = std::fs::read_to_string(&log).unwrap();
+    assert!(all.lines().any(|l| l.starts_with("ARGV") && l.contains("--model haiku --effort high")), "{all}");
+}

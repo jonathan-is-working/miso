@@ -424,7 +424,26 @@ fn now_secs() -> u64 {
 
 /// The model the client shows for a thread that did not choose one.
 fn default_model(sh: &Shared) -> String {
-    format!("miso-{}", crate::fusion::Tier::from_config(&sh.cfg.routing))
+    saved_default(sh, "model").unwrap_or_else(|| format!("miso-{}", crate::fusion::Tier::from_config(&sh.cfg.routing)))
+}
+
+/// The model or level the client saved as its default (`Enter` in its picker writes `model` and
+/// `model_reasoning_effort` with `config/batchWrite`); kept in `defaults.json` of the state folder.
+pub(crate) fn saved_default(sh: &Shared, key: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(sh.state_dir.join("defaults.json")).ok()?).ok()?;
+    v[key].as_str().filter(|s| !s.is_empty()).map(String::from)
+}
+
+fn save_default(sh: &Shared, key: &str, value: &Value) {
+    let path = sh.state_dir.join("defaults.json");
+    let mut v: Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}));
+    v[key] = value.clone();
+    let _ = std::fs::write(path, v.to_string());
+}
+
+/// The level shown for a thread: its own, else the saved default, else `medium`.
+fn effort_of(sh: &Shared, t: Option<&Thread>) -> String {
+    t.and_then(|t| t.effort.clone()).or_else(|| saved_default(sh, "model_reasoning_effort")).unwrap_or_else(|| "medium".into())
 }
 
 pub fn model_list(cfg: &Config, default: &str) -> Value {
@@ -476,7 +495,7 @@ fn config_json(sh: &Shared, cwd: Option<&str>) -> Value {
         "approval_policy": "on-request",
         "approvals_reviewer": "user",
         "sandbox_mode": "workspace-write",
-        "model_reasoning_effort": "medium",
+        "model_reasoning_effort": effort_of(sh, None),
         "service_tier": "default",
         "hide_agent_reasoning": false,
         "shell_environment_policy": {},
@@ -504,7 +523,7 @@ fn thread_json(sh: &Shared, id: &str, t: &Thread, with_turns: bool) -> Value {
         "extra": null, "sessionId": id, "forkedFromId": null, "attachedToThreadId": null, "parentThreadId": null,
         "preview": t.preview, "ephemeral": t.ephemeral, "section": null, "sectionEnteredAt": null, "projectId": null,
         "historyMode": "legacy", "modelProvider": "miso",
-        "model": t.model.clone().unwrap_or_else(|| default_model(sh)), "reasoningEffort": "medium",
+        "model": t.model.clone().unwrap_or_else(|| default_model(sh)), "reasoningEffort": effort_of(sh, Some(t)),
         "createdAt": t.created, "updatedAt": t.updated, "recencyAt": t.updated,
         "status": {"type": "idle"}, "path": null, "cwd": cwd, "cliVersion": env!("CARGO_PKG_VERSION"),
         "originator": "miso", "source": "vscode", "canAcceptDirectInput": true,
@@ -522,7 +541,7 @@ fn thread_response(sh: &Shared, id: &str, t: &Thread, with_turns: bool) -> Value
         "disabledPluginIds": [], "cwd": cwd, "runtimeWorkspaceRoots": [cwd], "instructionSources": [],
         "approvalPolicy": "on-request", "approvalsReviewer": "user",
         "sandbox": {"type": "workspaceWrite", "writableRoots": [cwd], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false},
-        "activePermissionProfile": null, "reasoningEffort": "medium", "multiAgentMode": "explicitRequestOnly"
+        "activePermissionProfile": null, "reasoningEffort": effort_of(sh, Some(t)), "multiAgentMode": "explicitRequestOnly"
     })
 }
 
@@ -544,9 +563,13 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
         "configRequirements/read" => Ok(json!({"supportsIndependentSpeedModes": true, "requirements": null})),
         "config/read" => Ok(config_json(sh, p["cwd"].as_str())),
         "config/batchWrite" => {
+            debug_log(sh, &format!("config/batchWrite {}", p["edits"]));
             for e in p["edits"].as_array().into_iter().flatten() {
                 // projects."<dir>".trust_level: kept in memory so the client's picture stays coherent
                 let key = e["keyPath"].as_str().unwrap_or("");
+                if matches!(key, "model" | "model_reasoning_effort") {
+                    save_default(sh, key, &e["value"]);
+                }
                 if let Some(dir) = key.strip_prefix("projects.\"").and_then(|k| k.strip_suffix("\".trust_level")) {
                     lock(&sh.trusted).push(dir.to_string());
                 }
@@ -591,7 +614,7 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
             let t = Thread {
                 cwd,
                 model: p["model"].as_str().map(String::from),
-                effort: None,
+                effort: p["model"].is_null().then(|| saved_default(sh, "model_reasoning_effort")).flatten(),
                 title_helper: p["threadSource"] == "thread_title",
                 sessions: Default::default(),
                 holder: None,
@@ -964,6 +987,15 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
         if let Some(e) = p["effort"].as_str() {
             t.effort = Some(e.to_string());
         }
+        debug_log(
+            sh,
+            &format!(
+                "turn/start model={:?} effort={:?} params={}",
+                t.model,
+                t.effort,
+                p.to_string().chars().take(600).collect::<String>().replace(&request, "…")
+            ),
+        );
         t.running = Some(run.clone());
         (t.cwd.clone(), t.title_helper)
     };
