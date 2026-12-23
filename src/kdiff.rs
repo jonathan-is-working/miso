@@ -148,6 +148,43 @@ fn kitten_available() -> bool {
     Command::new("kitten").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
+/// Where the private working folder goes: the runtime dir (already 0700 and ours), else the state dir.
+fn private_base() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(crate::sessions::default_dir)
+}
+
+/// A fresh folder created with mode 0700 that fails when the name already exists (so a pre-made
+/// folder or symlink is never reused); removed on drop, also when the diff fails or panics.
+struct PrivateDir(PathBuf);
+
+impl PrivateDir {
+    fn create(base: &Path) -> Result<Self, String> {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::create_dir_all(base).map_err(|e| format!("{}: {e}", base.display()))?;
+        let mut last = String::new();
+        for i in 0..16u32 {
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+            let dir = base.join(format!("miso-diff-{}-{nanos:x}-{i}", std::process::id()));
+            match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => return Ok(Self(dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = e.to_string(),
+                Err(e) => return Err(format!("{}: {e}", dir.display())),
+            }
+        }
+        Err(format!("cannot create a private folder in {}: {last}", base.display()))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for PrivateDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 pub fn run(staged: bool, paths: Vec<PathBuf>) -> Result<ExitCode, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let repo = repo_root(&cwd)?;
@@ -155,8 +192,8 @@ pub fn run(staged: bool, paths: Vec<PathBuf>) -> Result<ExitCode, String> {
     let paths: Vec<PathBuf> = paths.iter().map(|p| if p.is_absolute() { p.clone() } else { cwd.join(p) }).collect();
     let rel: Vec<PathBuf> = paths.iter().map(|p| p.strip_prefix(&repo).map(Path::to_path_buf).unwrap_or_else(|_| p.clone())).collect();
     if std::io::stdout().is_terminal() && is_kitty() && kitten_available() {
-        let tmp = std::env::temp_dir().join(format!("miso-diff-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
+        let guard = PrivateDir::create(&private_base())?;
+        let tmp = guard.path().to_path_buf();
         let r = build_trees(&repo, staged, &rel, &tmp).and_then(|t| {
             if t.changes.is_empty() {
                 println!("no changes");
@@ -165,7 +202,7 @@ pub fn run(staged: bool, paths: Vec<PathBuf>) -> Result<ExitCode, String> {
             Command::new("kitten").arg("diff").arg(&t.left).arg(&t.right).status().map_err(|e| format!("kitten diff: {e}"))?;
             Ok(())
         });
-        let _ = std::fs::remove_dir_all(&tmp);
+        drop(guard);
         return r.map(|_| ExitCode::SUCCESS);
     }
     // not in kitty, or no kitten: git's own coloured diff through its pager
@@ -190,6 +227,20 @@ mod tests {
             .output()
             .unwrap();
         assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    }
+
+    #[test]
+    fn private_dir_is_0700_unique_and_removed_on_drop() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tmp_dir("kdiff-private");
+        let (a, b) = (PrivateDir::create(&base).unwrap(), PrivateDir::create(&base).unwrap());
+        assert_ne!(a.path(), b.path());
+        assert_eq!(std::fs::metadata(a.path()).unwrap().permissions().mode() & 0o777, 0o700);
+        std::fs::write(a.path().join("f"), "x").unwrap();
+        let p = a.path().to_path_buf();
+        drop(a);
+        assert!(!p.exists());
+        assert!(b.path().is_dir());
     }
 
     fn repo() -> PathBuf {
