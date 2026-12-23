@@ -64,6 +64,10 @@ action launch --type=overlay sh -c 'exec nvim +\"$(echo \"$1\" | tr -d L)\" -- \
     )
 }
 
+/// The hints mapping, and the invalid one (`overlay` is no `--linenum-action` choice) older versions wrote.
+const HINTS: &str = "map ctrl+shift+p>n kitten hints --type=linenum --linenum-action=window nvim +{line} {path}";
+const OLD_HINTS: &str = "map ctrl+shift+p>n kitten hints --type=linenum --linenum-action=overlay nvim +{line} {path}";
+
 /// `kitty.conf` lines the features need that the file does not already set.
 pub fn conf_additions(existing: &str) -> Vec<String> {
     let set = |key: &str| existing.lines().map(str::trim).any(|l| !l.starts_with('#') && l.split_whitespace().next() == Some(key));
@@ -75,7 +79,7 @@ pub fn conf_additions(existing: &str) -> Vec<String> {
         v.push("listen_on unix:@kitty".to_string());
     }
     if !existing.contains("--type=linenum") {
-        v.push("map ctrl+shift+p>n kitten hints --type=linenum --linenum-action=window nvim +{line} {path}".to_string());
+        v.push(HINTS.to_string());
     }
     v
 }
@@ -157,6 +161,12 @@ pub fn apply(dir: &Path, miso: &str, dry: bool, secs: u64) -> Result<Report, Str
 
     let conf = dir.join("kitty.conf");
     let existing = std::fs::read_to_string(&conf).unwrap_or_default();
+    let repaired = existing.replace(OLD_HINTS, HINTS);
+    if repaired != existing {
+        write_with_backup(&conf, &repaired, &stamp, dry, &mut r)?;
+        r.lines.push("    repaired the hints mapping an older kitty-setup wrote (--linenum-action=window)".into());
+    }
+    let existing = repaired;
     let add = conf_additions(&existing);
     if add.is_empty() {
         r.lines.push(format!("  unchanged {} (remote control and hints already set)", conf.display()));
@@ -287,6 +297,20 @@ mod tests {
         let oa = std::fs::read_to_string(d.join("open-actions.conf")).unwrap();
         assert_eq!(oa.matches(BEGIN).count(), 1);
         assert!(oa.contains("/b/miso view") && !oa.contains("/a/miso"));
+    }
+
+    #[test]
+    fn the_invalid_hints_mapping_of_an_older_run_is_repaired() {
+        let d = tmp_dir("ks-repair");
+        let old = format!("font_size 11\nallow_remote_control socket-only\nlisten_on unix:@kitty\n{OLD_HINTS}\n");
+        std::fs::write(d.join("kitty.conf"), &old).unwrap();
+        apply(&d, "/bin/miso", false, 0).unwrap();
+        let now = std::fs::read_to_string(d.join("kitty.conf")).unwrap();
+        assert!(now.contains(HINTS) && !now.contains("--linenum-action=overlay"), "{now}");
+        assert_eq!(now.matches("--type=linenum").count(), 1, "{now}");
+        assert!(now.starts_with("font_size 11\n"));
+        apply(&d, "/bin/miso", false, 0).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("kitty.conf")).unwrap(), now);
     }
 
     #[test]
