@@ -69,7 +69,7 @@ pub fn conf_additions(existing: &str) -> Vec<String> {
         v.push("listen_on unix:@kitty".to_string());
     }
     if !existing.contains("--type=linenum") {
-        v.push("map ctrl+shift+p>n kitten hints --type=linenum --linenum-action=overlay nvim +{line} {path}".to_string());
+        v.push("map ctrl+shift+p>n kitten hints --type=linenum --linenum-action=window nvim +{line} {path}".to_string());
     }
     v
 }
@@ -290,6 +290,106 @@ mod tests {
         assert_eq!(r.changed.len(), 3);
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
         assert!(r.lines.iter().any(|l| l.contains("would write")));
+    }
+
+    /// Loaded in kitty's own interpreter: its config parser and its open-actions matcher.
+    const PROBE: &str = r#"
+import os, json
+from kitty.config import load_config
+from kitty.fast_data_types import set_options
+from kitty.open_actions import actions_for_url
+bad = []
+opts = load_config(os.environ['PROBE_DIR'] + '/kitty.conf', accumulate_bad_lines=bad)
+set_options(opts)
+from kittens.quick_access_terminal.main import definition
+acts = {u: [list(a.args) for a in actions_for_url(u)] for u in os.environ['PROBE_URLS'].split('\n')}
+print('PROBE' + json.dumps({'bad': [str(b) for b in bad], 'acts': acts, 'qat': sorted(definition.option_map)}))
+"#;
+
+    fn on_path(tool: &str) -> bool {
+        std::process::Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
+    }
+
+    fn exec(argv: &[String], path_dir: &Path) -> Vec<String> {
+        let path = format!("{}:{}", path_dir.display(), std::env::var("PATH").unwrap_or_default());
+        let o = std::process::Command::new(&argv[0]).args(&argv[1..]).env("PATH", path).output().unwrap();
+        assert!(o.status.success(), "{argv:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).lines().map(String::from).collect()
+    }
+
+    /// The written files, read by kitty itself: no bad line, the right entry for each link, the
+    /// exact argv after `sh -c`, and the kitten options that exist in the installed version.
+    #[test]
+    fn kitty_accepts_what_kitty_setup_writes() {
+        if !on_path("kitty") || !on_path("kitten") {
+            eprintln!("kitty is not installed: skipped");
+            return;
+        }
+        let d = crate::view::tmp_dir("ks-kitty");
+        // a launcher path with a space, and a fake nvim that prints its argv one per line
+        let bin = d.join("fake bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let fake = |name: &str| {
+            let p = bin.join(name);
+            std::fs::write(&p, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let miso = fake("miso");
+        fake("nvim");
+        let conf = d.join("conf");
+        apply(&conf, &miso.display().to_string(), false, 1).unwrap();
+        let urls = [
+            "file://host/w/a%20b%23c.rs#L42",
+            "file://host/w/a%20b.pdf",
+            "file://host/w/n.md#L3",
+            "file://host/w/n.md#7",
+            "file://host/w/n.md",
+            "file://host/w/p.png",
+        ];
+        let out = std::process::Command::new("kitty")
+            .args(["+runpy", PROBE])
+            .env("KITTY_CONFIG_DIRECTORY", &conf)
+            .env("PROBE_DIR", &conf)
+            .env("PROBE_URLS", urls.join("\n"))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let line =
+            text.lines().find_map(|l| l.strip_prefix("PROBE")).unwrap_or_else(|| panic!("{text}{}", String::from_utf8_lossy(&out.stderr)));
+        let v: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(v["bad"], serde_json::json!([]), "kitty rejected a config line");
+        let argv = |u: &str| -> Vec<String> {
+            let a = &v["acts"][u];
+            assert_eq!(a.as_array().map(Vec::len), Some(1), "{u}: {a}");
+            let args: Vec<String> = a[0].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+            assert_eq!(args[0], "--type=overlay");
+            args[1..].to_vec()
+        };
+        let m = miso.display().to_string();
+        // a source file with a line number: nvim at that line, the path whole
+        assert_eq!(exec(&argv(urls[0]), &bin), ["+42", "--", "/w/a b#c.rs"]);
+        assert_eq!(argv(urls[1]), [m.clone(), "view".into(), "/w/a b.pdf".into()]);
+        assert_eq!(exec(&argv(urls[2]), &bin), ["view", "/w/n.md#L3"]);
+        assert_eq!(exec(&argv(urls[3]), &bin), ["view", "/w/n.md#L7"]);
+        assert_eq!(argv(urls[4]), [m.clone(), "view".into(), "/w/n.md".into()]);
+        assert_eq!(argv(urls[5]), [m, "view".into(), "/w/p.png".into()]);
+
+        // the quick terminal's options exist, and the hints action is one of its choices
+        let names: Vec<&str> = v["qat"].as_array().unwrap().iter().filter_map(|x| x.as_str()).collect();
+        for o in quick_command("miso").split(" -o ").skip(1).map(|o| o.split(['=', ' ']).next().unwrap()) {
+            assert!(names.contains(&o), "quick-access-terminal has no option {o}: {names:?}");
+        }
+        let help = std::process::Command::new("kitten").args(["hints", "--help"]).output().unwrap();
+        let help = String::from_utf8_lossy(&help.stdout).replace('\n', " ");
+        let kc = std::fs::read_to_string(conf.join("kitty.conf")).unwrap();
+        let action = kc.split("--linenum-action=").nth(1).and_then(|s| s.split_whitespace().next()).expect("a hints mapping");
+        let choices = help.split("--linenum-action [").nth(1).and_then(|s| s.split("Choices:").nth(1)).unwrap();
+        assert!(
+            choices.split_whitespace().take(8).any(|c| c.trim_end_matches(',') == action),
+            "{action} is not a --linenum-action choice: {choices}"
+        );
     }
 
     #[test]
