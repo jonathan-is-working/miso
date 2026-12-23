@@ -17,6 +17,16 @@ echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Looking a
 echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo hi"}}]}}'
 echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"hi"}]}}'
 [ -n "$FAKE_EXTRA_FILE" ] && [ ! -e "$FAKE_EXTRA_FILE" ] && printf 'not the draft\n' > "$FAKE_EXTRA_FILE"
+case "$prompt" in *"use agents"*)  # two parallel native subagents, as `claude -p --output-format stream-json` reports them
+  echo '{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"ag1","name":"Agent","input":{"subagent_type":"Explore","description":"List the files","prompt":"list"}},{"type":"tool_use","id":"ag2","name":"Agent","input":{"subagent_type":"worker","description":"Edit the docs","prompt":"edit"}}]}}'
+  sleep 0.4
+  echo '{"type":"assistant","parent_tool_use_id":"ag1","message":{"usage":{"input_tokens":10,"output_tokens":90},"content":[{"type":"tool_use","id":"s1","name":"Bash","input":{"command":"ls"}}]}}'
+  echo '{"type":"assistant","parent_tool_use_id":"ag2","message":{"usage":{"input_tokens":20,"output_tokens":180},"content":[{"type":"tool_use","id":"s2","name":"Read","input":{"file_path":"docs.md"}}]}}'
+  echo '{"type":"user","parent_tool_use_id":"ag1","message":{"content":[{"type":"tool_result","tool_use_id":"s1","content":"a b"}]}}'
+  sleep "${FAKE_AGENTS_SLEEP:-1.2}"
+  echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"ag1","content":"2 files"}]}}'
+  echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"ag2","content":"done"}]}}' ;;
+esac
 case "$*" in *"--model e"*) printf 'better\n' > hello.txt; echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"escalated: fixed\"}]}}"; echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"escalated: fixed\",\"session_id\":\"$sid\",\"total_cost_usd\":0.02,\"usage\":{\"input_tokens\":20,\"output_tokens\":9}}"; exit 0 ;; esac
 case "$prompt" in *"show image"*)  # reads an image kept outside the working tree
   img="${TMPDIR:-/tmp}/miso-fake-pic-$$.png"

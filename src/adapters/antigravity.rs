@@ -68,6 +68,26 @@ impl Adapter for Antigravity {
                             ev.push(Event::TextDelta(t.into()));
                         }
                     }
+                    // a subagent (`invoke_subagent`): launched at once, it works in the background; the
+                    // result comes back as a `system_message` step, which is what ends it
+                    Some("subagent") => {
+                        let conv = s["conversation_id"].as_str().unwrap_or("");
+                        for (i, a) in s["subagent_info"]["subagents"].as_array().into_iter().flatten().enumerate() {
+                            let id = format!("{conv}#{}#{i}", s["step_index"]);
+                            match state {
+                                "ACTIVE" => ev.push(Event::SubagentStart {
+                                    id,
+                                    name: a["type_name"].as_str().unwrap_or("agent").into(),
+                                    task: short(a["role"].as_str().or(a["initial_prompt"].as_str()).unwrap_or(""), 120),
+                                }),
+                                "DONE" | "" => {}
+                                _ => ev.push(Event::SubagentEnd { id, ok: false }),
+                            }
+                        }
+                    }
+                    Some("system_message") if state == "DONE" => {
+                        ev.push(Event::SubagentEnd { id: crate::adapters::ALL_SUBAGENTS.into(), ok: true })
+                    }
                     Some("tool") => {
                         let name = s["tool_name"].as_str().unwrap_or("outil");
                         let params = &s["tool_info"]["parameters"];
@@ -156,6 +176,22 @@ mod tests {
         assert_eq!(res[1], Event::Result { ok: true, detail: None, final_text: Some("OK\n".into()) });
         let denied = a.parse_line(r#"{"event":"result","result":{"status":"SUCCESS","response":"","usage":{},"denied_actions":[{"action":"command","display_name":"Bash"}]}}"#);
         assert_eq!(denied[1], Event::Blocked("permission denied: Bash (command)".into()));
+    }
+
+    #[test]
+    fn invoke_subagent_starts_a_subagent_and_the_returned_result_ends_it() {
+        let a = Antigravity;
+        let active = r#"{"event":"step_update","step_update":{"conversation_id":"c","step_index":2,"state":"ACTIVE","step_type":"subagent","tool_name":"invoke_subagent","subagent_info":{"subagents":[{"type_name":"research","role":"Workspace File Lister","initial_prompt":"List all files"}]}}}"#;
+        assert_eq!(
+            a.parse_line(active),
+            vec![Event::SubagentStart { id: "c#2#0".into(), name: "research".into(), task: "Workspace File Lister".into() }]
+        );
+        // the launch is acknowledged at once: not an end
+        let done = r#"{"event":"step_update","step_update":{"conversation_id":"c","step_index":2,"state":"DONE","step_type":"subagent","tool_name":"invoke_subagent","subagent_info":{"subagents":[{"type_name":"research","conversation_id":"sub"}]}}}"#;
+        assert!(a.parse_line(done).is_empty());
+        let back =
+            r#"{"event":"step_update","step_update":{"conversation_id":"c","step_index":4,"state":"DONE","step_type":"system_message"}}"#;
+        assert_eq!(a.parse_line(back), vec![Event::SubagentEnd { id: "*".into(), ok: true }]);
     }
 
     #[test]

@@ -12,6 +12,9 @@ mod replay;
 use crate::registry::{AgentKind, Config, Profile};
 use std::process::Command;
 
+/// `SubagentEnd` id for a CLI that does not say which subagent came back: every running one ends.
+pub const ALL_SUBAGENTS: &str = "*";
+
 /// Normalized events extracted from a CLI's output.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -60,6 +63,28 @@ pub enum Event {
     Context {
         used: Option<u64>,
         window: Option<u64>,
+    },
+    /// A subagent the CLI spawned itself starts (Claude Agent/Task tool, Codex spawn_agent, Agy
+    /// invoke_subagent): `id` keys the later events, `name` is its type, `task` what it was asked.
+    SubagentStart {
+        id: String,
+        name: String,
+        task: String,
+    },
+    /// What a running subagent does now (its latest tool) and its tokens: `tokens_add` is added
+    /// to its total, `tokens` replaces the total when the CLI reports one.
+    SubagentProgress {
+        id: String,
+        activity: Option<String>,
+        tokens_add: u64,
+        tokens: Option<u64>,
+    },
+    /// Nothing arrived for a moment (serve only): lets a throttled update go out late.
+    Tick,
+    /// A subagent ended.
+    SubagentEnd {
+        id: String,
+        ok: bool,
     },
     /// End of turn as reported by the agent. `ok=false` → technical failure.
     Result {

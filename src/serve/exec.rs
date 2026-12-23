@@ -130,7 +130,7 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
                     end.stderr_tail.remove(0);
                 }
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => on_event(Event::Tick),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
         if run.interrupt.load(Ordering::SeqCst) && interrupt_at.is_none() {

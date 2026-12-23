@@ -219,6 +219,8 @@ struct ServeRunner<'a> {
     draft_end: &'a str,
     /// The files the main pass's own write tools named (repository-relative): all a reject puts back.
     main_paths: std::collections::HashSet<String>,
+    /// Numbers the passes of the turn (the ids of their rows under the prompt bar).
+    pass_seq: std::sync::atomic::AtomicUsize,
 }
 
 impl ServeRunner<'_> {
@@ -251,7 +253,26 @@ impl Runner for ServeRunner<'_> {
             self.say(&format!("◆ {} {who}", headless::word(spec.role)));
         }
         let mut seen_text = false;
+        // the pass shows under the prompt bar like a subagent
+        let agent_id = format!("pass-{who}-{}", self.pass_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        (self.send)(lock(self.tr).event(Event::SubagentStart {
+            id: agent_id.clone(),
+            name: headless::word(spec.role).into(),
+            task: who.clone(),
+        }));
         let out = run_pass(cfg, &profile, &spec.prompt, spec.resume.as_deref(), self.cwd, self.run, &mut |ev| {
+            let progress = match ev {
+                Event::ToolCall { title, .. } => Some((Some(title.clone()), 0)),
+                Event::Tool(t) => Some((Some(t.clone()), 0)),
+                Event::Usage { input_tokens, output_tokens, .. } => Some((None, input_tokens.unwrap_or(0) + output_tokens.unwrap_or(0))),
+                _ => None,
+            };
+            if let Some((activity, tokens_add)) = progress {
+                (self.send)(lock(self.tr).event(Event::SubagentProgress { id: agent_id.clone(), activity, tokens_add, tokens: None }));
+            }
+            if matches!(ev, Event::Tick) {
+                (self.send)(lock(self.tr).event(Event::Tick));
+            }
             if spec.read_only {
                 return;
             }
@@ -265,6 +286,7 @@ impl Runner for ServeRunner<'_> {
                 lock(&self.sh.usage).events.insert(spec.profile.agent as usize, w.clone());
             }
         });
+        (self.send)(lock(self.tr).event(Event::SubagentEnd { id: agent_id, ok: out.status == Status::Finished }));
         if !spec.read_only {
             (self.send)(lock(self.tr).flush());
             if let Some(s) = &out.session {
@@ -590,6 +612,7 @@ fn review(
         draft_start: start,
         draft_end: &end,
         main_paths: guard::written_paths(&main.tools, &snapshot::root(cwd).unwrap_or_else(|| cwd.to_path_buf()), cwd).into_iter().collect(),
+        pass_seq: std::sync::atomic::AtomicUsize::new(0),
     };
     let ctx = headless::Ctx {
         task: request,

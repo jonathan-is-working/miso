@@ -58,6 +58,22 @@ impl Adapter for Claude {
                         ev.push(Event::Model(m.into()));
                     }
                 }
+                // the lifecycle of a subagent (recorded from `claude -p --output-format stream-json`):
+                // the Agent call returns at once for a background one, these events tell the rest
+                Some("task_started") if v["subagent_type"].is_string() => ev.push(Event::SubagentStart {
+                    id: v["tool_use_id"].as_str().unwrap_or("").into(),
+                    name: v["subagent_type"].as_str().unwrap_or("agent").into(),
+                    task: short(v["description"].as_str().unwrap_or(""), 120),
+                }),
+                Some("task_progress") if v["subagent_type"].is_string() => ev.push(Event::SubagentProgress {
+                    id: v["tool_use_id"].as_str().unwrap_or("").into(),
+                    activity: v["description"].as_str().map(|d| short(d, 120)),
+                    tokens_add: 0,
+                    tokens: v["usage"]["total_tokens"].as_u64(),
+                }),
+                Some("task_notification") if v["tool_use_id"].is_string() => {
+                    ev.push(Event::SubagentEnd { id: v["tool_use_id"].as_str().unwrap_or("").into(), ok: v["status"] == "completed" })
+                }
                 Some("permission_denied") => ev.push(Event::Blocked(format!(
                     "permission denied for {}: {}",
                     v["tool_name"].as_str().unwrap_or("?"),
@@ -65,6 +81,21 @@ impl Adapter for Claude {
                 ))),
                 _ => {}
             },
+            // a subagent's own messages: they feed its row, never the conversation
+            Some("assistant") if v["parent_tool_use_id"].is_string() => {
+                let u = &v["message"]["usage"];
+                // (task_progress carries the exact total; this is for a stream that has none)
+                let add = ["input_tokens", "cache_creation_input_tokens", "output_tokens"].iter().filter_map(|k| u[*k].as_u64()).sum();
+                let activity =
+                    v["message"]["content"].as_array().into_iter().flatten().rev().find(|b| b["type"] == "tool_use").map(tool_summary);
+                ev.push(Event::SubagentProgress {
+                    id: v["parent_tool_use_id"].as_str().unwrap_or("").into(),
+                    activity,
+                    tokens_add: add,
+                    tokens: None,
+                });
+            }
+            Some("user") if v["parent_tool_use_id"].is_string() => {}
             Some("assistant") => {
                 // tokens in the context at this call: everything sent (cached or not) + the answer
                 let u = &v["message"]["usage"];
@@ -93,6 +124,19 @@ impl Adapter for Claude {
                                 })
                                 .collect(),
                         )),
+                        // the tool that spawns a subagent (named Task before Agent)
+                        Some("tool_use") if matches!(b["name"].as_str(), Some("Agent" | "Task")) => {
+                            ev.push(Event::SubagentStart {
+                                id: b["id"].as_str().unwrap_or("").into(),
+                                name: b["input"]["subagent_type"].as_str().unwrap_or("agent").into(),
+                                task: short(b["input"]["description"].as_str().or(b["input"]["prompt"].as_str()).unwrap_or(""), 120),
+                            });
+                            ev.push(Event::ToolCall {
+                                id: b["id"].as_str().unwrap_or("").into(),
+                                title: tool_summary(b),
+                                input: b["input"].clone(),
+                            });
+                        }
                         Some("tool_use") => ev.push(Event::ToolCall {
                             id: b["id"].as_str().unwrap_or("").into(),
                             title: tool_summary(b),
@@ -284,6 +328,26 @@ mod tests {
             }
             e => panic!("{e:?}"),
         }
+    }
+
+    #[test]
+    fn a_subagent_starts_progresses_in_its_own_messages_and_stays_out_of_the_conversation() {
+        let a = Claude;
+        let spawn = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"toolu_A","name":"Agent","input":{"subagent_type":"Explore","description":"List the files","prompt":"list"}}]}}"#;
+        let ev = a.parse_line(spawn);
+        assert_eq!(ev[0], Event::SubagentStart { id: "toolu_A".into(), name: "Explore".into(), task: "List the files".into() });
+        assert!(matches!(&ev[1], Event::ToolCall { id, .. } if id == "toolu_A"));
+        // the subagent's own messages: its latest tool and its tokens, no text, no tool call
+        let sub = r#"{"type":"assistant","parent_tool_use_id":"toolu_A","message":{"usage":{"input_tokens":5,"cache_creation_input_tokens":100,"cache_read_input_tokens":9000,"output_tokens":20},"content":[{"type":"text","text":"looking"},{"type":"tool_use","id":"s1","name":"Bash","input":{"command":"ls"}}]}}"#;
+        assert_eq!(
+            a.parse_line(sub),
+            vec![Event::SubagentProgress { id: "toolu_A".into(), activity: Some("Bash ls".into()), tokens_add: 125, tokens: None }]
+        );
+        let sub_result = r#"{"type":"user","parent_tool_use_id":"toolu_A","message":{"content":[{"type":"tool_result","tool_use_id":"s1","content":"a b"}]}}"#;
+        assert!(a.parse_line(sub_result).is_empty());
+        // the main thread's result for the Agent call is what ends it (the translator matches the id)
+        let end = r#"{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"toolu_A","content":"2 files"}]}}"#;
+        assert_eq!(a.parse_line(end), vec![Event::ToolResult { id: "toolu_A".into(), ok: true, output: "2 files".into() }]);
     }
 
     #[test]

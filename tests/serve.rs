@@ -210,6 +210,47 @@ fn a_turn_streams_text_a_command_and_a_file_change() {
 
 #[test]
 fn an_edit_is_sent_as_the_real_server_sends_it() {
+/// The agent lists of a turn, in order (`model/rerouted` with the `miso:agents` marker).
+fn agent_lists(notes: &[Value]) -> Vec<Value> {
+    notes
+        .iter()
+        .filter(|n| n["method"] == "model/rerouted" && n["params"]["fromModel"] == "miso:agents")
+        .map(|n| serde_json::from_str(n["params"]["toModel"].as_str().unwrap()).unwrap())
+        .collect()
+}
+
+#[test]
+fn native_subagents_are_listed_while_they_work_and_the_list_ends_with_the_turn() {
+    let f = fixture("agents", None, None);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let notes = run_turn(&mut ws, &thread, "t1", "use agents please");
+    let lists = agent_lists(&notes);
+    let rows = |l: &Value| {
+        l["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| (a["name"].as_str().unwrap().to_string(), a["state"].as_str().unwrap().to_string()))
+            .collect::<Vec<_>>()
+    };
+    // both subagents run at once, each with its latest tool and its tokens
+    let both = lists.iter().find(|l| rows(l).len() == 2 && rows(l).iter().all(|r| r.1 == "running")).expect("two running subagents");
+    assert_eq!(rows(both), [("Explore".to_string(), "running".to_string()), ("worker".to_string(), "running".to_string())]);
+    let last_running = lists
+        .iter()
+        .rev()
+        .find(|l| !rows(l).is_empty() && rows(l).iter().all(|r| r.1 == "running") && l["agents"][0]["activity"] != "")
+        .expect("progress goes out late, not never");
+    assert_eq!(last_running["agents"][0]["activity"], "Bash ls");
+    assert_eq!(last_running["agents"][0]["tokens"], 100);
+    // their result ends them, and the turn's end empties the list
+    assert!(lists.iter().any(|l| rows(l).iter().all(|r| r.1 == "done")));
+    assert_eq!(lists.last().unwrap()["agents"].as_array().unwrap().len(), 0);
+    // a subagent's own messages never reach the conversation
+    assert!(!notes.iter().any(|n| n["params"]["item"]["command"].as_str().is_some_and(|c| c == "ls")), "{notes:?}");
+}
+
     let f = fixture("edit", None, None);
     let mut ws = client(&f);
     let thread = handshake(&mut ws, &f.project);
@@ -487,6 +528,10 @@ fn a_rejected_draft_is_put_back_and_the_escalation_streams() {
     assert_eq!(roles, ["main", "judge", "escalate"]);
     assert_eq!(t["tasks"][1]["runs"][0]["verdict"], "reject");
 }
+    // the judge shows under the prompt bar while it works
+    let judged =
+        agent_lists(&notes).iter().any(|l| l["agents"].as_array().unwrap().iter().any(|a| a["name"] == "judge" && a["state"] == "running"));
+    assert!(judged, "{:?}", agent_lists(&notes));
 
 #[test]
 fn interrupting_during_the_review_stops_the_whole_chain() {

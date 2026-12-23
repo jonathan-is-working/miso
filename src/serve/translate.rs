@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use super::agents::{self, Agents};
 use super::udiff;
 
 /// Output of a tool kept in an item, characters at most (the TUI folds it anyway).
@@ -69,6 +70,8 @@ pub struct Translator {
     last_item: Option<Value>,
     /// How the turn ended (status, error), once `finish` ran.
     ended: Option<(String, Option<String>)>,
+    /// The subagents and review passes working now (drawn under the prompt bar).
+    agents: Agents,
 }
 
 fn now_secs() -> u64 {
@@ -121,6 +124,7 @@ impl Translator {
             last_text: None,
             last_item: None,
             ended: None,
+            agents: Agents::default(),
         }
     }
 
@@ -270,7 +274,23 @@ impl Translator {
                 out.extend(self.tool_end(&id, true, ""));
                 out
             }
-            Event::ToolResult { id, ok, output } => self.tool_end(&id, ok, &output),
+            Event::ToolResult { id, ok, output } => {
+                // the result of the tool call that spawned a subagent ends it, unless that call only
+                // launched it in the background (its `task_notification` ends it then)
+                let launched = output.starts_with("Async agent launched");
+                let mut out =
+                    if launched { vec![] } else { self.agents.end(&id, ok).map(|s| self.agents_note(s)).into_iter().collect::<Vec<_>>() };
+                out.extend(self.tool_end(&id, ok, &output));
+                out
+            }
+            Event::SubagentStart { id, name, task } => {
+                self.agents.start(&id, &name, &task).map(|s| self.agents_note(s)).into_iter().collect()
+            }
+            Event::SubagentProgress { id, activity, tokens_add, tokens } => {
+                self.agents.progress(&id, activity.as_deref(), tokens_add, tokens).map(|s| self.agents_note(s)).into_iter().collect()
+            }
+            Event::Tick => self.agents.flush().map(|s| self.agents_note(s)).into_iter().collect(),
+            Event::SubagentEnd { id, ok } => self.agents.end(&id, ok).map(|s| self.agents_note(s)).into_iter().collect(),
             Event::Plan(steps) => {
                 let plan: Vec<Value> = steps
                     .iter()
@@ -307,6 +327,14 @@ impl Translator {
             // consumed by the caller (session id, model) or irrelevant to the client
             Event::Session(_) | Event::Model(_) | Event::RateLimits(_) | Event::Result { .. } => vec![],
         }
+    }
+
+    /// The agent list for the client (see `agents.rs`).
+    fn agents_note(&self, snapshot: Value) -> Value {
+        note(
+            "model/rerouted",
+            self.with_ids(json!({"fromModel": agents::MARKER, "toModel": snapshot.to_string(), "reason": "highRiskCyberActivity"})),
+        )
     }
 
     fn usage_note(&self) -> Value {
@@ -481,6 +509,7 @@ impl Translator {
     pub fn finish(&mut self, status: &str, error: Option<&str>) -> Vec<Value> {
         self.ended = Some((status.to_string(), error.map(String::from)));
         let mut out = self.close_message(None);
+        out.extend(self.agents.clear().map(|s| self.agents_note(s)));
         let pending: Vec<String> = self.tools.keys().cloned().collect();
         for id in pending {
             out.extend(self.tool_end(&id, status == "completed", ""));
@@ -850,6 +879,28 @@ mod tests {
         let n = t.event(Event::ToolCall { id: "x".into(), title: "Grep foo".into(), input: json!({"pattern": "foo"}) });
         assert_eq!(methods(&n), ["item/completed", "item/started"]);
         assert_eq!(n[0]["params"]["item"]["text"], "let me look");
+    }
+
+    #[test]
+    fn subagents_go_out_as_the_agent_list_and_clear_with_the_turn() {
+        let mut t = tr();
+        let agents = |n: &[Value]| -> Vec<Value> {
+            n.iter()
+                .filter(|x| x["method"] == "model/rerouted" && x["params"]["fromModel"] == "miso:agents")
+                .map(|x| serde_json::from_str::<Value>(x["params"]["toModel"].as_str().unwrap()).unwrap())
+                .collect()
+        };
+        let s = t.event(Event::SubagentStart { id: "a".into(), name: "Explore".into(), task: "list".into() });
+        let list = agents(&s);
+        assert_eq!(list[0]["agents"][0]["name"], "Explore");
+        assert_eq!(list[0]["agents"][0]["state"], "running");
+        // the result of the tool call with the same id ends it
+        let e = t.event(Event::ToolResult { id: "a".into(), ok: true, output: "x".into() });
+        assert_eq!(agents(&e)[0]["agents"][0]["state"], "done");
+        // another one is still there when the turn ends: the list is emptied
+        t.event(Event::SubagentStart { id: "b".into(), name: "w".into(), task: "t".into() });
+        let f = t.finish("completed", None);
+        assert_eq!(agents(&f).last().unwrap()["agents"].as_array().unwrap().len(), 0);
     }
 
     #[test]

@@ -113,6 +113,7 @@ impl Adapter for Codex {
                             ev.push(Event::Tool(format!("view_image {path}")));
                         }
                     }
+                    Some("collab_tool_call") => collab(it, &mut ev),
                     Some("error") => ev.push(Event::Warning(short(it["message"].as_str().unwrap_or("error"), 200))),
                     _ => {}
                 }
@@ -175,6 +176,27 @@ pub fn unwrap_shell(cmd: &str) -> String {
         }
     }
     cmd.to_string()
+}
+
+/// A collab tool call: `spawn_agent` starts one agent per receiver thread, and any call that
+/// reports an agent in a final state (wait, close_agent...) ends it.
+fn collab(it: &Value, ev: &mut Vec<Event>) {
+    if it["tool"] == "spawn_agent" {
+        for r in it["receiver_thread_ids"].as_array().into_iter().flatten().filter_map(|r| r.as_str()) {
+            ev.push(Event::SubagentStart {
+                id: r.into(),
+                name: it["agents_states"][r]["name"].as_str().unwrap_or("agent").into(),
+                task: short(it["prompt"].as_str().unwrap_or(""), 120),
+            });
+        }
+    }
+    for (r, st) in it["agents_states"].as_object().into_iter().flatten() {
+        match st["status"].as_str() {
+            Some("completed") => ev.push(Event::SubagentEnd { id: r.clone(), ok: true }),
+            Some("errored" | "interrupted" | "shutdown" | "not_found") => ev.push(Event::SubagentEnd { id: r.clone(), ok: false }),
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -249,5 +271,19 @@ mod tests {
             args,
             ["exec", "resume", "--json", "--skip-git-repo-check", "-m", "m1", "-c", "model_reasoning_effort=\"high\"", "tid", "-"]
         );
+    }
+
+    #[test]
+    fn spawn_agent_starts_a_subagent_and_a_final_state_ends_it() {
+        let a = Codex;
+        let spawn = r#"{"type":"item.completed","item":{"id":"item_1","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"main","receiver_thread_ids":["sub-1"],"prompt":"List the files here","agents_states":{"sub-1":{"status":"running","message":null}},"status":"completed"}}"#;
+        assert_eq!(
+            a.parse_line(spawn),
+            vec![Event::SubagentStart { id: "sub-1".into(), name: "agent".into(), task: "List the files here".into() }]
+        );
+        let wait = r#"{"type":"item.completed","item":{"id":"item_2","type":"collab_tool_call","tool":"wait","sender_thread_id":"main","receiver_thread_ids":["sub-1"],"prompt":null,"agents_states":{"sub-1":{"status":"completed","message":"3 files"}},"status":"completed"}}"#;
+        assert_eq!(a.parse_line(wait), vec![Event::SubagentEnd { id: "sub-1".into(), ok: true }]);
+        let failed = r#"{"type":"item.completed","item":{"id":"item_3","type":"collab_tool_call","tool":"wait","sender_thread_id":"main","receiver_thread_ids":["sub-2"],"agents_states":{"sub-2":{"status":"errored","message":"x"}},"status":"failed"}}"#;
+        assert_eq!(a.parse_line(failed), vec![Event::SubagentEnd { id: "sub-2".into(), ok: false }]);
     }
 }

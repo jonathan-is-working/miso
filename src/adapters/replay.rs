@@ -45,6 +45,67 @@ fn claude_reply_ok() {
     assert!(ev.iter().any(|e| matches!(e, Event::RateLimits(w) if w.iter().any(|x| x.window == "five_hour"))));
 }
 
+/// A real turn with a background Explore subagent (claude 2.1.352, haiku): the start, the progress
+/// with the exact token total and the end all come from the `task_*` system events, and the
+/// subagent's own messages never become conversation.
+#[test]
+fn claude_subagent() {
+    let ev = replay(AgentKind::Claude, "claude", "subagent");
+    let starts: Vec<_> = ev
+        .iter()
+        .filter_map(
+            |e| if let Event::SubagentStart { id, name, task } = e { Some((id.as_str(), name.as_str(), task.as_str())) } else { None },
+        )
+        .collect();
+    assert!(starts.iter().all(|s| *s == ("toolu_01CSemtxAcXLcXgbBRvaWTVC", "Explore", "Count files in working folder")), "{starts:?}");
+    assert!(!starts.is_empty());
+    let totals: Vec<u64> =
+        ev.iter().filter_map(|e| if let Event::SubagentProgress { tokens: Some(t), .. } = e { Some(*t) } else { None }).collect();
+    assert_eq!(totals, [15549, 16767]);
+    assert!(ev.iter().any(|e| matches!(e, Event::SubagentProgress { activity: Some(a), .. } if a.starts_with("Running List all files"))));
+    assert!(ev.iter().any(|e| matches!(e, Event::SubagentEnd { id, ok: true } if id == "toolu_01CSemtxAcXLcXgbBRvaWTVC")));
+    // the subagent's Bash call and its handback are not the main agent's tool calls
+    assert!(!ev
+        .iter()
+        .any(|e| matches!(e, Event::ToolCall { title, .. } if title.starts_with("Bash") || title.starts_with("SubagentHandback"))));
+    // the Agent call itself returned at once ("Async agent launched"): that is not the end
+    assert!(ev.iter().any(|e| matches!(e, Event::ToolResult { output, .. } if output.starts_with("Async agent launched"))));
+    assert_eq!(texts(&ev).len(), 2);
+    assert!(texts(&ev)[1].contains("4 files"));
+}
+
+/// A real turn with agy's `research` subagent (agy 1.6.3, Gemini Helium): launched by an
+/// `invoke_subagent` step of type `subagent`, ended by the `system_message` step that brings its
+/// answer back.
+#[test]
+fn agy_subagent() {
+    let ev = replay(AgentKind::Antigravity, "antigravity", "subagent");
+    let start = ev
+        .iter()
+        .position(|e| matches!(e, Event::SubagentStart { name, task, .. } if name == "research" && task == "Workspace File Lister"));
+    let end = ev.iter().position(|e| matches!(e, Event::SubagentEnd { id, ok: true } if id == "*"));
+    assert!(start.is_some() && end.is_some() && start < end, "{ev:?}");
+    assert!(matches!(result(&ev), Some((true, Some(t))) if t.contains("4 files")));
+}
+
+/// A real turn where codex 0.179 (luna) spawned its `fast_explorer`: `codex exec --json` only
+/// reports the spawn (no type, no prompt, no progress, no end), so the agent is known by its thread id.
+#[test]
+fn codex_subagent() {
+    let ev = replay(AgentKind::Codex, "codex", "subagent");
+    assert_eq!(
+        ev.iter()
+            .filter(
+                |e| matches!(e, Event::SubagentStart { id, name, .. } if id == "01a2a2df-8d86-79c3-a17f-141b4e8fb8cd" && name == "agent")
+            )
+            .count(),
+        1,
+        "{ev:?}"
+    );
+    assert!(!ev.iter().any(|e| matches!(e, Event::SubagentEnd { .. })));
+    assert_eq!(texts(&ev), ["There are 4 files in this folder."]);
+}
+
 #[test]
 fn claude_read_file() {
     let ev = replay(AgentKind::Claude, "claude", "read_file");
