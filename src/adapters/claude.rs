@@ -14,7 +14,7 @@ impl Adapter for Claude {
             permission_levels: &["read", "edits", "auto", "all"],
             live_approvals: true,
             app_server: false,
-            steer: false,
+            steer: true,
             interrupt: false,
             resume: true,
             choose_session_id: true,
@@ -37,8 +37,22 @@ impl Adapter for Claude {
         if let Some(id) = l.resume {
             c.args(["--resume", id]);
         }
+        if self.live_input(l) {
+            // realtime input: each stdin line is a user message, echoed back once the turn took it in
+            c.args(["--input-format", "stream-json"]);
+        }
         c.args(&l.profile.extra_args);
         c
+    }
+
+    fn live_input(&self, l: &Launch) -> bool {
+        l.profile.extra_args.iter().any(|a| a == super::CLAUDE_LIVE_FLAG)
+    }
+
+    fn input_line(&self, text: &str, id: &str) -> String {
+        // the `uuid` comes back unchanged on the echo, whatever claude made of the text (a custom command)
+        serde_json::json!({"type": "user", "uuid": id, "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
+            .to_string()
     }
 
     fn prompt_on_stdin(&self) -> bool {
@@ -147,6 +161,14 @@ impl Adapter for Claude {
                 }
             }
             Some("user") => {
+                // a message of the user echoed by `--replay-user-messages` (never a tool result)
+                let blocks = v["message"]["content"].as_array();
+                if blocks.is_some_and(|b| !b.iter().any(|b| b["type"] == "tool_result") && b.iter().any(|b| b["type"] == "text")) {
+                    let text: Vec<&str> = blocks.into_iter().flatten().filter_map(|b| b["text"].as_str()).collect();
+                    ev.push(Event::UserText { text: text.join("\n"), id: v["uuid"].as_str().map(String::from) });
+                } else if let Some(t) = v["message"]["content"].as_str() {
+                    ev.push(Event::UserText { text: t.to_string(), id: v["uuid"].as_str().map(String::from) });
+                }
                 for b in v["message"]["content"].as_array().into_iter().flatten() {
                     if b["type"] == "tool_result" {
                         ev.push(Event::ToolResult {
@@ -281,6 +303,51 @@ pub fn tool_summary(b: &Value) -> String {
 mod tests {
     use super::*;
     use crate::registry::AgentKind;
+
+    #[test]
+    fn an_echoed_user_message_is_text_and_a_tool_result_is_not() {
+        let a = Claude;
+        let echo = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"go left"}]},"parent_tool_use_id":null,"uuid":"u-1"}"#;
+        assert_eq!(a.parse_line(echo), vec![Event::UserText { text: "go left".into(), id: Some("u-1".into()) }]);
+        let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"x"}]}}"#;
+        assert!(!a.parse_line(result).iter().any(|e| matches!(e, Event::UserText { .. })));
+        // a subagent's own user messages never count
+        let sub = r#"{"type":"user","parent_tool_use_id":"ag1","message":{"content":[{"type":"text","text":"p"}]}}"#;
+        assert!(a.parse_line(sub).is_empty());
+    }
+
+    #[test]
+    fn stdin_stays_open_only_for_the_launch_that_asks_for_it() {
+        let mut p = crate::registry::Profile {
+            id: "x".into(),
+            agent: AgentKind::Claude,
+            acp: None,
+            mode: None,
+            model: None,
+            effort: None,
+            enabled: true,
+            strengths: vec![],
+            notes: None,
+            cost_tier: None,
+            class: crate::fusion::Class::Balanced,
+            class_defaulted: false,
+            roles: vec![],
+            extra_args: vec![],
+        };
+        let args = |p: &crate::registry::Profile| {
+            let l = Launch { exe: "claude", profile: p, prompt: "x", resume: None };
+            (Claude.live_input(&l), Claude.command(&l).get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>())
+        };
+        let (live, argv) = args(&p);
+        assert!(!live && !argv.iter().any(|a| a == "--input-format"));
+        p.extra_args.push(crate::adapters::CLAUDE_LIVE_FLAG.into());
+        let (live, argv) = args(&p);
+        assert!(live && argv.windows(2).any(|w| w == ["--input-format", "stream-json"]), "{argv:?}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&Claude.input_line("hi", "i1")).unwrap()["message"]["content"][0]["text"],
+            "hi"
+        );
+    }
 
     #[test]
     fn parses_real_stream() {

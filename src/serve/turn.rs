@@ -454,6 +454,25 @@ fn keep_children(sh: &Shared, tr: &Mutex<Translator>) {
     }
 }
 
+/// Messages the user sent that the agent stopped before taking in (it died, it ended first): said
+/// in the conversation with their text, so that they are never lost. After an interrupt the client
+/// holds them itself.
+fn report_unanswered(tr: &Mutex<Translator>, run: &exec::Running, send: &Out<'_>) {
+    let lost = run.unanswered();
+    if run.interrupt.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    for l in lost {
+        let text = super::input_text(&l.input.items);
+        let line = if l.unknown {
+            format!("✗ the agent stopped while this message was being delivered: it may or may not have reached it, check before sending it again: {text}")
+        } else {
+            format!("✗ the agent stopped before it took in this message, send it again: {text}")
+        };
+        send(lock(tr).say(&line, "commentary"));
+    }
+}
+
 pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &str, cwd: &Path, run: &Arc<exec::Running>, send: &Out<'_>) {
     let say = |text: &str| send(lock(tr).say(text, "commentary"));
     let finish = |status: &str, err: Option<&str>| send(lock(tr).finish(status, err));
@@ -547,6 +566,11 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
         }
     });
     rec.finish(main.status == Status::Finished);
+    // what the user says from here on waits for the next turn: a reviewer is never influenced by it
+    if fusion_tier.is_some() {
+        run.set_review(true);
+    }
+    report_unanswered(tr, run, send);
     if let Some(t) = lock(&sh.threads).get_mut(id) {
         if let Some(s) = &main.session {
             t.sessions[kind as usize] = Some(s.clone());
