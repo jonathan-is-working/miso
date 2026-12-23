@@ -1,7 +1,7 @@
 From e408532f0ad664d663abbc0648643b6fc2454fd4 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:24:20 +0100
-Subject: [PATCH 01/30] feat(tui): add Miso branding and a family model picker
+Subject: [PATCH 01/34] feat(tui): add Miso branding and a family model picker
 
 ---
  NOTICE                                      |   2 +
@@ -323,7 +323,7 @@ index bcda59d..3cea20a 100644
 From 348596f724ed00129dc7a098b1e96aa9d4211a32 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 09:51:25 +0100
-Subject: [PATCH 02/30] feat(tui): add /usage listing the quota left on every
+Subject: [PATCH 02/34] feat(tui): add /usage listing the quota left on every
  provider
 
 ---
@@ -729,7 +729,7 @@ index 5abfb9a..1bc087e 100644
 From e4a07f725f382e92d8f2b7ad7ca0b6da8210b654 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:28:19 +0100
-Subject: [PATCH 03/30] feat(tui): show viewed-image thumbnails inline when the
+Subject: [PATCH 03/34] feat(tui): show viewed-image thumbnails inline when the
  app server shares local files
 
 ---
@@ -823,7 +823,7 @@ index b108aeb..b11c6d8 100644
 From 6a1cf4b13d790829293f884dcc94c476b794cb01 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH 04/30] feat(tui): show the routed model, ~/ path and branch in
+Subject: [PATCH 04/34] feat(tui): show the routed model, ~/ path and branch in
  the status line
 
 ---
@@ -1304,7 +1304,7 @@ index 0000000..a67443c
 From 91f71a9db3218b457233dbe6dafb3481ff36f07c Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH 05/30] feat(tui): draw hex colour literals as colour chips
+Subject: [PATCH 05/34] feat(tui): draw hex colour literals as colour chips
 
 ---
  codex-rs/tui/src/hex_chips.rs       | 206 ++++++++++++++++++++++++++++
@@ -1561,7 +1561,7 @@ index 86ed758..5a70801 100644
 From 031ca9105abc44a54e18cbeefd023689a42584db Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:00:51 +0100
-Subject: [PATCH 06/30] feat(tui): open file diffs in full, foldable
+Subject: [PATCH 06/34] feat(tui): open file diffs in full, foldable
 
 ---
  codex-rs/tui/src/transcript_view/disclosure.rs | 3 +++
@@ -1616,7 +1616,7 @@ index b11c6d8..383fd16 100644
 From 6fdbd75612376a76542f747acfb96c16d941dd0c Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 07/30] feat(tui): show working subagents and review passes
+Subject: [PATCH 07/34] feat(tui): show working subagents and review passes
  under the prompt bar
 
 ---
@@ -2014,7 +2014,7 @@ index 0000000..8f5b97a
 From 8f27abdc4f1db54e108a5c0646de9585bd181f19 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 08/30] feat(tui): add /refresh-models to re-read the models of
+Subject: [PATCH 08/34] feat(tui): add /refresh-models to re-read the models of
  every CLI
 
 ---
@@ -2271,7 +2271,7 @@ index 1bc087e..3a85637 100644
 From 7277b88f73ab5d63296c585134312e2047f274b2 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 09/30] feat(tui): show the vim mode as a badge at the left of
+Subject: [PATCH 09/34] feat(tui): show the vim mode as a badge at the left of
  the status line
 
 ---
@@ -2539,7 +2539,7 @@ index 0000000..9977b24
 From 5dca87dc8ef72ef6dbea81ceb103898446aa9909 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:25:56 +0100
-Subject: [PATCH 10/30] feat(tui): default to GitHub Dark or Light when the
+Subject: [PATCH 10/34] feat(tui): default to GitHub Dark or Light when the
  themes are installed
 
 ---
@@ -2572,7 +2572,7 @@ index 463cee7..0885dc2 100644
 From af55b00c4cad236d9c61b5a84c562f4e902d305b Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:25:56 +0100
-Subject: [PATCH 11/30] feat(tui): colour the vim badge from the active theme
+Subject: [PATCH 11/34] feat(tui): colour the vim badge from the active theme
 
 ---
  codex-rs/tui/src/miso_vim.rs | 36 ++++++++++++++++++++++++++++++++++++
@@ -2642,7 +2642,7 @@ index 9977b24..80e8b71 100644
 From 86d1108a0f07b9746b1d2147f95d8b4b21644ee9 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:37:47 +0100
-Subject: [PATCH 12/30] feat(tui): pin a file diff's header while its body
+Subject: [PATCH 12/34] feat(tui): pin a file diff's header while its body
  scrolls
 
 ---
@@ -2783,7 +2783,7 @@ index 0000000..95cc423
 From 21b95d7efe6cb50422981423f9eb94bcbfb3ba50 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:50:38 +0100
-Subject: [PATCH 13/30] test(tui): refresh snapshots for the Miso branding and
+Subject: [PATCH 13/34] test(tui): refresh snapshots for the Miso branding and
  pickers
 
 ---
@@ -6812,7 +6812,7 @@ index c57faf1..5ff5965 100644
 From 20ef0e1b41e7053288d05f752dbfdb34683f9fae Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:39:02 +0100
-Subject: [PATCH 14/30] fix(tui): start the searchable model list on the
+Subject: [PATCH 14/34] fix(tui): start the searchable model list on the
  current model
 
 ---
@@ -6990,7 +6990,7 @@ index ed44aa9..0000000
 From 53a083102ded4756038d3b3144377d4219bdc5c7 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:39:02 +0100
-Subject: [PATCH 15/30] test(tui): adapt the picker, patch approval and
+Subject: [PATCH 15/34] test(tui): adapt the picker, patch approval and
  snapshot tests to Miso
 
 ---
@@ -7618,7 +7618,7 @@ index 30b74bd..c54d4e8 100644
 From 537bbfce8986146b5d3a249183b34e02b867bf26 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:42:58 +0100
-Subject: [PATCH 16/30] test(tui): update the inline snapshots for the Miso
+Subject: [PATCH 16/34] test(tui): update the inline snapshots for the Miso
  branding
 
 ---
@@ -7725,7 +7725,7 @@ index d633f0f..5e87cb9 100644
 From 244bfb4e70cd781a0fdace7c60784276008d92a1 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:49 +0100
-Subject: [PATCH 17/30] feat(tui): link existing file paths with line numbers
+Subject: [PATCH 17/34] feat(tui): link existing file paths with line numbers
  through OSC 8
 
 ---
@@ -9025,7 +9025,7 @@ index d87ff78..b09ae8f 100644
 From 001a5b6cd83eab93998e411c588c6a40bbe81601 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:54 +0100
-Subject: [PATCH 18/30] feat(tui): notify through kitty OSC 99 with a Show
+Subject: [PATCH 18/34] feat(tui): notify through kitty OSC 99 with a Show
  action
 
 ---
@@ -9288,7 +9288,7 @@ index 577d328..479a4ad 100644
 From de0b652fc1f6b9fff02c731fca6ff3a16aa21f11 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:54 +0100
-Subject: [PATCH 19/30] feat(tui): add /open, /kdiff and a focusable agents
+Subject: [PATCH 19/34] feat(tui): add /open, /kdiff and a focusable agents
  panel for kitty overlays
 
 ---
@@ -9749,7 +9749,7 @@ index 3a85637..cebe017 100644
 From 10e3b43f6079d5334120548350d73e0d0489b2dd Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:48:14 +0100
-Subject: [PATCH 20/30] feat(tui): add OSC 133 prompt marks and curly failure
+Subject: [PATCH 20/34] feat(tui): add OSC 133 prompt marks and curly failure
  underlines
 
 ---
@@ -10259,7 +10259,7 @@ index 8d6f4b6..6db84e0 100644
 From 45ac38c4f736828acc6d3763eacf2c4d61154db8 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:03:45 +0100
-Subject: [PATCH 21/30] feat(tui): draw headings with kitty text sizing when
+Subject: [PATCH 21/34] feat(tui): draw headings with kitty text sizing when
  supported
 
 ---
@@ -10812,7 +10812,7 @@ index d8c4bb9..caf6017 100644
 From 872f576e3b399a0b51db1c5ed647c758be745d5a Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:03:45 +0100
-Subject: [PATCH 22/30] feat(tui): complete paths with Tab in /open
+Subject: [PATCH 22/34] feat(tui): complete paths with Tab in /open
 
 ---
  codex-rs/tui/src/bottom_pane/chat_composer.rs | 10 +++++++
@@ -10921,7 +10921,7 @@ index d7bd412..e0160c9 100644
 From 0044157855b25ee6fcb52c336f2e982d03fda129 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:32:59 +0100
-Subject: [PATCH 23/30] fix(tui): show /open paths relative to the thread cwd
+Subject: [PATCH 23/34] fix(tui): show /open paths relative to the thread cwd
 
 ---
  codex-rs/tui/src/insert_history.rs  | 14 ++++++++++++++
@@ -11021,7 +11021,7 @@ index e0160c9..cee24c7 100644
 From 95aa662866085cf57d7669efb79e6097e40a6050 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:34:03 +0100
-Subject: [PATCH 24/30] style(tui): format the kitty modules
+Subject: [PATCH 24/34] style(tui): format the kitty modules
 
 ---
  codex-rs/tui/src/miso_kitty/app.rs       |  17 ++-
@@ -11965,7 +11965,7 @@ index b47f165..3cfaf41 100644
 From 8b0c2e3b2d2dfa1243ca04c0c8e064d1a63c6dc4 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:58:15 +0100
-Subject: [PATCH 25/30] feat(tui): link paths in notice, diff header and tool
+Subject: [PATCH 25/34] feat(tui): link paths in notice, diff header and tool
  rows, even when wrapped
 
 ---
@@ -12157,7 +12157,7 @@ index 0b08779..4128c50 100644
 From 4ddb754ce0d4e43f59e08e57abdc16cc3d52e9d1 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:59:45 +0100
-Subject: [PATCH 26/30] feat(tui): underline review lead words in agent
+Subject: [PATCH 26/34] feat(tui): underline review lead words in agent
  messages
 
 ---
@@ -12273,7 +12273,7 @@ index d14e73b..484f311 100644
 From be2877f4dda8aa252909b989dea14f4366ec80b4 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:01:21 +0100
-Subject: [PATCH 27/30] feat(tui): show the current hunk's line next to the
+Subject: [PATCH 27/34] feat(tui): show the current hunk's line next to the
  pinned diff header
 
 ---
@@ -12373,7 +12373,7 @@ index 95cc423..16bba68 100644
 From 8e296e0d98b2caaeb1c3a67e94d649414a5c3e35 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:03:35 +0100
-Subject: [PATCH 28/30] fix(tui): keep typed keys and the kitty remote probe
+Subject: [PATCH 28/34] fix(tui): keep typed keys and the kitty remote probe
  off the startup path
 
 ---
@@ -12560,7 +12560,7 @@ index bd0abdf..aece30f 100644
 From 9b20c7851944090647a6290003303c72cb0ab4fc Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:05:10 +0100
-Subject: [PATCH 29/30] feat(tui): colour the agents panel and the route from
+Subject: [PATCH 29/34] feat(tui): colour the agents panel and the route from
  the active theme
 
 ---
@@ -12691,7 +12691,7 @@ index 80e8b71..5c7a3ce 100644
 From 050e1babb379490cbc662836e145ad544af25b64 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:15:54 +0100
-Subject: [PATCH 30/30] style(tui): drop an unneeded mut in the kitty remote
+Subject: [PATCH 30/34] style(tui): drop an unneeded mut in the kitty remote
  probe
 
 ---
@@ -12711,6 +12711,1659 @@ index f1e28c1..75bc92f 100644
      let stale = guard.as_ref().is_none_or(|(at, _)| at.elapsed() >= PROBE_TTL);
      let value = guard.as_ref().and_then(|(_, value)| value.clone());
      if stale && !PROBING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+-- 
+2.56.1
+
+
+From b72a01e2ea0236d4bc5de6590d58ca78274fa2c0 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 16:28:34 +0100
+Subject: [PATCH 31/34] feat(tui): link the file headers and hunks of the /diff
+ view
+
+---
+ codex-rs/tui/src/app/event_dispatch.rs        |   8 +-
+ codex-rs/tui/src/app/sidebar_document/diff.rs |  45 +++++-
+ codex-rs/tui/src/miso_kitty/links.rs          | 129 +++++++++++++++++-
+ codex-rs/tui/src/pager_overlay.rs             |  49 +++++++
+ 4 files changed, 222 insertions(+), 9 deletions(-)
+
+diff --git a/codex-rs/tui/src/app/event_dispatch.rs b/codex-rs/tui/src/app/event_dispatch.rs
+index ed307be..9836ba0 100644
+--- a/codex-rs/tui/src/app/event_dispatch.rs
++++ b/codex-rs/tui/src/app/event_dispatch.rs
+@@ -1762,7 +1762,13 @@ impl App {
+                 } else {
+                     text.lines().map(ansi_escape_line).collect()
+                 };
+-                self.overlay = Some(Overlay::new_static_with_lines(
++                // Miso: the file headers and hunks of the diff are clickable in kitty
++                let pager_lines = crate::miso_kitty::links::link_diff(
++                    cwd.to_path_buf().as_path(),
++                    pager_lines,
++                    &mut None,
++                );
++                self.overlay = Some(Overlay::new_static_with_hyperlink_lines(
+                     pager_lines,
+                     "D I F F".to_string(),
+                     self.keymap.pager.clone(),
+diff --git a/codex-rs/tui/src/app/sidebar_document/diff.rs b/codex-rs/tui/src/app/sidebar_document/diff.rs
+index fa57b6a..fc0175e 100644
+--- a/codex-rs/tui/src/app/sidebar_document/diff.rs
++++ b/codex-rs/tui/src/app/sidebar_document/diff.rs
+@@ -20,18 +20,27 @@ pub(super) struct DiffSource {
+ /// Keep the entire patch in order, but only decode ANSI and lay out nearby lines
+ /// as the reader scrolls. Continuations avoid blank rows between chunks.
+ #[derive(Debug)]
+-struct DiffChunk(String);
++struct DiffChunk {
++    text: String,
++    /// Miso: where the paths of the diff are rooted, and the file open at the start of the chunk.
++    cwd: std::path::PathBuf,
++    file: Option<String>,
++}
+ 
+ impl HistoryCell for DiffChunk {
+     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
+         self.raw_lines()
+     }
+ 
++    fn display_hyperlink_lines(&self, _width: u16) -> Vec<HyperlinkLine> {
++        crate::miso_kitty::links::link_diff(&self.cwd, self.raw_lines(), &mut self.file.clone())
++    }
++
+     fn raw_lines(&self) -> Vec<Line<'static>> {
+-        if self.0.is_empty() {
++        if self.text.is_empty() {
+             vec!["No changes detected.".italic().into()]
+         } else {
+-            self.0.lines().map(ansi_escape_line).collect()
++            self.text.lines().map(ansi_escape_line).collect()
+         }
+     }
+ 
+@@ -40,15 +49,36 @@ impl HistoryCell for DiffChunk {
+     }
+ }
+ 
+-fn cells(text: &str) -> Vec<Arc<dyn HistoryCell>> {
++/// The file whose `+++` header was last seen in `text`.
++fn file_after(mut file: Option<String>, text: &str) -> Option<String> {
++    for line in text.lines() {
++        let line = codex_ansi_escape::ansi_escape_line(line);
++        let line: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
++        if let Some(path) = line.trim_end().strip_prefix("+++ b/") {
++            file = Some(path.to_string());
++        } else if line.starts_with("+++ ") {
++            file = None;
++        }
++    }
++    file
++}
++
++fn cells(text: &str, cwd: &std::path::Path) -> Vec<Arc<dyn HistoryCell>> {
+     const LINES_PER_CHUNK: usize = 128;
++    let cwd = crate::miso_kitty::links::git_root(cwd).unwrap_or_else(|| cwd.to_path_buf());
+     if text.trim().is_empty() {
+-        return vec![Arc::new(DiffChunk(String::new()))];
++        return vec![Arc::new(DiffChunk { text: String::new(), cwd, file: None })];
+     }
++    let mut file = None;
+     text.split_inclusive('\n')
+         .chunks(LINES_PER_CHUNK)
+         .into_iter()
+-        .map(|chunk| Arc::new(DiffChunk(chunk.collect())) as Arc<dyn HistoryCell>)
++        .map(|chunk| {
++            let text: String = chunk.collect();
++            let start = file.clone();
++            file = file_after(file.take(), &text);
++            Arc::new(DiffChunk { text, cwd: cwd.clone(), file: start }) as Arc<dyn HistoryCell>
++        })
+         .collect()
+ }
+ 
+@@ -159,6 +189,7 @@ impl App {
+         } else {
+             false
+         };
++        let diff_cells = cells(&text, cwd.to_path_buf().as_path());
+         let Some(pane) = self.threads.sidebars.get_mut(&parent) else {
+             return;
+         };
+@@ -168,7 +199,7 @@ impl App {
+             if let DocumentSource::Diff(source) = &mut doc.source {
+                 source.pending = None;
+             }
+-            doc.state = doc.ready(cells(&text), Vec::new(), /*target*/ None);
++            doc.state = doc.ready(diff_cells, Vec::new(), /*target*/ None);
+         }
+         tui.frame_requester().schedule_frame();
+     }
+diff --git a/codex-rs/tui/src/miso_kitty/links.rs b/codex-rs/tui/src/miso_kitty/links.rs
+index 4128c50..39bf086 100644
+--- a/codex-rs/tui/src/miso_kitty/links.rs
++++ b/codex-rs/tui/src/miso_kitty/links.rs
+@@ -138,6 +138,12 @@ pub(crate) fn resolve(
+     } else {
+         cwd.join(path_text.strip_prefix("./").unwrap_or(path_text))
+     };
++    let url = file_url(&path, host, line, plain_fragment)?;
++    Some((trimmed.len(), url))
++}
++
++/// `file://host/abs/path[#L<line>]` for an existing regular file.
++fn file_url(path: &Path, host: &str, line: Option<u32>, plain_fragment: bool) -> Option<String> {
+     let canonical = path.canonicalize().ok()?;
+     if !canonical.metadata().ok()?.is_file() {
+         return None;
+@@ -150,7 +156,86 @@ pub(crate) fn resolve(
+             url.push_str(&format!("#L{line}"));
+         }
+     }
+-    Some((trimmed.len(), url))
++    Some(url)
++}
++
++/// The top of the git work tree that holds `cwd`: the paths of a git diff are relative to it.
++pub(crate) fn git_root(cwd: &Path) -> Option<PathBuf> {
++    cwd.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf)
++}
++
++/// Links in a git diff: the file of a `diff --git`, `---` and `+++` header, and the new-side
++/// range of a hunk header (at its first line). `file` carries the current file across calls, for
++/// a diff that is laid out in chunks. A file that does not exist (a deleted one) is not linked.
++pub(crate) fn diff_hyperlink_lines(
++    root: &Path,
++    host: &str,
++    plain_fragment: bool,
++    lines: Vec<ratatui::text::Line<'static>>,
++    file: &mut Option<String>,
++) -> Vec<crate::terminal_hyperlinks::HyperlinkLine> {
++    use crate::terminal_hyperlinks::HyperlinkLine;
++    use crate::terminal_hyperlinks::TerminalHyperlink;
++    use crate::terminal_hyperlinks::source_text_width;
++    lines
++        .into_iter()
++        .map(|line| {
++            let mut out = HyperlinkLine::new(line);
++            let text = row_text(&out);
++            let text = text.trim_end();
++            let width = |upto: usize| source_text_width(&text[..upto]);
++            // (byte range of the text to link, the file it names, the line to open it at)
++            let target = if let Some(rest) = text.strip_prefix("diff --git a/") {
++                rest.rfind(" b/").map(|i| {
++                    let start = "diff --git a/".len() + i + " b/".len();
++                    *file = Some(text[start..].to_string());
++                    (start..text.len(), text[start..].to_string(), None)
++                })
++            } else if let Some(path) = text.strip_prefix("+++ b/") {
++                *file = Some(path.to_string());
++                Some((6..text.len(), path.to_string(), None))
++            } else if text.starts_with("+++ ") {
++                *file = None;
++                None
++            } else if let Some(path) = text.strip_prefix("--- a/") {
++                Some((6..text.len(), path.to_string(), None))
++            } else if text.starts_with("@@ -")
++                && let Some(at) = text[3..].find(" +").map(|i| i + 4)
++                && let Some(current) = file.clone()
++            {
++                let token = text[at..].split_whitespace().next().unwrap_or("");
++                let first = token
++                    .trim_start_matches('+')
++                    .split(',')
++                    .next()
++                    .and_then(|n| n.parse::<u32>().ok());
++                first.map(|n| (at..at + token.len(), current, Some(n.max(1))))
++            } else {
++                None
++            };
++            if let Some((range, path, line)) = target
++                && !path.contains('"')
++                && let Some(url) = file_url(&root.join(&path), host, line, plain_fragment)
++            {
++                out.hyperlinks
++                    .push(TerminalHyperlink::kitty_file(width(range.start)..width(range.end), url));
++            }
++            out
++        })
++        .collect()
++}
++
++/// The `/diff` rows with their file links when kitty features are on, else plain rows.
++pub(crate) fn link_diff(
++    cwd: &Path,
++    lines: Vec<ratatui::text::Line<'static>>,
++    file: &mut Option<String>,
++) -> Vec<crate::terminal_hyperlinks::HyperlinkLine> {
++    if !super::enabled() {
++        return crate::terminal_hyperlinks::plain_hyperlink_lines(lines);
++    }
++    let root = git_root(cwd).unwrap_or_else(|| cwd.to_path_buf());
++    diff_hyperlink_lines(&root, &host(), fragment_style_plain(), lines, file)
+ }
+ 
+ /// Cached, gated entry point used when scanning rendered text.
+@@ -320,6 +405,48 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn diff_headers_and_hunks_link_to_the_file_and_line() {
++        use ratatui::text::Line;
++        let dir = tempfile::tempdir().expect("tempdir");
++        std::fs::create_dir_all(dir.path().join("src")).expect("mkdir");
++        std::fs::write(dir.path().join("src/a b.rs"), "x").expect("write");
++        std::fs::write(dir.path().join("new.rs"), "x").expect("write");
++        let root = dir.path().canonicalize().expect("canon");
++        let url = |p: &str, l: &str| format!("file://h{}/{p}{l}", root.display());
++        let rows = [
++            "diff --git a/src/a b.rs b/src/a b.rs",
++            "index 1..2 100644",
++            "--- a/src/a b.rs",
++            "+++ b/src/a b.rs",
++            "@@ -3,2 +10,4 @@ fn x()",
++            "+let a = 1;",
++            "diff --git a/gone.rs b/gone.rs",
++            "--- a/gone.rs",
++            "+++ /dev/null",
++            "@@ -1,2 +0,0 @@",
++            "diff --git a/new.rs b/new.rs",
++            "--- /dev/null",
++            "+++ b/new.rs",
++            "@@ -0,0 +1 @@",
++        ];
++        let mut file = None;
++        let lines = rows.iter().map(|r| Line::from(r.to_string())).collect();
++        let out = diff_hyperlink_lines(&root, "h", false, lines, &mut file);
++        let links = |i: usize| out[i].hyperlinks.iter().map(|h| (h.columns.clone(), h.destination.clone())).collect::<Vec<_>>();
++        assert_eq!(links(0), [(26..36, url("src/a%20b.rs", ""))]);
++        assert_eq!(links(1), []);
++        assert_eq!(links(2), [(6..16, url("src/a%20b.rs", ""))]);
++        assert_eq!(links(3), [(6..16, url("src/a%20b.rs", ""))]);
++        assert_eq!(links(4), [(8..13, url("src/a%20b.rs", "#L10"))]);
++        assert_eq!(links(5), []);
++        for i in 6..10 {
++            assert_eq!(links(i), [], "{}", rows[i]);
++        }
++        assert_eq!(links(13), [(8..10, url("new.rs", "#L1"))]);
++        assert_eq!(file.as_deref(), Some("new.rs"));
++    }
++
+     #[test]
+     fn encodes_spaces_in_paths() {
+         assert_eq!(percent_encode("/a b/c#d.rs"), "/a%20b/c%23d.rs");
+diff --git a/codex-rs/tui/src/pager_overlay.rs b/codex-rs/tui/src/pager_overlay.rs
+index 7721f58..65eefe2 100644
+--- a/codex-rs/tui/src/pager_overlay.rs
++++ b/codex-rs/tui/src/pager_overlay.rs
+@@ -87,6 +87,19 @@ impl Overlay {
+         Self::Static(StaticOverlay::with_title(lines, title, keymap))
+     }
+ 
++    /// Miso: static rows that keep their terminal hyperlinks (the `/diff` pager).
++    pub(crate) fn new_static_with_hyperlink_lines(
++        lines: Vec<HyperlinkLine>,
++        title: String,
++        keymap: PagerKeymap,
++    ) -> Self {
++        Self::Static(StaticOverlay::with_renderables(
++            vec![Box::new(CachedRenderable::new(LinkedParagraph(lines)))],
++            title,
++            keymap,
++        ))
++    }
++
+     pub(crate) fn new_static_with_renderables(
+         renderables: Vec<Box<dyn Renderable>>,
+         title: String,
+@@ -368,6 +381,27 @@ impl PagerView {
+     }
+ }
+ 
++/// Wrapped rows drawn as a paragraph, with their hyperlinks marked on the cells.
++struct LinkedParagraph(Vec<HyperlinkLine>);
++
++impl LinkedParagraph {
++    fn paragraph(&self) -> Paragraph<'_> {
++        Paragraph::new(Text::from(crate::terminal_hyperlinks::visible_lines_ref(&self.0)))
++            .wrap(Wrap { trim: false })
++    }
++}
++
++impl Renderable for LinkedParagraph {
++    fn render(&self, area: Rect, buf: &mut Buffer) {
++        self.paragraph().render(area, buf);
++        crate::terminal_hyperlinks::mark_buffer_hyperlinks(buf, area, &self.0, 0);
++    }
++
++    fn desired_height(&self, width: u16) -> u16 {
++        self.paragraph().line_count(width) as u16
++    }
++}
++
+ /// A renderable that caches its desired height.
+ struct CachedRenderable {
+     renderable: Box<dyn Renderable>,
+@@ -534,6 +568,21 @@ mod tests {
+         Box::new(Paragraph::new(text)) as Box<dyn Renderable>
+     }
+ 
++    #[test]
++    fn linked_paragraph_marks_the_linked_cells() {
++        use crate::terminal_hyperlinks::TerminalHyperlink;
++        let mut line = HyperlinkLine::new(Line::from("see a.rs now"));
++        line.hyperlinks
++            .push(TerminalHyperlink::kitty_file(4..8, "file://h/a.rs#L3".to_string()));
++        let r = LinkedParagraph(vec![line]);
++        assert_eq!(r.desired_height(40), 1);
++        let area = Rect::new(0, 0, 40, 1);
++        let mut buf = Buffer::empty(area);
++        r.render(area, &mut buf);
++        assert!(buf[(4, 0)].symbol().contains("\x1b]8;;file://h/a.rs#L3"), "{:?}", buf[(4, 0)].symbol());
++        assert_eq!(buf[(0, 0)].symbol(), "s");
++    }
++
+     fn default_pager_keymap() -> crate::keymap::PagerKeymap {
+         crate::keymap::RuntimeKeymap::defaults().pager.clone()
+     }
+-- 
+2.56.1
+
+
+From 47fe0d979da489badf5079b4d663ca0de8353570 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 16:36:50 +0100
+Subject: [PATCH 32/34] test(tui): let the two cloud navigation tests share
+ their inline snapshots
+
+---
+ .../tests/.new_session_tests.rs.pending-snap  | 45 ++++++++++++++++++
+ .../tui/src/app/tests/cloud_rows_tests.rs     | 18 ++++++--
+ ...ntion_usage_with_history_disabled.snap.new | 17 +++++++
+ ...ed_disappears_on_first_submission.snap.new | 25 ++++++++++
+ .../tests/.status_and_layout.rs.pending-snap  | 46 +++++++++++++++++++
+ ...e_available_history_cell_snapshot.snap.new | 12 +++++
+ ...availability_nux_tooltip_snapshot.snap.new | 10 ++++
+ ...e_available_history_cell_snapshot.snap.new | 13 ++++++
+ ...e_available_history_cell_snapshot.snap.new | 13 ++++++
+ ...s__patch_approval_expanded_inline.snap.new | 29 ++++++++++++
+ ..._limits_hide_credits_without_flag.snap.new | 20 ++++++++
+ ...pshot_includes_credits_and_limits.snap.new | 20 ++++++++
+ ...s_enterprise_monthly_credit_limit.snap.new | 19 ++++++++
+ ...tus_snapshot_includes_forked_from.snap.new | 20 ++++++++
+ ...s_snapshot_includes_monthly_limit.snap.new | 18 ++++++++
+ ...apshot_includes_reasoning_details.snap.new | 19 ++++++++
+ ...shows_active_user_defined_profile.snap.new | 18 ++++++++
+ ...hot_shows_auto_review_permissions.snap.new | 18 ++++++++
+ ..._shows_chatgpt_plan_without_email.snap.new | 18 ++++++++
+ ...shot_shows_missing_limits_message.snap.new | 18 ++++++++
+ ...ot_shows_refreshing_limits_notice.snap.new | 19 ++++++++
+ ...apshot_shows_stale_limits_message.snap.new | 20 ++++++++
+ ..._shows_unavailable_limits_message.snap.new | 18 ++++++++
+ ...fault_reasoning_when_config_empty.snap.new | 18 ++++++++
+ ...it_labels_for_unsupported_windows.snap.new | 22 +++++++++
+ 25 files changed, 508 insertions(+), 5 deletions(-)
+ create mode 100644 codex-rs/tui/src/app/tests/.new_session_tests.rs.pending-snap
+ create mode 100644 codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__session_lifecycle_requests__new_session_tests__widget_replacement_preserves_mention_usage_with_history_disabled.snap.new
+ create mode 100644 codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__startup_frame_tests__getting_started_disappears_on_first_submission.snap.new
+ create mode 100644 codex-rs/tui/src/chatwidget/tests/.status_and_layout.rs.pending-snap
+ create mode 100644 codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__pnpm_update_available_history_cell_snapshot.snap.new
+ create mode 100644 codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__session_info_availability_nux_tooltip_snapshot.snap.new
+ create mode 100644 codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_unix_update_available_history_cell_snapshot.snap.new
+ create mode 100644 codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_windows_update_available_history_cell_snapshot.snap.new
+ create mode 100644 codex-rs/tui/src/snapshots/codex_tui__app__tests__patch_approval_tests__patch_approval_expanded_inline.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cached_limits_hide_credits_without_flag.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_credits_and_limits.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_enterprise_monthly_credit_limit.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_forked_from.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_monthly_limit.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_reasoning_details.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_active_user_defined_profile.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_auto_review_permissions.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_chatgpt_plan_without_email.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_missing_limits_message.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_refreshing_limits_notice.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_stale_limits_message.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_unavailable_limits_message.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_default_reasoning_when_config_empty.snap.new
+ create mode 100644 codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_generic_limit_labels_for_unsupported_windows.snap.new
+
+diff --git a/codex-rs/tui/src/app/tests/.new_session_tests.rs.pending-snap b/codex-rs/tui/src/app/tests/.new_session_tests.rs.pending-snap
+new file mode 100644
+index 0000000..60f0a51
+--- /dev/null
++++ b/codex-rs/tui/src/app/tests/.new_session_tests.rs.pending-snap
+@@ -0,0 +1,45 @@
++{"run_id":"1798039781-873291881","line":521,"new":{"module_name":"codex_tui__app__tests__session_lifecycle_requests__new_session_tests","snapshot_name":"cloud_fresh_session_refreshes_account_without_project_config","metadata":{"source":"tui/src/app/tests/new_session_tests.rs","assertion_line":521,"expression":"normalize_snapshot_paths(history).trim()"},"snapshot":">_ Miso (v0.179.0)\n     /tmp/project"},"old":{"module_name":"codex_tui__app__tests__session_lifecycle_requests__new_session_tests","metadata":{},"snapshot":">_ OpenAI Codex (v0.0.0)\n     /tmp/project"}}
++{"run_id":"1798039781-873291881","line":3321,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":3514,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":1592,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":1337,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":1589,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":1992,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":52,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":1206,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":3223,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":3239,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1717,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1725,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":521,"new":{"module_name":"codex_tui__app__tests__session_lifecycle_requests__new_session_tests","snapshot_name":"cloud_fresh_session_refreshes_account_without_project_config","metadata":{"source":"tui/src/app/tests/new_session_tests.rs","assertion_line":521,"expression":"normalize_snapshot_paths(history).trim()"},"snapshot":">_ Miso (v0.179.0)\n     /tmp/project"},"old":{"module_name":"codex_tui__app__tests__session_lifecycle_requests__new_session_tests","metadata":{},"snapshot":">_ OpenAI Codex (v0.0.0)\n     /tmp/project"}}
++{"run_id":"1798039854-138746122","line":3223,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":3239,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":95,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":3547,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":3573,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":3321,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":3514,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1592,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1337,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1589,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1992,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":52,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1206,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":3223,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":3239,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1717,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1725,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":3223,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":3239,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":95,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":521,"new":{"module_name":"codex_tui__app__tests__session_lifecycle_requests__new_session_tests","snapshot_name":"cloud_fresh_session_refreshes_account_without_project_config","metadata":{"source":"tui/src/app/tests/new_session_tests.rs","assertion_line":521,"expression":"normalize_snapshot_paths(history).trim()"},"snapshot":">_ Miso (v0.179.0)\n     /tmp/project"},"old":{"module_name":"codex_tui__app__tests__session_lifecycle_requests__new_session_tests","metadata":{},"snapshot":">_ OpenAI Codex (v0.0.0)\n     /tmp/project"}}
++{"run_id":"1798039925-163867713","line":3547,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":3573,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":3321,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":3514,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1592,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1337,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1589,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1992,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":52,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1206,"new":null,"old":null}
+diff --git a/codex-rs/tui/src/app/tests/cloud_rows_tests.rs b/codex-rs/tui/src/app/tests/cloud_rows_tests.rs
+index 3466568..9d64e07 100644
+--- a/codex-rs/tui/src/app/tests/cloud_rows_tests.rs
++++ b/codex-rs/tui/src/app/tests/cloud_rows_tests.rs
+@@ -134,7 +134,11 @@ async fn exercise_cloud_navigation(archived: bool) -> Result<()> {
+     app.refresh_owned_transcript(tui)?;
+     let frame = crate::app::owned_transcript::tests::buffer_text(tui.terminal.previous_buffer());
+     assert!(!frame.contains("T R A N S C R I P T"));
+-    insta::assert_snapshot!(frame.lines().find(|l| l.contains("Loading")).unwrap().trim(), @"│    Loading…    │");
++    // Both navigation tests run this body; insta rejects one inline snapshot hit twice in the
++    // same process when they overlap in time.
++    insta::allow_duplicates! {
++        insta::assert_snapshot!(frame.lines().find(|l| l.contains("Loading")).unwrap().trim(), @"│    Loading…    │");
++    }
+     app.chat_widget.handle_key_event(KeyCode::Enter.into());
+     assert!(app.chat_widget.cloud_submission_pending());
+     let popup = render_bottom_popup(&app.chat_widget, /*width*/ 80);
+@@ -154,8 +158,10 @@ async fn exercise_cloud_navigation(archived: bool) -> Result<()> {
+     app.refresh_owned_transcript(tui)?;
+     let frame = crate::app::owned_transcript::tests::buffer_text(tui.terminal.previous_buffer());
+     let mut lines = frame.lines().map(str::trim);
+-    insta::assert_snapshot!(lines.find(|l| l.contains(answers[0])).unwrap(), @"• saved response");
+-    insta::assert_snapshot!(lines.find(|l| l.contains(&draft.text)).unwrap(), @"› abc");
++    insta::allow_duplicates! {
++        insta::assert_snapshot!(lines.find(|l| l.contains(answers[0])).unwrap(), @"• saved response");
++        insta::assert_snapshot!(lines.find(|l| l.contains(&draft.text)).unwrap(), @"› abc");
++    }
+ 
+     let config = toml::from_str("[editor]\nmove_line_start = 'pagedown'")?;
+     let keymap = RuntimeKeymap::from_config(&config).unwrap();
+@@ -335,8 +341,10 @@ async fn exercise_cloud_navigation(archived: bool) -> Result<()> {
+     assert!(!app.chat_widget.cloud_submission_pending());
+     assert!(!app.agents_overview.cloud_rows.preparing(key));
+     let popup = render_bottom_popup(&app.chat_widget, /*width*/ 80);
+-    insta::assert_snapshot!(popup.lines().find(|line| line.contains("sign-in")).unwrap().trim(),
+-        @"Cloud sign-in changed. Sign in again and reopen Codex.");
++    insta::allow_duplicates! {
++        insta::assert_snapshot!(popup.lines().find(|line| line.contains("sign-in")).unwrap().trim(),
++            @"Cloud sign-in changed. Sign in again and reopen Codex.");
++    }
+     let view = app.agents_overview_view(vec![row], Some(id));
+     assert_eq!(view.rows[0].pin_target, None);
+     app.toggle_agents_overview_pin(id, /*pinned*/ true, queued, async |_| true);
+diff --git a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__session_lifecycle_requests__new_session_tests__widget_replacement_preserves_mention_usage_with_history_disabled.snap.new b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__session_lifecycle_requests__new_session_tests__widget_replacement_preserves_mention_usage_with_history_disabled.snap.new
+new file mode 100644
+index 0000000..1972d28
+--- /dev/null
++++ b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__session_lifecycle_requests__new_session_tests__widget_replacement_preserves_mention_usage_with_history_disabled.snap.new
+@@ -0,0 +1,17 @@
++---
++source: tui/src/app/tests/new_session_tests.rs
++assertion_line: 957
++expression: "normalize_snapshot_paths(render_bottom_popup(&app.chat_widget, 80))"
++---
++  >_ Miso (v0.179.0)
++     /tmp/project
++
++
++› status   [Skill]
++  statsig  [Skill]
++
++  enter insert · esc close
++
++› $stat
++
++  GPT-5.6-Sol default · /tmp/project
+diff --git a/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__startup_frame_tests__getting_started_disappears_on_first_submission.snap.new b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__startup_frame_tests__getting_started_disappears_on_first_submission.snap.new
+new file mode 100644
+index 0000000..335d7e3
+--- /dev/null
++++ b/codex-rs/tui/src/app/tests/snapshots/codex_tui__app__tests__startup_frame_tests__getting_started_disappears_on_first_submission.snap.new
+@@ -0,0 +1,25 @@
++---
++source: tui/src/app/tests/startup_frame_tests.rs
++assertion_line: 59
++expression: "format!(\"Draft\\n{draft}\\n\\nSubmitted\\n{submitted}\")"
++---
++Draft
++
++  >_ Miso (v0.179.0)
++     /tmp/project
++
++  To get started, describe a task or try one of these commands:
++
++  /init - create an AGENTS.md file with instructions for Codex
++  /status - show current session configuration
++  /permissions - choose what Codex is allowed to do
++  /model - choose what model and reasoning effort to use
++  /review - review any changes and find issues
++
++Submitted
++
++  >_ Miso (v0.179.0)
++     /tmp/project
++
++
++› Hello
+diff --git a/codex-rs/tui/src/chatwidget/tests/.status_and_layout.rs.pending-snap b/codex-rs/tui/src/chatwidget/tests/.status_and_layout.rs.pending-snap
+new file mode 100644
+index 0000000..1318c80
+--- /dev/null
++++ b/codex-rs/tui/src/chatwidget/tests/.status_and_layout.rs.pending-snap
+@@ -0,0 +1,46 @@
++{"run_id":"1798039781-873291881","line":2593,"new":{"module_name":"codex_tui__chatwidget__tests__status_and_layout","snapshot_name":"gateway_spend_limit_keeps_guidance_despite_stale_workspace_state","metadata":{"source":"tui/src/chatwidget/tests/status_and_layout.rs","assertion_line":2593,"expression":"terminal.backend().to_string()"},"snapshot":"\"■ Ask in #ai-access or visit \u001b]8;;https://example.com/budget?team=a&b=2\u0007h\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007t\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007t\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007p\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007s\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007:\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007/\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007/\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007e\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007x\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007a\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007m\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007p\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007l\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007e\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007.\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007c\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007o\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007m\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007/\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007b\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007u\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007d\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007g\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007e\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007t\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007?\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007t\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007e\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007a\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007m\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007=\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007a\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007&\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007b\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007=\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u00072\u001b]8;;\u0007              \"\n\"Then request access.                                                            \""},"old":{"module_name":"codex_tui__chatwidget__tests__status_and_layout","metadata":{},"snapshot":"\"■ Ask in #ai-access or visit https://example.com/budget?team=a&b=2              \"\n\"Then request access.                                                            \""}}
++{"run_id":"1798039781-873291881","line":1633,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":1638,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":1662,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":1664,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":1042,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":1042,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":93,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":634,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":4881,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":5182,"new":null,"old":null}
++{"run_id":"1798039781-873291881","line":5185,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":2613,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":3340,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1703,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1711,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1735,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":2593,"new":{"module_name":"codex_tui__chatwidget__tests__status_and_layout","snapshot_name":"gateway_spend_limit_keeps_guidance_despite_stale_workspace_state","metadata":{"source":"tui/src/chatwidget/tests/status_and_layout.rs","assertion_line":2593,"expression":"terminal.backend().to_string()"},"snapshot":"\"■ Ask in #ai-access or visit \u001b]8;;https://example.com/budget?team=a&b=2\u0007h\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007t\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007t\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007p\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007s\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007:\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007/\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007/\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007e\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007x\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007a\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007m\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007p\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007l\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007e\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007.\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007c\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007o\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007m\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007/\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007b\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007u\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007d\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007g\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007e\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007t\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007?\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007t\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007e\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007a\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007m\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007=\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007a\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007&\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007b\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007=\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u00072\u001b]8;;\u0007              \"\n\"Then request access.                                                            \""},"old":{"module_name":"codex_tui__chatwidget__tests__status_and_layout","metadata":{},"snapshot":"\"■ Ask in #ai-access or visit https://example.com/budget?team=a&b=2              \"\n\"Then request access.                                                            \""}}
++{"run_id":"1798039854-138746122","line":1633,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1638,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1662,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1664,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1042,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":1042,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":93,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":634,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":4881,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":5182,"new":null,"old":null}
++{"run_id":"1798039854-138746122","line":5185,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":2613,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":3340,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1703,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1711,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1735,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":2593,"new":{"module_name":"codex_tui__chatwidget__tests__status_and_layout","snapshot_name":"gateway_spend_limit_keeps_guidance_despite_stale_workspace_state","metadata":{"source":"tui/src/chatwidget/tests/status_and_layout.rs","assertion_line":2593,"expression":"terminal.backend().to_string()"},"snapshot":"\"■ Ask in #ai-access or visit \u001b]8;;https://example.com/budget?team=a&b=2\u0007h\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007t\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007t\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007p\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007s\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007:\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007/\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007/\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007e\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007x\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007a\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007m\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007p\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007l\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007e\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007.\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007c\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007o\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007m\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007/\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007b\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007u\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007d\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007g\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007e\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007t\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007?\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007t\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007e\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007a\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007m\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007=\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007a\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007&\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007b\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u0007=\u001b]8;;\u0007\u001b]8;;https://example.com/budget?team=a&b=2\u00072\u001b]8;;\u0007              \"\n\"Then request access.                                                            \""},"old":{"module_name":"codex_tui__chatwidget__tests__status_and_layout","metadata":{},"snapshot":"\"■ Ask in #ai-access or visit https://example.com/budget?team=a&b=2              \"\n\"Then request access.                                                            \""}}
++{"run_id":"1798039925-163867713","line":1633,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1638,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1662,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1664,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1042,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":1042,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":93,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":634,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":5182,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":5185,"new":null,"old":null}
++{"run_id":"1798039925-163867713","line":4881,"new":null,"old":null}
+diff --git a/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__pnpm_update_available_history_cell_snapshot.snap.new b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__pnpm_update_available_history_cell_snapshot.snap.new
+new file mode 100644
+index 0000000..71826df
+--- /dev/null
++++ b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__pnpm_update_available_history_cell_snapshot.snap.new
+@@ -0,0 +1,12 @@
++---
++source: tui/src/history_cell/tests.rs
++assertion_line: 1259
++expression: rendered
++---
++╭─────────────────────────────────────────────────╮
++│ ✨ Update available! 0.179.0 -> 9.9.9           │
++│ Run pnpm add -g @openai/codex to update.        │
++│                                                 │
++│ See full release notes:                         │
++│ https://github.com/openai/codex/releases/latest │
++╰─────────────────────────────────────────────────╯
+diff --git a/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__session_info_availability_nux_tooltip_snapshot.snap.new b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__session_info_availability_nux_tooltip_snapshot.snap.new
+new file mode 100644
+index 0000000..e16f089
+--- /dev/null
++++ b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__session_info_availability_nux_tooltip_snapshot.snap.new
+@@ -0,0 +1,10 @@
++---
++source: tui/src/history_cell/tests.rs
++assertion_line: 719
++expression: rendered
++---
++
++  >_ Miso (v0.179.0)
++     /tmp/project
++
++  Tip: Model just became available
+diff --git a/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_unix_update_available_history_cell_snapshot.snap.new b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_unix_update_available_history_cell_snapshot.snap.new
+new file mode 100644
+index 0000000..45a0e2f
+--- /dev/null
++++ b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_unix_update_available_history_cell_snapshot.snap.new
+@@ -0,0 +1,13 @@
++---
++source: tui/src/history_cell/tests.rs
++assertion_line: 1241
++expression: rendered
++---
++╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
++│ ✨ Update available! 0.179.0 -> 9.9.9                                                                      │
++│ Run sh -c 's=$(curl -fsSL https://chatgpt.com/codex/install.sh) && CODEX_NON_INTERACTIVE=1 eval "$s"' to   │
++│ update.                                                                                                    │
++│                                                                                                            │
++│ See full release notes:                                                                                    │
++│ https://github.com/openai/codex/releases/latest                                                            │
++╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+diff --git a/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_windows_update_available_history_cell_snapshot.snap.new b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_windows_update_available_history_cell_snapshot.snap.new
+new file mode 100644
+index 0000000..4ca44f9
+--- /dev/null
++++ b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__tests__standalone_windows_update_available_history_cell_snapshot.snap.new
+@@ -0,0 +1,13 @@
++---
++source: tui/src/history_cell/tests.rs
++assertion_line: 1250
++expression: rendered
++---
++╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
++│ ✨ Update available! 0.179.0 -> 9.9.9                                                                      │
++│ Run powershell -ExecutionPolicy Bypass -c '$env:CODEX_NON_INTERACTIVE=1; irm                               │
++│ https://chatgpt.com/codex/install.ps1 | iex' to update.                                                    │
++│                                                                                                            │
++│ See full release notes:                                                                                    │
++│ https://github.com/openai/codex/releases/latest                                                            │
++╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+diff --git a/codex-rs/tui/src/snapshots/codex_tui__app__tests__patch_approval_tests__patch_approval_expanded_inline.snap.new b/codex-rs/tui/src/snapshots/codex_tui__app__tests__patch_approval_tests__patch_approval_expanded_inline.snap.new
+new file mode 100644
+index 0000000..dd3e29d
+--- /dev/null
++++ b/codex-rs/tui/src/snapshots/codex_tui__app__tests__patch_approval_tests__patch_approval_expanded_inline.snap.new
+@@ -0,0 +1,29 @@
++---
++source: tui/src/app/tests/patch_approval_tests.rs
++assertion_line: 205
++expression: normalize_snapshot_paths(expanded)
++---
++  └ a-added.txt (+4 -0)  · line 1
++
++  └ m-updated.txt (+1 -1)
++    1 -old
++    1 +new
++
++  └ z-deleted.txt (+0 -1)
++    1 -removed
++    − Hide details
++
++
++  Would you like to make the following edits?
++
++  Description: Apply proposed file edits
++  Destination: /tmp/project/a-added.txt
++  Destination: /tmp/project/m-updated.txt
++  Destination: /tmp/project/z-deleted.txt
++
++
++› 1. Yes, proceed (y)
++  2. Yes, and don't ask again for these files (a)
++  3. No, and tell Codex what to do differently (esc)
++
++  Press enter to confirm or esc to cancel
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cached_limits_hide_credits_without_flag.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cached_limits_hide_credits_without_flag.snap.new
+new file mode 100644
+index 0000000..1b475ef
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_cached_limits_hide_credits_without_flag.snap.new
+@@ -0,0 +1,20 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 2115
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:           gpt-5.1-codex (reasoning none, summaries auto)
++  Directory:       [[workspace]]
++  Permissions:     Custom (workspace with network access, Ask for approval)
++  Agents.md:       <none>
++
++  Token usage:     1.05K total  (700 input + 350 output)
++  Context window:  100% left (1.45K used / 272K)
++  5h limit:        [████████░░░░░░░░░░░░] 40% left (resets 11:32)
++  Weekly limit:    [█████████████░░░░░░░] 65% left (resets 11:52)
++  Warning:         limits may be stale - start new turn to refresh.
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_credits_and_limits.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_credits_and_limits.snap.new
+new file mode 100644
+index 0000000..b2a578f
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_credits_and_limits.snap.new
+@@ -0,0 +1,20 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 1845
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:           gpt-5.1-codex (reasoning none, summaries auto)
++  Directory:       [[workspace]]
++  Permissions:     Custom (workspace with network access, Ask for approval)
++  Agents.md:       <none>
++  Account:         user@example.com (Pro 200)
++
++  Context window:  100% left (2.2K used / 272K)
++  5h limit:        [███████████░░░░░░░░░] 55% left (resets 09:25)
++  Weekly limit:    [██████████████░░░░░░] 70% left (resets 09:55)
++  Credits:         Available
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_enterprise_monthly_credit_limit.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_enterprise_monthly_credit_limit.snap.new
+new file mode 100644
+index 0000000..82d44a9
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_enterprise_monthly_credit_limit.snap.new
+@@ -0,0 +1,19 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 1192
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:                 gpt-5.1-codex-max (reasoning none, summaries auto)
++  Directory:             [[workspace]]
++  Permissions:           Custom (workspace with network access, Ask for approval)
++  Agents.md:             <none>
++
++  Token usage:           1.2K total  (800 input + 400 output)
++  Context window:        100% left (1.2K used / 272K)
++  Monthly credit limit:  [██████████████░░░░░░] 68% left (resets 07:08 on 7 May)
++                         8,000 of 25,000 credits used
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_forked_from.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_forked_from.snap.new
+new file mode 100644
+index 0000000..079a8c8
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_forked_from.snap.new
+@@ -0,0 +1,20 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 986
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:           gpt-5.1-codex-max (reasoning none, summaries auto)
++  Directory:       [[workspace]]
++  Permissions:     Custom (workspace with network access, Ask for approval)
++  Agents.md:       <none>
++  Session:         0f0f3c13-6cf9-4aa4-8b80-7d49c2f1be2e
++  Forked from:     e9f18a88-8081-4e51-9d4e-8af5cde2d8dd
++
++  Token usage:     1.2K total  (800 input + 400 output)
++  Context window:  100% left (1.2K used / 272K)
++  Limits:          data not available yet
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_monthly_limit.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_monthly_limit.snap.new
+new file mode 100644
+index 0000000..c51eaba
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_monthly_limit.snap.new
+@@ -0,0 +1,18 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 1053
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:           gpt-5.1-codex-max (reasoning none, summaries auto)
++  Directory:       [[workspace]]
++  Permissions:     Custom (workspace with network access, Ask for approval)
++  Agents.md:       <none>
++
++  Token usage:     1.2K total  (800 input + 400 output)
++  Context window:  100% left (1.2K used / 272K)
++  Monthly limit:   [██████████████████░░] 88% left (resets 07:08 on 7 May)
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_reasoning_details.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_reasoning_details.snap.new
+new file mode 100644
+index 0000000..1528d1d
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_includes_reasoning_details.snap.new
+@@ -0,0 +1,19 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 329
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:           gpt-5.1-codex-max (reasoning high, summaries detailed)
++  Directory:       [[workspace]]
++  Permissions:     Workspace (Ask for approval)
++  Agents.md:       <none>
++
++  Token usage:     1.9K total  (1K input + 900 output)
++  Context window:  100% left (2.25K used / 272K)
++  5h limit:        [██████░░░░░░░░░░░░░░] 28% left (resets 3:14 AM)
++  Weekly limit:    [███████████░░░░░░░░░] 55% left (resets 3:24 AM)
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_active_user_defined_profile.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_active_user_defined_profile.snap.new
+new file mode 100644
+index 0000000..402b50c
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_active_user_defined_profile.snap.new
+@@ -0,0 +1,18 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 748
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:           gpt-5.1-codex-max (reasoning none, summaries auto)
++  Directory:       [[workspace]]
++  Permissions:     Profile locked (Ask for approval)
++  Agents.md:       <none>
++
++  Token usage:     0 total  (0 input + 0 output)
++  Context window:  100% left (0 used / 272K)
++  Limits:          data not available yet
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_auto_review_permissions.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_auto_review_permissions.snap.new
+new file mode 100644
+index 0000000..1cfe0c0
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_auto_review_permissions.snap.new
+@@ -0,0 +1,18 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 885
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:           gpt-5.1-codex-max (reasoning none, summaries auto)
++  Directory:       [[workspace]]
++  Permissions:     Workspace (Approve for me)
++  Agents.md:       <none>
++
++  Token usage:     0 total  (0 input + 0 output)
++  Context window:  100% left (0 used / 272K)
++  Limits:          data not available yet
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_chatgpt_plan_without_email.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_chatgpt_plan_without_email.snap.new
+new file mode 100644
+index 0000000..23c9136
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_chatgpt_plan_without_email.snap.new
+@@ -0,0 +1,18 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 433
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:              gpt-5.1-codex-max (reasoning none, summaries auto)
++  Directory:          [[workspace]]
++  Permissions:        Custom (workspace with network access, Ask for approval)
++  Agents.md:          <none>
++  Account:            Enterprise (Automation)
++  ChatGPT workspace:  Example workspace (account-123)
++
++  Limits:             data not available yet
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_missing_limits_message.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_missing_limits_message.snap.new
+new file mode 100644
+index 0000000..5d4b86c
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_missing_limits_message.snap.new
+@@ -0,0 +1,18 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 1602
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:           gpt-5.1-codex-max (reasoning none, summaries auto)
++  Directory:       [[workspace]]
++  Permissions:     Custom (workspace with network access, Ask for approval)
++  Agents.md:       <none>
++
++  Token usage:     750 total  (500 input + 250 output)
++  Context window:  100% left (750 used / 272K)
++  Limits:          data not available yet
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_refreshing_limits_notice.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_refreshing_limits_notice.snap.new
+new file mode 100644
+index 0000000..e74fe6f
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_refreshing_limits_notice.snap.new
+@@ -0,0 +1,19 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 1767
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:           gpt-5.1-codex-max (reasoning none, summaries auto)
++  Directory:       [[workspace]]
++  Permissions:     Custom (workspace with network access, Ask for approval)
++  Agents.md:       <none>
++
++  Token usage:     750 total  (500 input + 250 output)
++  Context window:  100% left (750 used / 272K)
++  5h limit:        [███████████░░░░░░░░░] 55% left (resets 08:24)
++  Weekly limit:    [██████████████░░░░░░] 70% left (resets 08:54)
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_stale_limits_message.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_stale_limits_message.snap.new
+new file mode 100644
+index 0000000..4feb57b
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_stale_limits_message.snap.new
+@@ -0,0 +1,20 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 2040
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:           gpt-5.1-codex-max (reasoning none, summaries auto)
++  Directory:       [[workspace]]
++  Permissions:     Custom (workspace with network access, Ask for approval)
++  Agents.md:       <none>
++
++  Token usage:     1.9K total  (1K input + 900 output)
++  Context window:  100% left (2.25K used / 272K)
++  5h limit:        [██████░░░░░░░░░░░░░░] 28% left (resets 03:14)
++  Weekly limit:    [████████████░░░░░░░░] 60% left (resets 03:34)
++  Warning:         limits may be stale - start new turn to refresh.
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_unavailable_limits_message.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_unavailable_limits_message.snap.new
+new file mode 100644
+index 0000000..0806d56
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_shows_unavailable_limits_message.snap.new
+@@ -0,0 +1,18 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 1907
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:           gpt-5.1-codex-max (reasoning none, summaries auto)
++  Directory:       [[workspace]]
++  Permissions:     Custom (workspace with network access, Ask for approval)
++  Agents.md:       <none>
++
++  Token usage:     750 total  (500 input + 250 output)
++  Context window:  100% left (750 used / 272K)
++  Limits:          not available for this account
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_default_reasoning_when_config_empty.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_default_reasoning_when_config_empty.snap.new
+new file mode 100644
+index 0000000..93304ec
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_default_reasoning_when_config_empty.snap.new
+@@ -0,0 +1,18 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 1697
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:           gpt-5.1-codex-max (reasoning medium, summaries auto)
++  Directory:       [[workspace]]
++  Permissions:     Unknown
++  Agents.md:       <none>
++
++  Token usage:     750 total  (500 input + 250 output)
++  Context window:  100% left (750 used / 272K)
++  Limits:          data not available yet
+diff --git a/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_generic_limit_labels_for_unsupported_windows.snap.new b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_generic_limit_labels_for_unsupported_windows.snap.new
+new file mode 100644
+index 0000000..8a5131e
+--- /dev/null
++++ b/codex-rs/tui/src/status/snapshots/codex_tui__status__tests__status_snapshot_uses_generic_limit_labels_for_unsupported_windows.snap.new
+@@ -0,0 +1,22 @@
++---
++source: tui/src/status/tests.rs
++assertion_line: 1275
++expression: sanitized
++---
++  >_ Miso (v0.179.0)
++
++  Visit https://chatgpt.com/settings/usage for up-to-date
++  information on rate limits and credits
++
++  Model:                  gpt-5.1-codex-max (reasoning none, summaries auto)
++  Directory:              [[workspace]]
++  Permissions:            Custom (workspace with network access, Ask for
++                          approval)
++  Agents.md:              <none>
++
++  Token usage:            1.2K total  (800 input + 400 output)
++  Context window:         100% left (1.2K used / 272K)
++  Usage limit:            [█████████████░░░░░░░] 65% left
++                          (resets 07:08 on 7 May)
++  Secondary usage limit:  [██████████░░░░░░░░░░] 50% left
++                          (resets 07:08 on 8 May)
+-- 
+2.56.1
+
+
+From 7a5b7b6f897a86d63df83dd52ccd0511ddd73963 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 16:44:13 +0100
+Subject: [PATCH 33/34] feat(tui): caption a viewed image with its name, path
+ and size, linked to miso view
+
+---
+ codex-rs/tui/src/app/event_dispatch.rs        |   4 +-
+ codex-rs/tui/src/history_cell/patches.rs      |  53 ++++++++
+ .../tui/src/history_cell/patches_tests.rs     |  88 ++++++++++++-
+ ...s__tests__viewed_image_narrow_summary.snap |   5 -
+ codex-rs/tui/src/miso_kitty/app.rs            |  15 ++-
+ codex-rs/tui/src/miso_kitty/caption.rs        | 122 ++++++++++++++++++
+ codex-rs/tui/src/miso_kitty/links.rs          |   5 +
+ codex-rs/tui/src/miso_kitty/mod.rs            |   1 +
+ codex-rs/tui/src/miso_kitty/open.rs           |  13 +-
+ codex-rs/tui/src/test_backend.rs              |   4 +
+ 10 files changed, 295 insertions(+), 15 deletions(-)
+ delete mode 100644 codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__patches__tests__viewed_image_narrow_summary.snap
+ create mode 100644 codex-rs/tui/src/miso_kitty/caption.rs
+
+diff --git a/codex-rs/tui/src/app/event_dispatch.rs b/codex-rs/tui/src/app/event_dispatch.rs
+index 9836ba0..f4812a5 100644
+--- a/codex-rs/tui/src/app/event_dispatch.rs
++++ b/codex-rs/tui/src/app/event_dispatch.rs
+@@ -2613,8 +2613,8 @@ impl App {
+                 match event {
+                     Event::Notice(text) => self.chat_widget.add_info_message(text, None),
+                     Event::Error(text) => self.chat_widget.add_error_message(text),
+-                    Event::Images { paths, note } => {
+-                        self.chat_widget.add_miso_kitty_images(paths, note);
++                    Event::Images { paths, note, pdf } => {
++                        self.chat_widget.add_miso_kitty_images(paths, note, pdf);
+                     }
+                     Event::Text { title, text } => {
+                         let _ = tui.enter_alt_screen();
+diff --git a/codex-rs/tui/src/history_cell/patches.rs b/codex-rs/tui/src/history_cell/patches.rs
+index dad376c..149999e 100644
+--- a/codex-rs/tui/src/history_cell/patches.rs
++++ b/codex-rs/tui/src/history_cell/patches.rs
+@@ -187,15 +187,50 @@ pub(crate) struct ViewImageHistoryCell {
+     filename: String,
+     path_label: String,
+     link: Option<TerminalHyperlink>,
++    /// Miso: the page of a PDF this image is a rendering of (`/open doc.pdf`).
++    pdf_page: Option<crate::miso_kitty::caption::PdfPage>,
++    /// Miso: name, path and size shown on the first row, above the preview.
++    caption: Option<crate::miso_kitty::caption::Caption>,
+ }
+ 
+ impl ViewImageHistoryCell {
++    /// The kitty link of the caption (to `miso view`, through open-actions), else the stock one.
++    fn caption_link(&self) -> Option<TerminalHyperlink> {
++        match self.caption.as_ref().and_then(|c| c.url.clone()) {
++            Some(url) => Some(TerminalHyperlink::kitty_file(0..0, url)),
++            None => self.link.clone(),
++        }
++    }
++
+     pub(crate) fn link_local_image(&mut self) {
+         let start = "Viewed image ".len();
+         let end = start + crate::width::display_width(&self.path_label);
+         self.link = self
+             .image_path()
+             .and_then(|path| TerminalHyperlink::viewed_image(start..end, path.as_path()));
++        self.caption = self.link.is_some().then(|| self.local_caption()).flatten();
++    }
++
++    /// Miso: a rendered page of `pdf`, captioned with the PDF and the page.
++    pub(crate) fn with_pdf_page(mut self, pdf: std::path::PathBuf, page: u32) -> Self {
++        self.pdf_page = Some(crate::miso_kitty::caption::PdfPage { pdf, page });
++        self
++    }
++
++    fn local_caption(&self) -> Option<crate::miso_kitty::caption::Caption> {
++        use crate::miso_kitty::caption::Caption;
++        let image = self.image_path()?;
++        let size = image::image_dimensions(image.as_path()).ok();
++        let cwd = crate::miso_kitty::links::cwd();
++        let home = dirs::home_dir();
++        let (target, page) = match &self.pdf_page {
++            Some(p) => (p.pdf.as_path(), Some(p.page)),
++            None => (image.as_path(), None),
++        };
++        let url = crate::miso_kitty::enabled()
++            .then(|| crate::miso_kitty::links::caption_url(target, page))
++            .flatten();
++        Some(Caption::new(target, cwd.as_deref(), home.as_deref(), page, size, url))
+     }
+ }
+ 
+@@ -213,6 +248,12 @@ impl HistoryCell for ViewImageHistoryCell {
+     }
+ 
+     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
++        if let Some(caption) = &self.caption {
++            return vec![truncate_line_with_ellipsis_if_overflow(
++                caption.line(),
++                width as usize,
++            )];
++        }
+         let line = vec![
+             "• ".dim(),
+             "Viewed image ".bold(),
+@@ -227,6 +268,16 @@ impl HistoryCell for ViewImageHistoryCell {
+ 
+     fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
+         let mut lines = plain_hyperlink_lines(self.display_lines(width));
++        if self.caption.is_some() {
++            // The whole caption is the click target, after its `▣ ` mark.
++            let start = crate::width::display_width("▣ ");
++            if let ([line], Some(link)) = (lines.as_mut_slice(), self.caption_link())
++                && start < line.width()
++            {
++                line.hyperlinks.push(link.with_columns(start..line.width()));
++            }
++            return lines;
++        }
+         if let ([line], Some(link)) = (lines.as_mut_slice(), &self.link) {
+             let start = crate::width::display_width("• Viewed image ");
+             if start < line.width() {
+@@ -275,6 +326,8 @@ pub(crate) fn new_view_image_tool_call(
+         filename,
+         path_label: path.into_string(),
+         link: None,
++        pdf_page: None,
++        caption: None,
+     }
+ }
+ 
+diff --git a/codex-rs/tui/src/history_cell/patches_tests.rs b/codex-rs/tui/src/history_cell/patches_tests.rs
+index fa1d483..edd8b3a 100644
+--- a/codex-rs/tui/src/history_cell/patches_tests.rs
++++ b/codex-rs/tui/src/history_cell/patches_tests.rs
+@@ -80,16 +80,19 @@ fn viewed_image_narrow_summary() {
+     cell.link_local_image();
+     let compact = cell.compact_hyperlink_lines(/*width*/ 32);
+     let expanded = cell.expanded_hyperlink_lines(u16::MAX);
+-    for row in [&compact[0], &expanded[0]] {
++    // the compact row is the caption, which the link covers after its mark; the expanded one
++    // keeps the stock text and link
++    for (row, start) in [(&compact[0], 2), (&expanded[0], 15)] {
+         let [link] = row.hyperlinks.as_slice() else {
+             panic!("expected one image link")
+         };
+         assert_eq!(
+             (link.columns.clone(), link.terminal_destination()),
+-            (15..row.width(), Some(url.to_string()))
++            (start..row.width(), Some(url.to_string()))
+         );
+     }
+-    insta::assert_snapshot!(compact[0].line.to_string());
++    assert!(compact[0].line.to_string().starts_with("▣ very-long-screenshot"));
++    assert!(compact[0].width() <= 32);
+ }
+ 
+ #[test]
+@@ -106,3 +109,82 @@ fn failed_patch_keeps_diagnostics_beyond_the_legacy_preview() {
+             .collect::<Vec<_>>()
+     );
+ }
++
++#[test]
++fn a_viewed_image_gets_a_caption_with_its_name_path_and_size() {
++    let dir = tempfile::tempdir().unwrap();
++    let path = dir.path().canonicalize().unwrap().join("snake.png");
++    image::RgbaImage::new(64, 48).save(&path).unwrap();
++    let mut cell = new_view_image_tool_call("view".into(), LegacyAppPathString::from_path(&path));
++    // not yet linked: the stock row
++    assert_eq!(cell.display_lines(200)[0].to_string(), "• Viewed image snake.png");
++    cell.link_local_image();
++    let shown = path.display().to_string();
++    assert_eq!(
++        cell.display_lines(200)[0].to_string(),
++        format!("▣ snake.png  {shown} · 64×48")
++    );
++    // outside kitty the caption is plain text with the stock link over it
++    let row = &cell.display_hyperlink_lines(200)[0];
++    let [link] = row.hyperlinks.as_slice() else { panic!("one link") };
++    assert_eq!(link.columns, 2..row.width());
++    assert!(link.terminal_destination().is_some_and(|d| d.starts_with("file://")));
++}
++
++#[test]
++fn a_caption_links_to_the_file_or_the_pdf_page_it_names() {
++    use crate::miso_kitty::caption::Caption;
++    let path = std::path::Path::new("/w/a b.png");
++    let mut cell = new_view_image_tool_call("v".into(), LegacyAppPathString::from_path(path));
++    cell.caption = Some(Caption::new(
++        path,
++        None,
++        None,
++        Some(3),
++        Some((10, 20)),
++        Some("file://h/w/a%20b.pdf#3".into()),
++    ));
++    let row = &cell.display_hyperlink_lines(80)[0];
++    assert_eq!(row.line.to_string(), "▣ a b.png  /w/a b.png · page 3 · 10×20");
++    let [link] = row.hyperlinks.as_slice() else { panic!("one link") };
++    assert_eq!(link.columns, 2..row.width());
++    assert_eq!(link.destination, "file://h/w/a%20b.pdf#3");
++    // a narrow row keeps the link inside the row
++    let row = &cell.display_hyperlink_lines(20)[0];
++    assert_eq!(row.hyperlinks[0].columns, 2..row.width());
++    assert!(row.width() <= 20);
++}
++
++/// What kitty receives for a caption: the mark stays plain, the text after it sits inside one
++/// OSC 8 link, to the `file://` URL that open-actions sends to `miso view`.
++#[test]
++fn the_caption_reaches_the_terminal_wrapped_in_an_osc8_link() {
++    use crate::custom_terminal::Terminal;
++    use crate::miso_kitty::caption::Caption;
++    use crate::test_backend::VT100Backend;
++    use ratatui::layout::Rect;
++    use ratatui::text::Text;
++    use ratatui::widgets::Paragraph;
++    use ratatui::widgets::Widget;
++    let path = std::path::Path::new("/w/a.png");
++    let url = "file://h/w/a.pdf#3";
++    let mut cell = new_view_image_tool_call("v".into(), LegacyAppPathString::from_path(path));
++    cell.caption = Some(Caption::new(path, None, None, Some(3), None, Some(url.into())));
++    let rows = cell.display_hyperlink_lines(40);
++    let area = Rect::new(0, 0, 40, 1);
++    let mut terminal = Terminal::with_options(VT100Backend::new(40, 1)).expect("terminal");
++    terminal.set_viewport_area(area);
++    terminal
++        .draw(|frame| {
++            Paragraph::new(Text::from(crate::terminal_hyperlinks::visible_lines_ref(&rows)))
++                .render(area, frame.buffer_mut());
++            crate::terminal_hyperlinks::mark_buffer_hyperlinks(frame.buffer_mut(), area, &rows, 0);
++        })
++        .expect("draw");
++    let raw = String::from_utf8_lossy(&terminal.backend().raw).into_owned();
++    assert!(raw.contains("▣ "), "{raw:?}");
++    assert!(!raw.contains(&format!("\x1b]8;;{url}\x07▣")), "the mark is not linked");
++    let open = raw.find(&format!("\x1b]8;;{url}\x07a.png")).expect("the link opens at the name");
++    let close = raw.rfind("\x1b]8;;\x07").expect("the link closes");
++    assert!(raw.find("▣").unwrap() < open && open < close && raw[open..close].contains("page 3"));
++}
+diff --git a/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__patches__tests__viewed_image_narrow_summary.snap b/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__patches__tests__viewed_image_narrow_summary.snap
+deleted file mode 100644
+index c7eb67d..0000000
+--- a/codex-rs/tui/src/history_cell/snapshots/codex_tui__history_cell__patches__tests__viewed_image_narrow_summary.snap
++++ /dev/null
+@@ -1,5 +0,0 @@
+----
+-source: tui/src/history_cell/patches_tests.rs
+-expression: "cell.display_lines(32)[0].to_string()"
+----
+-• Viewed image very-long-screen…
+diff --git a/codex-rs/tui/src/miso_kitty/app.rs b/codex-rs/tui/src/miso_kitty/app.rs
+index 16a419f..66b766d 100644
+--- a/codex-rs/tui/src/miso_kitty/app.rs
++++ b/codex-rs/tui/src/miso_kitty/app.rs
+@@ -59,13 +59,22 @@ pub(crate) fn spawn_diff(
+ 
+ impl ChatWidget {
+     /// Shows exported PNGs as image cells under a one-line note.
+-    pub(crate) fn add_miso_kitty_images(&mut self, paths: Vec<PathBuf>, note: String) {
++    pub(crate) fn add_miso_kitty_images(
++        &mut self,
++        paths: Vec<PathBuf>,
++        note: String,
++        pdf: Option<(PathBuf, u32)>,
++    ) {
+         for (index, path) in paths.iter().enumerate() {
+             let id = format!("miso-open-{}-{index}", std::process::id());
+-            self.add_to_history(crate::history_cell::new_view_image_tool_call(
++            let mut cell = crate::history_cell::new_view_image_tool_call(
+                 id,
+                 LegacyAppPathString::from_string(path.display().to_string()),
+-            ));
++            );
++            if let Some((pdf, first)) = &pdf {
++                cell = cell.with_pdf_page(pdf.clone(), first + index as u32);
++            }
++            self.add_to_history(cell);
+         }
+         self.add_info_message(note, None);
+     }
+diff --git a/codex-rs/tui/src/miso_kitty/caption.rs b/codex-rs/tui/src/miso_kitty/caption.rs
+new file mode 100644
+index 0000000..e6c60cf
+--- /dev/null
++++ b/codex-rs/tui/src/miso_kitty/caption.rs
+@@ -0,0 +1,122 @@
++//! The caption under a viewed image: its name, where it is, and how big it is. In kitty the
++//! caption is an OSC 8 link that the open-actions of `miso kitty-setup` send to `miso view`.
++//!
++//! The preview itself is placed directly (one kitty graphics command per visible slice), so
++//! there are no placeholder cells to link: the caption is the click target.
++
++use std::path::Path;
++use std::path::PathBuf;
++
++use ratatui::style::Stylize;
++use ratatui::text::Line;
++
++/// What the caption says, before it is laid out.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) struct Caption {
++    pub(crate) name: String,
++    pub(crate) shown_path: String,
++    /// `page 3`, `640×480` or both, joined by ` · `.
++    pub(crate) detail: Option<String>,
++    /// `file://host/abs/path[#page]`, in kitty only.
++    pub(crate) url: Option<String>,
++}
++
++/// `path` as a person reads it: relative to the thread directory when inside it, else with `~/`.
++pub(crate) fn shown_path(path: &Path, cwd: Option<&Path>, home: Option<&Path>) -> String {
++    if let Some(rel) = cwd.and_then(|c| path.strip_prefix(c).ok())
++        && !rel.as_os_str().is_empty()
++    {
++        return rel.display().to_string();
++    }
++    if let Some(rel) = home.and_then(|h| path.strip_prefix(h).ok())
++        && !rel.as_os_str().is_empty()
++    {
++        return format!("~/{}", rel.display());
++    }
++    path.display().to_string()
++}
++
++pub(crate) fn detail(page: Option<u32>, size: Option<(u32, u32)>) -> Option<String> {
++    let parts: Vec<String> = page
++        .map(|p| format!("page {p}"))
++        .into_iter()
++        .chain(size.map(|(w, h)| format!("{w}×{h}")))
++        .collect();
++    (!parts.is_empty()).then(|| parts.join(" · "))
++}
++
++impl Caption {
++    pub(crate) fn new(
++        path: &Path,
++        cwd: Option<&Path>,
++        home: Option<&Path>,
++        page: Option<u32>,
++        size: Option<(u32, u32)>,
++        url: Option<String>,
++    ) -> Self {
++        Self {
++            name: path
++                .file_name()
++                .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()),
++            shown_path: shown_path(path, cwd, home),
++            detail: detail(page, size),
++            url,
++        }
++    }
++
++    /// `▣ snake.png  ~/Projects/miso-test/assets/snake.png · 640×480`
++    pub(crate) fn line(&self) -> Line<'static> {
++        let clean = |s: &str| s.replace(['\n', '\r', '\t'], " ");
++        let mut spans = vec![
++            "▣ ".dim(),
++            clean(&self.name).bold(),
++            "  ".into(),
++            clean(&self.shown_path).dim(),
++        ];
++        if let Some(detail) = &self.detail {
++            spans.push(format!(" · {detail}").dim());
++        }
++        spans.into()
++    }
++}
++
++/// The path and page a caption points at, for a PDF page that was rendered to an image.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) struct PdfPage {
++    pub(crate) pdf: PathBuf,
++    pub(crate) page: u32,
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use pretty_assertions::assert_eq;
++
++    #[test]
++    fn shows_the_path_relative_to_the_thread_or_with_a_tilde() {
++        let home = Some(Path::new("/home/u"));
++        let cwd = Some(Path::new("/home/u/Projects/miso-test"));
++        let p = Path::new("/home/u/Projects/miso-test/assets/snake.png");
++        assert_eq!(shown_path(p, cwd, home), "assets/snake.png");
++        assert_eq!(shown_path(p, None, home), "~/Projects/miso-test/assets/snake.png");
++        assert_eq!(shown_path(Path::new("/srv/x.png"), cwd, home), "/srv/x.png");
++        // the directory itself is not "inside" itself
++        assert_eq!(shown_path(Path::new("/home/u"), None, home), "/home/u");
++    }
++
++    #[test]
++    fn the_caption_names_the_file_its_path_and_its_size() {
++        let p = Path::new("/home/u/Projects/miso-test/assets/snake.png");
++        let c = Caption::new(p, None, Some(Path::new("/home/u")), None, Some((640, 480)), None);
++        assert_eq!(
++            c.line().to_string(),
++            "▣ snake.png  ~/Projects/miso-test/assets/snake.png · 640×480"
++        );
++        let bold = &c.line().spans[1];
++        assert_eq!((bold.content.as_ref(), bold.style.add_modifier.contains(ratatui::style::Modifier::BOLD)), ("snake.png", true));
++        let c = Caption::new(p, Some(Path::new("/home/u/Projects/miso-test")), None, Some(3), None, None);
++        assert_eq!(c.line().to_string(), "▣ snake.png  assets/snake.png · page 3");
++        let c = Caption::new(p, None, None, None, None, None);
++        assert_eq!(c.line().to_string(), "▣ snake.png  /home/u/Projects/miso-test/assets/snake.png");
++    }
++}
+diff --git a/codex-rs/tui/src/miso_kitty/links.rs b/codex-rs/tui/src/miso_kitty/links.rs
+index 39bf086..56953c8 100644
+--- a/codex-rs/tui/src/miso_kitty/links.rs
++++ b/codex-rs/tui/src/miso_kitty/links.rs
+@@ -159,6 +159,11 @@ fn file_url(path: &Path, host: &str, line: Option<u32>, plain_fragment: bool) ->
+     Some(url)
+ }
+ 
++/// The OSC 8 destination of an existing local file for a caption: `#<n>` when it names a page.
++pub(crate) fn caption_url(path: &Path, page: Option<u32>) -> Option<String> {
++    file_url(path, &host(), page, /*plain_fragment*/ true)
++}
++
+ /// The top of the git work tree that holds `cwd`: the paths of a git diff are relative to it.
+ pub(crate) fn git_root(cwd: &Path) -> Option<PathBuf> {
+     cwd.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf)
+diff --git a/codex-rs/tui/src/miso_kitty/mod.rs b/codex-rs/tui/src/miso_kitty/mod.rs
+index bf356a7..17cbf69 100644
+--- a/codex-rs/tui/src/miso_kitty/mod.rs
++++ b/codex-rs/tui/src/miso_kitty/mod.rs
+@@ -6,6 +6,7 @@
+ //! feature falls back to what stock Codex does when its capability is missing.
+ 
+ pub(crate) mod app;
++pub(crate) mod caption;
+ pub(crate) mod links;
+ pub(crate) mod marks;
+ pub(crate) mod open;
+diff --git a/codex-rs/tui/src/miso_kitty/open.rs b/codex-rs/tui/src/miso_kitty/open.rs
+index 4e690b7..5763dd2 100644
+--- a/codex-rs/tui/src/miso_kitty/open.rs
++++ b/codex-rs/tui/src/miso_kitty/open.rs
+@@ -23,6 +23,8 @@ pub(crate) enum Event {
+     Images {
+         paths: Vec<PathBuf>,
+         note: String,
++        /// The PDF and its first page when the images are rendered pages.
++        pdf: Option<(PathBuf, u32)>,
+     },
+     /// A read-only text view.
+     Text {
+@@ -198,6 +200,7 @@ pub(crate) fn open(arg: &str, env: &Env<'_>) -> Vec<Event> {
+         Kind::Png => vec![Event::Images {
+             paths: vec![req.path.clone()],
+             note: name.to_string(),
++            pdf: None,
+         }],
+         Kind::Pdf => {
+             let first = req.at.unwrap_or(1);
+@@ -219,7 +222,11 @@ pub(crate) fn open(arg: &str, env: &Env<'_>) -> Vec<Event> {
+                 name,
+                 last + 1
+             );
+-            vec![Event::Images { paths, note }]
++            vec![Event::Images {
++                paths,
++                note,
++                pdf: Some((req.path.clone(), first)),
++            }]
+         }
+         Kind::OtherImage => {
+             let paths = (env.capture)(&export_argv(&req.path, &env.export_dir))
+@@ -231,6 +238,7 @@ pub(crate) fn open(arg: &str, env: &Env<'_>) -> Vec<Event> {
+             vec![Event::Images {
+                 paths,
+                 note: name.to_string(),
++                pdf: None,
+             }]
+         }
+         Kind::Text => read_text(&req),
+@@ -424,8 +432,9 @@ mod tests {
+             "6"
+         );
+         match &events[..] {
+-            [Event::Images { paths, note }] => {
++            [Event::Images { paths, note, pdf }] => {
+                 assert_eq!(paths, &vec![page]);
++                assert_eq!(pdf, &Some((dir.path().join("a.pdf"), 4)));
+                 assert!(note.contains(":7 for more"), "{note}");
+             }
+             other => panic!("{other:?}"),
+diff --git a/codex-rs/tui/src/test_backend.rs b/codex-rs/tui/src/test_backend.rs
+index d7280f6..514f477 100644
+--- a/codex-rs/tui/src/test_backend.rs
++++ b/codex-rs/tui/src/test_backend.rs
+@@ -21,6 +21,8 @@ use ratatui::layout::Size;
+ pub struct VT100Backend {
+     crossterm_backend: CrosstermBackend<vt100::Parser>,
+     pub(crate) newline_writes: usize,
++    /// Miso: every byte written, for tests of the raw escape sequences.
++    pub(crate) raw: Vec<u8>,
+ }
+ 
+ impl VT100Backend {
+@@ -33,6 +35,7 @@ impl VT100Backend {
+         crossterm::style::force_color_output(true);
+         Self {
+             newline_writes: 0,
++            raw: Vec::new(),
+             crossterm_backend: CrosstermBackend::new(vt100::Parser::new(
+                 height,
+                 width,
+@@ -48,6 +51,7 @@ impl VT100Backend {
+ 
+ impl Write for VT100Backend {
+     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
++        self.raw.extend_from_slice(buf);
+         if buf.contains(&b'\n') {
+             self.newline_writes += 1;
+         }
+-- 
+2.56.1
+
+
+From e98d362e89eb5598a0ae90db0cbbaf1d3974b42a Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 16:46:23 +0100
+Subject: [PATCH 34/34] test(tui): keep the kitty features off in unit tests
+ whatever terminal they run in
+
+---
+ codex-rs/tui/src/miso_kitty/mod.rs | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/codex-rs/tui/src/miso_kitty/mod.rs b/codex-rs/tui/src/miso_kitty/mod.rs
+index 17cbf69..acc8f19 100644
+--- a/codex-rs/tui/src/miso_kitty/mod.rs
++++ b/codex-rs/tui/src/miso_kitty/mod.rs
+@@ -71,6 +71,11 @@ pub(crate) fn enabled() -> bool {
+     static ENABLED: OnceLock<bool> = OnceLock::new();
+     *ENABLED.get_or_init(|| {
+         let var = |k: &str| std::env::var(k).ok();
++        // Unit tests must not change with the terminal they run in (a developer's kitty sets
++        // KITTY_WINDOW_ID), nor share the global link and probe state of a kitty session.
++        #[cfg(test)]
++        return enabled_from(var("MISO_KITTY").as_deref(), None, None, false);
++        #[cfg(not(test))]
+         enabled_from(
+             var("MISO_KITTY").as_deref(),
+             var("TERM").as_deref(),
 -- 
 2.56.1
 
