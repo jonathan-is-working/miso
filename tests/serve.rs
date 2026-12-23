@@ -830,6 +830,43 @@ fn the_picked_reasoning_level_reaches_each_agent_as_its_own_flag() {
     }
 }
 
+/// A pasted image reaches the client as a `localImage` input: each agent is told where the file is.
+#[test]
+fn a_pasted_image_reaches_each_agent_as_a_file_path() {
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/argv");
+    let log = std::env::temp_dir().join(format!("miso-serve-image-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let cfg = |_: &Path| {
+        let f = fake.display();
+        format!(
+            "reference = \"cl\"\n[cli]\nclaude = \"{f}\"\ncodex = \"{f}\"\nantigravity = \"{f}\"\n[chat]\npermissions = \"edits\"\n\
+             [[profile]]\nid = \"cl\"\nagent = \"claude\"\nmodel = \"haiku\"\neffort = \"medium\"\n\
+             [[profile]]\nid = \"cx\"\nagent = \"codex\"\nmodel = \"gpt-6-luna\"\neffort = \"medium\"\n\
+             [[profile]]\nid = \"ag\"\nagent = \"antigravity\"\nmodel = \"gemini-helium-medium\"\n"
+        )
+    };
+    let f = fixture_with("image", &cfg, &[("FAKE_LOG", log.display().to_string())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    for (i, model) in ["claude:haiku", "codex:gpt-6-luna", "agy:gemini-helium-medium"].iter().enumerate() {
+        let image = format!("/tmp/miso-paste-{i}.png");
+        call(
+            &mut ws,
+            &format!("t{i}"),
+            "turn/start",
+            json!({"threadId": thread, "model": model, "input": [
+                {"type": "text", "text": "what is this", "text_elements": []},
+                {"type": "localImage", "path": image}
+            ]}),
+        );
+        until_completed(&mut ws);
+        let all = std::fs::read_to_string(&log).unwrap();
+        // the prompt has line breaks: everything after the last `ARGV`
+        let argv = &all[all.rfind("ARGV").unwrap()..];
+        assert!(argv.contains(&image) && argv.contains("what is this"), "{model}: `{argv}`");
+    }
+}
+
 /// `Enter` in the client's picker saves the model and level as defaults (`config/batchWrite`):
 /// a later session that sends neither must still run them.
 #[test]
