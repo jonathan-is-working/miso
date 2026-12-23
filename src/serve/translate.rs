@@ -215,6 +215,25 @@ impl Translator {
         ]
     }
 
+    /// The user's message sent while the turn ran, where the agent took it in: the open message is
+    /// closed first, so that the text after it reads as an answer to it.
+    pub fn user_message(&mut self, client_message_id: Option<&str>, input: &[Value]) -> Vec<Value> {
+        let mut out = self.close_message(None);
+        let id = self.next_id("user");
+        let ms = now_ms();
+        let item = json!({"type": "userMessage", "id": id, "clientId": client_message_id, "content": input});
+        let mut started = item.clone();
+        started["startedAtMs"] = json!(ms);
+        let mut completed = item;
+        completed["startedAtMs"] = json!(ms);
+        completed["completedAtMs"] = json!(ms);
+        completed["contentTokenCount"] = json!(0);
+        self.done.push(completed.clone());
+        out.push(note("item/started", self.with_ids(json!({"item": started}))));
+        out.push(note("item/completed", self.with_ids(json!({"item": completed}))));
+        out
+    }
+
     /// Tells the client which model Miso routed the turn to (`model/rerouted`): `label` is the
     /// display text for its status line ("GPT-6.2-Sol · low"), not a model id.
     pub fn routed(&self, from: &str, label: &str) -> Vec<Value> {
@@ -339,6 +358,8 @@ impl Translator {
             Event::SubagentProgress { id, activity, tokens_add, tokens } => {
                 self.agents.progress(&id, activity.as_deref(), tokens_add, tokens).map(|s| self.agents_note(s)).into_iter().collect()
             }
+            Event::UserText(_) => vec![],
+            Event::Steered { client_id, items } => self.user_message(client_id.as_deref(), &items),
             Event::Tick => self.agents.flush().map(|s| self.agents_note(s)).into_iter().collect(),
             Event::SubagentEnd { id, ok } => self.agents.end(&id, ok).map(|s| self.agents_note(s)).into_iter().collect(),
             Event::Plan(steps) => {

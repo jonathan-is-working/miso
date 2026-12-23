@@ -531,6 +531,10 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
         }
     });
     rec.finish(main.status == Status::Finished);
+    // what the user says from here on waits for the next turn: a reviewer is never influenced by it
+    if fusion_tier.is_some() {
+        run.set_review(true);
+    }
     if let Some(t) = lock(&sh.threads).get_mut(id) {
         if let Some(s) = &main.session {
             t.sessions[kind as usize] = Some(s.clone());

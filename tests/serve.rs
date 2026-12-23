@@ -1162,3 +1162,322 @@ fn agy_write_edit_and_delete_steps_show_their_changes() {
         );
     }
 }
+
+// ---- messages sent while a turn runs (`turn/steer`) ----
+
+fn live_fixture(tag: &str, extra: &[(&str, String)]) -> (Fixture, PathBuf, PathBuf) {
+    let pid = std::env::temp_dir().join(format!("miso-live-pid-{tag}-{}", std::process::id()));
+    let log = std::env::temp_dir().join(format!("miso-live-log-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_file(&pid);
+    let _ = std::fs::remove_file(&log);
+    let mut envs = vec![("FAKE_PID", pid.display().to_string()), ("FAKE_LOG", log.display().to_string())];
+    envs.extend(extra.iter().cloned());
+    (fixture_with(tag, &plain_config, &envs), pid, log)
+}
+
+fn alive(pid: i32) -> bool {
+    Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().unwrap().success()
+}
+
+/// No agent process outlives its turn.
+fn assert_agent_gone(pidfile: &Path) {
+    let pid: i32 = std::fs::read_to_string(pidfile).unwrap().trim().parse().unwrap();
+    let t0 = Instant::now();
+    while alive(pid) {
+        assert!(t0.elapsed() < Duration::from_secs(8), "the agent {pid} outlived its turn");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn start(ws: &mut Ws, thread: &str, text: &str) -> String {
+    let (r, _) =
+        call(ws, "turn", "turn/start", json!({"threadId": thread, "input": [{"type": "text", "text": text, "text_elements": []}]}));
+    r["result"]["turn"]["id"].as_str().unwrap().to_string()
+}
+
+/// Reads until a notification matches; returns what was read, the match last.
+fn until(ws: &mut Ws, what: &dyn Fn(&Value) -> bool) -> Vec<Value> {
+    let t0 = Instant::now();
+    let mut all = vec![];
+    loop {
+        let m = read(ws);
+        let hit = what(&m);
+        all.push(m);
+        if hit {
+            return all;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(40), "not seen: {all:?}");
+    }
+}
+
+fn is_command_start(m: &Value) -> bool {
+    m["method"] == "item/started" && m["params"]["item"]["type"] == "commandExecution"
+}
+
+/// `turn/steer`, with the notifications that came before its answer.
+fn steer(ws: &mut Ws, thread: &str, turn: &str, client_id: &str, text: &str) -> (Value, Vec<Value>) {
+    call(
+        ws,
+        &format!("steer-{client_id}"),
+        "turn/steer",
+        json!({"threadId": thread, "expectedTurnId": turn, "clientUserMessageId": client_id, "input": [{"type": "text", "text": text, "text_elements": []}]}),
+    )
+}
+
+/// The completed items of a turn's notifications, in order.
+fn completed_items(notes: &[Value]) -> Vec<Value> {
+    notes.iter().filter(|n| n["method"] == "item/completed").map(|n| n["params"]["item"].clone()).collect()
+}
+
+fn user_texts(items: &[Value]) -> Vec<(String, String)> {
+    items
+        .iter()
+        .filter(|i| i["type"] == "userMessage")
+        .map(|i| (i["clientId"].as_str().unwrap_or("").to_string(), i["content"][0]["text"].as_str().unwrap_or("").to_string()))
+        .collect()
+}
+
+#[test]
+fn a_message_sent_during_a_tool_call_is_taken_in_where_the_agent_took_it() {
+    let (mut f, pid, log) = live_fixture("steer-tool", &[("FAKE_TOOL_SLEEP", "1.5".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:tool go");
+    let mut notes = until(&mut ws, &is_command_start);
+    let (r, more) = steer(&mut ws, &thread, &turn, "c-steer", "go left instead");
+    assert_eq!(r["result"]["turnId"], turn.as_str(), "{r}");
+    notes.extend(more);
+    notes.extend(until_completed(&mut ws));
+    let items = completed_items(&notes);
+    let kinds: Vec<String> = items
+        .iter()
+        .map(|i| match i["type"].as_str().unwrap() {
+            "userMessage" => format!("user:{}", i["clientId"].as_str().unwrap_or("")),
+            t => t.to_string(),
+        })
+        .collect();
+    let pos = |k: &str| kinds.iter().position(|x| x == k).unwrap_or_else(|| panic!("{k} not in {kinds:?}"));
+    // in its place: after the command that was running, before the answer that took it into account
+    assert!(pos("commandExecution") < pos("user:c-steer") && pos("user:c-steer") < pos("agentMessage"), "{kinds:?}");
+    assert!(items
+        .iter()
+        .any(|i| i["type"] == "agentMessage" && i["text"].as_str().is_some_and(|t| t.contains("done with: go left instead"))));
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
+    let stdin = std::fs::read_to_string(&log).unwrap();
+    assert!(stdin.contains("stdin: go left instead"), "{stdin}");
+    assert_agent_gone(&pid);
+    // it survives a restart, as a user message of the same turn
+    drop(ws);
+    restart(&mut f);
+    let mut ws = client(&f);
+    handshake(&mut ws, &f.project);
+    let (r, _) = call(&mut ws, "rd", "thread/read", json!({"threadId": thread, "includeTurns": true}));
+    let turns = r["result"]["thread"]["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 1);
+    let users = user_texts(turns[0]["items"].as_array().unwrap());
+    assert_eq!(users.iter().map(|u| u.1.as_str()).collect::<Vec<_>>(), ["live:tool go", "go left instead"], "{users:?}");
+}
+
+#[test]
+fn two_messages_are_taken_in_in_the_order_they_were_sent() {
+    let (f, pid, _) = live_fixture("steer-two", &[("FAKE_TOOL_SLEEP", "1.5".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:tool go");
+    let mut notes = until(&mut ws, &is_command_start);
+    notes.extend(steer(&mut ws, &thread, &turn, "c1", "first").1);
+    notes.extend(steer(&mut ws, &thread, &turn, "c2", "second").1);
+    notes.extend(until_completed(&mut ws));
+    let users = user_texts(&completed_items(&notes));
+    assert_eq!(users, [("".into(), "live:tool go".into()), ("c1".into(), "first".into()), ("c2".into(), "second".into())]);
+    assert!(completed_items(&notes).iter().any(|i| i["text"].as_str().is_some_and(|t| t.contains("done with: first | second"))));
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn a_message_during_streamed_text_waits_for_the_end_of_that_message() {
+    let (f, _, _) = live_fixture("steer-text", &[("FAKE_TOOL_SLEEP", "1.5".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:text go");
+    let mut notes = until(&mut ws, &|m| m["method"] == "item/agentMessage/delta");
+    notes.extend(steer(&mut ws, &thread, &turn, "c1", "also this").1);
+    notes.extend(until_completed(&mut ws));
+    let items = completed_items(&notes);
+    let kinds: Vec<&str> = items.iter().map(|i| i["type"].as_str().unwrap()).collect();
+    // the streamed message is closed before the user's message, which comes before the next answer
+    assert_eq!(kinds, ["userMessage", "agentMessage", "userMessage", "agentMessage"], "{items:?}");
+    assert!(items[3]["text"].as_str().unwrap().contains("after text: also this"));
+}
+
+#[test]
+fn a_message_that_arrives_after_the_last_result_runs_as_part_of_the_same_turn() {
+    // the agent has no tool boundary left: it answers, reports its result and only then takes the message
+    let (f, pid, _) = live_fixture("steer-end", &[("FAKE_TOOL_SLEEP", "1.5".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:end go");
+    let mut notes = until(&mut ws, &|m| {
+        m["method"] == "item/agentMessage/delta" || m["method"] == "item/completed" && m["params"]["item"]["type"] == "agentMessage"
+    });
+    notes.extend(steer(&mut ws, &thread, &turn, "late", "one more thing").1);
+    notes.extend(until_completed(&mut ws));
+    let items = completed_items(&notes);
+    let texts: Vec<String> =
+        items.iter().filter(|i| i["type"] == "agentMessage").map(|i| i["text"].as_str().unwrap().to_string()).collect();
+    assert!(texts.iter().any(|t| t == "first answer"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "then: one more thing"), "the late message got no answer: {texts:?}");
+    assert!(user_texts(&items).iter().any(|u| u.0 == "late"));
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn a_turn_with_a_background_subagent_is_not_over_at_the_first_result() {
+    let (f, pid, _) = live_fixture("steer-bg", &[("FAKE_TOOL_SLEEP", "1.0".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start(&mut ws, &thread, "live:bg go");
+    let notes = until_completed(&mut ws);
+    let texts: Vec<String> =
+        completed_items(&notes).iter().filter(|i| i["type"] == "agentMessage").map(|i| i["text"].as_str().unwrap().to_string()).collect();
+    assert!(texts.iter().any(|t| t == "the subagent is done"), "ended before the subagent reported: {texts:?}");
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn a_message_the_agent_never_takes_in_cannot_hang_the_turn() {
+    let (f, pid, _) = live_fixture("steer-never", &[("MISO_LIVE_PATIENCE_MS", "400".into()), ("FAKE_TOOL_SLEEP", "1.0".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:never go");
+    let mut notes = until(&mut ws, &|m| m["method"] == "item/completed" && m["params"]["item"]["type"] == "agentMessage");
+    let (r, more) = steer(&mut ws, &thread, &turn, "lost", "nobody reads this");
+    assert!(r["result"].is_object(), "{r}");
+    notes.extend(more);
+    let t0 = Instant::now();
+    notes.extend(until_completed(&mut ws));
+    assert!(t0.elapsed() < Duration::from_secs(15));
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn a_wrong_turn_id_and_a_missing_turn_get_the_errors_the_client_resyncs_on() {
+    let (f, _, _) = live_fixture("steer-errors", &[("FAKE_TOOL_SLEEP", "1.5".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    // nothing runs yet
+    let (r, _) = steer(&mut ws, &thread, "turn-x", "c0", "hello?");
+    assert_eq!(r["error"]["message"], "no active turn to steer", "{r}");
+    let turn = start(&mut ws, &thread, "live:tool go");
+    until(&mut ws, &is_command_start);
+    let (r, _) = steer(&mut ws, &thread, "stale-id", "c1", "hello?");
+    assert_eq!(r["error"]["message"], format!("expected active turn id `stale-id` but found `{turn}`"), "{r}");
+    until_completed(&mut ws);
+    // over again
+    let (r, _) = steer(&mut ws, &thread, &turn, "c2", "too late");
+    assert_eq!(r["error"]["message"], "no active turn to steer", "{r}");
+}
+
+#[test]
+fn interrupting_with_a_message_pending_stops_the_agent_and_its_children() {
+    let (f, pid, _) = live_fixture("steer-interrupt", &[]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:sleep go");
+    until(&mut ws, &is_command_start);
+    let (r, _) = steer(&mut ws, &thread, &turn, "p1", "never read");
+    assert!(r["result"].is_object(), "{r}");
+    let t0 = Instant::now();
+    send(&mut ws, json!({"id": "int", "method": "turn/interrupt", "params": {"threadId": thread, "turnId": turn}}));
+    let n = until_completed(&mut ws);
+    assert_eq!(n.last().unwrap()["params"]["turn"]["status"], "interrupted");
+    assert!(t0.elapsed() < Duration::from_secs(15));
+    // the message was never shown as taken in: the client still holds it and decides what to do with it
+    assert!(!user_texts(&completed_items(&n)).iter().any(|u| u.0 == "p1"));
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn an_agent_that_takes_no_message_while_it_works_has_the_client_queue_it() {
+    let f = single_agent_fixture("steer-agy", "antigravity", "agy-files");
+    let mut f = f;
+    f.envs.push(("FAKE_SLEEP".into(), "2".into()));
+    restart(&mut f);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "replace the game");
+    let (r, _) = steer(&mut ws, &thread, &turn, "q1", "and then this");
+    // the shape the client turns into "queued, sent when the turn ends": no red error
+    assert!(r["error"]["message"].as_str().unwrap().contains("will be sent when the turn ends"), "{r}");
+    assert_eq!(r["error"]["data"]["codexErrorInfo"]["activeTurnNotSteerable"]["turnKind"], "review", "{r}");
+    assert_eq!(r["error"]["data"]["message"], r["error"]["message"]);
+    let n = until_completed(&mut ws);
+    assert_eq!(n.last().unwrap()["params"]["turn"]["status"], "completed");
+    // the client sends it as the next turn, which runs
+    let n = run_turn(&mut ws, &thread, "next", "and then this");
+    assert_eq!(n.last().unwrap()["params"]["turn"]["status"], "completed");
+}
+
+#[test]
+fn during_the_review_a_message_is_queued_so_that_no_reviewer_reads_it() {
+    let (log, pid) = (
+        std::env::temp_dir().join(format!("miso-live-fusion-log-{}", std::process::id())),
+        std::env::temp_dir().join(format!("miso-live-fusion-pid-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_file(&log);
+    let f = fusion_fixture_env(
+        "steer-fusion",
+        "accept",
+        "2",
+        Some(&log),
+        &[("FAKE_PID", pid.display().to_string()), ("FAKE_TOOL_SLEEP", "1.0".into())],
+    );
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:tool go");
+    // the main pass takes it
+    let mut notes = until(&mut ws, &is_command_start);
+    let (r, more) = steer(&mut ws, &thread, &turn, "main", "for the main pass");
+    assert!(r["result"].is_object(), "{r}");
+    notes.extend(more);
+    // then the judge runs (it sleeps): the next message is for the next turn
+    notes.extend(until(&mut ws, &|m| {
+        m["method"] == "item/completed" && m["params"]["item"]["text"].as_str().is_some_and(|t| t.contains("◆ fusion·high · cascade — "))
+    }));
+    let (r, more) = steer(&mut ws, &thread, &turn, "review", "for the next turn");
+    notes.extend(more);
+    assert!(r["error"]["message"].as_str().unwrap().contains("review"), "{r}");
+    assert!(r["error"]["data"]["codexErrorInfo"]["activeTurnNotSteerable"].is_object(), "{r}");
+    notes.extend(until_completed(&mut ws));
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
+    assert!(user_texts(&completed_items(&notes)).iter().any(|u| u.0 == "main"));
+    let seen = std::fs::read_to_string(&log).unwrap();
+    assert!(!seen.contains("for the next turn"), "a reviewer saw the message: {seen}");
+}
+
+/// With the real `claude` (one haiku turn at low effort, a few cents): a message sent while a
+/// command runs reaches the agent and changes its answer. `cargo test --test serve -- --ignored real_claude`.
+#[test]
+#[ignore = "uses one real claude turn"]
+fn real_claude_takes_a_message_sent_while_it_runs() {
+    let cfg = |_: &Path| {
+        "reference = \"h\"\n[cli]\ncodex = \"/nonexistent/codex\"\nantigravity = \"/nonexistent/agy\"\n[chat]\npermissions = \"edits\"\n[routing]\ncatalog = \"off\"\n[[profile]]\nid = \"h\"\nagent = \"claude\"\nmodel = \"haiku\"\neffort = \"low\"\nextra_args = [\"--allowedTools\", \"Bash\"]\n".to_string()
+    };
+    let f = fixture_with("real-claude", &cfg, &[]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "Run the bash command `sleep 12; echo AAA` and then reply with the single word done.");
+    let mut notes = until(&mut ws, &is_command_start);
+    std::thread::sleep(Duration::from_secs(3));
+    let (r, more) = steer(&mut ws, &thread, &turn, "real-1", "Also: your final reply must be the word PINEAPPLE instead of done.");
+    assert!(r["result"].is_object(), "{r}");
+    notes.extend(more);
+    notes.extend(until_completed(&mut ws));
+    let _ = std::fs::write(std::env::temp_dir().join("miso-real-claude-notes.json"), serde_json::to_string_pretty(&notes).unwrap());
+    let items = completed_items(&notes);
+    assert!(user_texts(&items).iter().any(|u| u.0 == "real-1"), "the message was not shown as taken in");
+    let last = items.iter().rev().find(|i| i["type"] == "agentMessage").unwrap();
+    assert!(last["text"].as_str().unwrap().to_uppercase().contains("PINEAPPLE"), "the answer ignored the message: {last}");
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
+}

@@ -13,12 +13,49 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// A running agent, shared with `turn/interrupt`.
+/// A message of the user sent while the turn runs (`turn/steer`).
+#[derive(Debug, Clone)]
+pub struct SteerInput {
+    /// `clientUserMessageId` of the client: the userMessage item carries it back.
+    pub client_id: Option<String>,
+    /// The `input` items of the request.
+    pub items: Vec<serde_json::Value>,
+}
+
+/// Why a message cannot reach the agent now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotLive {
+    /// A review pass runs: a reviewer must never be influenced by it.
+    Review,
+    /// The agent takes no message while it works, or the pass is ending.
+    Agent,
+}
+
+/// The stdin of an agent that takes messages while it works.
+#[derive(Default)]
+struct Live {
+    /// The agent the lines are written for (they are shaped by its adapter).
+    kind: Option<AgentKind>,
+    /// Where the lines go; `None` when no live agent runs or the stdin is being closed.
+    tx: Option<mpsc::Sender<String>>,
+    /// Messages written (the prompt counts) and messages the agent echoed back.
+    sent: usize,
+    acked: usize,
+    /// Steers written and not yet echoed, oldest first.
+    pending: std::collections::VecDeque<SteerInput>,
+}
+
+/// A running agent, shared with `turn/interrupt` and `turn/steer`.
 #[derive(Default)]
 pub struct Running {
     pub interrupt: AtomicBool,
     /// Process group leaders of the agents of the turn that run now (the critics run together).
     pids: std::sync::Mutex<Vec<i32>>,
+    /// Id of the turn this belongs to (`expectedTurnId` of a steer).
+    pub turn_id: std::sync::Mutex<String>,
+    live: std::sync::Mutex<Live>,
+    /// A review pass is running (or about to).
+    review: AtomicBool,
 }
 
 impl Running {
@@ -35,6 +72,58 @@ impl Running {
         for &p in self.pids.lock().unwrap_or_else(|e| e.into_inner()).iter() {
             signal_group(p, libc::SIGKILL);
         }
+    }
+
+    /// A review pass starts: nothing the user says reaches it.
+    pub fn set_review(&self, on: bool) {
+        self.review.store(on, Ordering::SeqCst);
+    }
+
+    /// Sends the message to the agent now, if it takes messages while it works. The message is
+    /// shown (as a userMessage item) when the agent echoes it back.
+    pub fn steer(&self, input: SteerInput, text: &str) -> Result<(), NotLive> {
+        if self.review.load(Ordering::SeqCst) {
+            return Err(NotLive::Review);
+        }
+        let mut l = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(tx) = l.tx.clone() else { return Err(NotLive::Agent) };
+        let line = adapters::for_agent(l.kind.unwrap_or(AgentKind::Claude)).input_line(text);
+        if tx.send(line).is_err() {
+            return Err(NotLive::Agent);
+        }
+        l.sent += 1;
+        l.pending.push_back(input);
+        Ok(())
+    }
+
+    /// The agent echoed a message: the steer it answers (the first echo is the prompt).
+    fn echoed(&self) -> Option<SteerInput> {
+        let mut l = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        l.acked += 1;
+        if l.acked == 1 {
+            return None;
+        }
+        l.pending.pop_front()
+    }
+
+    /// The steers written and not echoed by the time the agent stopped (an interrupt, a crash).
+    pub fn unanswered(&self) -> Vec<SteerInput> {
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).pending.drain(..).collect()
+    }
+
+    /// Closes the stdin when every message was answered; false when one is still unanswered.
+    fn close_if_answered(&self) -> bool {
+        let mut l = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        if l.acked >= l.sent {
+            l.tx = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn close_live(&self) {
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).tx = None;
     }
 
     fn add(&self, pid: i32) {
@@ -65,6 +154,35 @@ pub struct RunEnd {
 
 pub const GRACE: Duration = Duration::from_secs(3);
 
+/// How long a live agent that reported its result while a message or a background subagent was
+/// unanswered is waited for before its stdin is closed anyway (the turn must never hang).
+fn live_patience(subagents: bool) -> Duration {
+    if let Some(ms) = std::env::var("MISO_LIVE_PATIENCE_MS").ok().and_then(|v| v.parse().ok()) {
+        return Duration::from_millis(ms);
+    }
+    Duration::from_secs(if subagents { 120 } else { 20 })
+}
+
+/// The subagents started and not ended: a background one outlives the call that launched it.
+#[derive(Default)]
+struct OpenSubagents(Vec<String>);
+
+impl OpenSubagents {
+    fn see(&mut self, ev: &Event) {
+        match ev {
+            Event::SubagentStart { id, .. } if !self.0.contains(id) => self.0.push(id.clone()),
+            Event::SubagentEnd { id, .. } => self.0.retain(|i| i != id),
+            // the call that launched it returns at once for a background one
+            Event::ToolResult { id, output, .. } if !output.starts_with("Async agent launched") => self.0.retain(|i| i != id),
+            _ => {}
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 enum Line {
     Out(String),
     Err(String),
@@ -86,6 +204,7 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
     let mut cmd = adapter.command(launch);
     cmd.current_dir(cwd).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.stdin(if adapter.prompt_on_stdin() { Stdio::piped() } else { Stdio::null() });
+    let live = adapter.prompt_on_stdin() && adapter.live_input(launch);
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -100,10 +219,27 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
     };
     run.add(child.id() as i32);
     if let Some(mut stdin) = child.stdin.take() {
-        let p = launch.prompt.to_string();
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(p.as_bytes());
-        });
+        if live {
+            // the stdin stays open: a writer thread sends the lines and closes it when the last sender goes
+            let (wtx, wrx) = mpsc::channel::<String>();
+            let _ = wtx.send(adapter.input_line(launch.prompt));
+            {
+                let mut l = run.live.lock().unwrap_or_else(|e| e.into_inner());
+                *l = Live { tx: Some(wtx), sent: 1, kind: Some(launch.profile.agent), ..Live::default() };
+            }
+            std::thread::spawn(move || {
+                for line in wrx {
+                    if writeln!(stdin, "{line}").and_then(|_| stdin.flush()).is_err() {
+                        break;
+                    }
+                }
+            });
+        } else {
+            let p = launch.prompt.to_string();
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(p.as_bytes());
+            });
+        }
     }
     let (tx, rx) = mpsc::channel();
     if let Some(o) = child.stdout.take() {
@@ -114,12 +250,36 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
     }
     drop(tx);
     let (mut interrupt_at, mut exited_at, mut status) = (None::<Instant>, None::<Instant>, None);
+    // a result that came while a message or a background subagent was unanswered: when the stdin
+    // is closed anyway if nothing more arrives
+    let mut waiting: Option<Instant> = None;
+    let mut open = OpenSubagents::default();
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(Line::Out(l)) => {
                 for ev in adapter.parse_line(&l) {
+                    if live {
+                        waiting = waiting.map(|_| Instant::now());
+                        open.see(&ev);
+                    }
+                    let ev = match ev {
+                        Event::UserText(_) if live => match run.echoed() {
+                            Some(s) => Event::Steered { client_id: s.client_id, items: s.items },
+                            None => continue,
+                        },
+                        Event::UserText(_) => continue,
+                        ev => ev,
+                    };
                     if let Event::Result { ok, detail, .. } = &ev {
                         end.result = Some((*ok, detail.clone()));
+                        // the turn is over once every message was answered and no background subagent works
+                        if live {
+                            if open.is_empty() && run.close_if_answered() {
+                                waiting = None;
+                            } else {
+                                waiting = Some(Instant::now());
+                            }
+                        }
                     }
                     on_event(ev);
                 }
@@ -133,7 +293,15 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
             Err(mpsc::RecvTimeoutError::Timeout) => on_event(Event::Tick),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
+        if let Some(t) = waiting {
+            let patience = live_patience(!open.is_empty());
+            if t.elapsed() > patience {
+                run.close_live();
+                waiting = None;
+            }
+        }
         if run.interrupt.load(Ordering::SeqCst) && interrupt_at.is_none() {
+            run.close_live();
             interrupt_at = Some(Instant::now());
             end.interrupted = true;
             signal_group(child.id() as i32, libc::SIGINT);
@@ -151,6 +319,9 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
         if exited_at.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) {
             break;
         }
+    }
+    if live {
+        run.close_live();
     }
     let st = status.or_else(|| child.wait().ok());
     end.exited_ok = st.is_some_and(|s| s.success());
@@ -409,6 +580,63 @@ pub fn headless_profile(cfg: &Config, p: &Profile) -> Profile {
     profile.extra_args.extend(adapters::headless_permission_args(p.agent, &cfg.chat.permissions));
     if p.agent == AgentKind::Claude {
         profile.extra_args.push("--include-partial-messages".into());
+        // the stdin stays open for the messages the user sends while the turn runs
+        profile.extra_args.push(adapters::CLAUDE_LIVE_FLAG.into());
     }
     profile
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(id: &str) -> SteerInput {
+        SteerInput { client_id: Some(id.into()), items: vec![] }
+    }
+
+    fn live(r: &Running) -> mpsc::Receiver<String> {
+        let (tx, rx) = mpsc::channel();
+        *r.live.lock().unwrap() = Live { tx: Some(tx), sent: 1, kind: Some(AgentKind::Claude), ..Live::default() };
+        rx
+    }
+
+    #[test]
+    fn a_steer_waits_for_its_echo_and_the_stdin_closes_only_when_all_are_answered() {
+        let r = Running::default();
+        let rx = live(&r);
+        assert!(r.echoed().is_none(), "the first echo is the prompt");
+        r.steer(input("a"), "one").unwrap();
+        r.steer(input("b"), "two").unwrap();
+        assert_eq!(rx.try_iter().count(), 2);
+        assert!(!r.close_if_answered(), "two messages are not answered yet");
+        assert_eq!(r.echoed().unwrap().client_id.as_deref(), Some("a"));
+        assert!(!r.close_if_answered());
+        assert_eq!(r.echoed().unwrap().client_id.as_deref(), Some("b"));
+        assert!(r.close_if_answered());
+        // closed: nothing reaches the agent any more
+        assert_eq!(r.steer(input("c"), "late"), Err(NotLive::Agent));
+    }
+
+    #[test]
+    fn a_review_takes_no_message_and_unanswered_ones_are_handed_back() {
+        let r = Running::default();
+        let _rx = live(&r);
+        r.steer(input("a"), "one").unwrap();
+        r.set_review(true);
+        assert_eq!(r.steer(input("b"), "two"), Err(NotLive::Review));
+        assert_eq!(r.unanswered().len(), 1);
+    }
+
+    #[test]
+    fn a_background_subagent_outlives_the_call_that_launched_it() {
+        let mut o = OpenSubagents::default();
+        let start = |id: &str| Event::SubagentStart { id: id.into(), name: "w".into(), task: "t".into() };
+        o.see(&start("a"));
+        o.see(&start("b"));
+        o.see(&Event::ToolResult { id: "a".into(), ok: true, output: "done".into() });
+        o.see(&Event::ToolResult { id: "b".into(), ok: true, output: "Async agent launched".into() });
+        assert!(!o.is_empty());
+        o.see(&Event::SubagentEnd { id: "b".into(), ok: true });
+        assert!(o.is_empty());
+    }
 }

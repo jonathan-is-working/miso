@@ -279,7 +279,12 @@ pub fn execute(
                         }
                         Event::ToolResult { .. } => out.tools_seen = true,
                         Event::Plan(_) | Event::Context { .. } => {}
-                        Event::SubagentStart { .. } | Event::SubagentProgress { .. } | Event::SubagentEnd { .. } | Event::Tick => {}
+                        Event::SubagentStart { .. }
+                        | Event::SubagentProgress { .. }
+                        | Event::SubagentEnd { .. }
+                        | Event::UserText(_)
+                        | Event::Steered { .. }
+                        | Event::Tick => {}
                         Event::Denials(n) => {
                             newline(&mut at_line_start);
                             let b = format!("{n} permission request(s) denied in headless mode");

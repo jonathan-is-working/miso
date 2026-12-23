@@ -37,6 +37,8 @@ type Rpc = Result<Value, (i64, String)>;
 const CODEX_PROTOCOL: &str = "0.179.0";
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
+/// Separates, in the message of an `Rpc` error, the text from the JSON `data` of the error.
+const ERROR_DATA: char = '\u{1f}';
 
 /// One conversation of the client.
 struct Thread {
@@ -375,7 +377,12 @@ fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, v: Value) {
     }
     let reply = match dispatch(sh, tx, method, &v["params"]) {
         Ok(result) => json!({"id": id, "result": result}),
-        Err((code, message)) => json!({"id": id, "error": {"code": code, "message": message}}),
+        Err((code, message)) => match message.split_once(ERROR_DATA) {
+            Some((message, data)) => {
+                json!({"id": id, "error": {"code": code, "message": message, "data": serde_json::from_str::<Value>(data).unwrap_or(Value::Null)}})
+            }
+            None => json!({"id": id, "error": {"code": code, "message": message}}),
+        },
     };
     let _ = tx.send(reply);
 }
@@ -695,6 +702,7 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
         }
         "command/exec" => command_exec(sh, p),
         "turn/start" => start_turn(sh, tx, p),
+        "turn/steer" => steer_turn(sh, p),
         "turn/interrupt" => {
             let id = thread_id()?;
             if let Some(r) = lock(&sh.threads).get(&id).and_then(|t| t.running.clone()) {
@@ -973,6 +981,44 @@ pub fn title_of(prompt: &str) -> String {
     out
 }
 
+/// `turn/steer`: the message goes to the agent that works now, when it takes messages while it
+/// works. Otherwise the client is told, in the shape it already handles, that the turn cannot be
+/// steered: it keeps the message and sends it as a new turn when this one ends.
+fn steer_turn(sh: &Arc<Shared>, p: &Value) -> Rpc {
+    let id = p["threadId"].as_str().ok_or((INVALID_PARAMS, "threadId is required".to_string()))?.to_string();
+    let expected = p["expectedTurnId"].as_str().ok_or((INVALID_PARAMS, "expectedTurnId is required".to_string()))?;
+    let input = p["input"].as_array().cloned().unwrap_or_default();
+    let text = input_text(&input);
+    if text.trim().is_empty() {
+        return Err((INVALID_PARAMS, "input must not be empty".into()));
+    }
+    let run = {
+        let threads = lock(&sh.threads);
+        let t = threads.get(&id).ok_or((INVALID_PARAMS, format!("unknown thread {id}")))?;
+        t.running.clone().ok_or((INVALID_PARAMS, "no active turn to steer".to_string()))?
+    };
+    let actual = lock(&run.turn_id).clone();
+    if actual != expected {
+        return Err((INVALID_PARAMS, format!("expected active turn id `{expected}` but found `{actual}`")));
+    }
+    let input = exec::SteerInput { client_id: p["clientUserMessageId"].as_str().map(String::from), items: input };
+    match run.steer(input, &text) {
+        Ok(()) => {
+            debug_log(sh, &format!("turn/steer delivered to the running agent ({} chars)", text.chars().count()));
+            Ok(json!({"turnId": actual}))
+        }
+        Err(why) => {
+            let message = match why {
+                exec::NotLive::Review => "A review of this turn is running: your message will be sent when the turn ends.",
+                exec::NotLive::Agent => "This agent takes no message while it works: your message will be sent when the turn ends.",
+            };
+            debug_log(sh, &format!("turn/steer queued by the client: {why:?}"));
+            let data = json!({"message": message, "codexErrorInfo": {"activeTurnNotSteerable": {"turnKind": "review"}}, "additionalDetails": null});
+            Err((-32600, format!("{message}{ERROR_DATA}{data}")))
+        }
+    }
+}
+
 fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
     let id = p["threadId"].as_str().ok_or((INVALID_PARAMS, "threadId is required".to_string()))?.to_string();
     let input = p["input"].as_array().cloned().unwrap_or_default();
@@ -1003,6 +1049,7 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
         t.running = Some(run.clone());
         (t.cwd.clone(), t.title_helper)
     };
+    *lock(&run.turn_id) = turn_id.clone();
     let mut tr = translate::Translator::new(&id, &turn_id, &cwd, Box::new(translate::NoDiff));
     let resp = tr.turn_response();
     let client_id = p["clientUserMessageId"].as_str().map(String::from);
@@ -1020,6 +1067,10 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
         } else {
             let tr = Mutex::new(tr);
             turn::run_turn(&sh, &id, &tr, &request, &cwd, &run, &send);
+            for lost in run.unanswered() {
+                // written to the agent, which stopped before taking it in: the client still holds it
+                debug_log(&sh, &format!("steer {:?} was not taken in before the turn ended", lost.client_id));
+            }
             let turn_json = lock(&tr).history_turn();
             if let Some(t) = lock(&sh.threads).get_mut(&id) {
                 if t.preview.is_empty() {

@@ -85,6 +85,15 @@ pub enum Event {
     },
     /// Nothing arrived for a moment (serve only): lets a throttled update go out late.
     Tick,
+    /// A message of the user the agent took in while it worked (a steer), echoed by the CLI once
+    /// it reached the conversation: the text of the message.
+    UserText(String),
+    /// A steer reached the conversation (serve only: made from [`Event::UserText`] with the
+    /// message the client sent).
+    Steered {
+        client_id: Option<String>,
+        items: Vec<serde_json::Value>,
+    },
     /// A subagent ended.
     SubagentEnd {
         id: String,
@@ -163,7 +172,20 @@ pub trait Adapter {
     /// `l.prompt` as first message. `new_session` is a UUID the CLI may adopt as its
     /// session id (only claude supports choosing it). Used by the embedded terminal.
     fn interactive_args(&self, l: &Launch, new_session: &str) -> Vec<String>;
+    /// Whether this launch keeps the agent's stdin open to feed it messages while it works (the
+    /// served turn of an agent that takes input mid-turn). The first message is the prompt.
+    fn live_input(&self, _l: &Launch) -> bool {
+        false
+    }
+    /// One message as the agent reads it on a live stdin (without the newline).
+    fn input_line(&self, text: &str) -> String {
+        text.to_string()
+    }
 }
+
+/// The flag that makes a Claude launch read its messages as stream-json: added to the served
+/// turns only, the adapter reads it back to know the stdin stays open.
+pub const CLAUDE_LIVE_FLAG: &str = "--replay-user-messages";
 
 /// The session id miso picks for an interactive launch, when the CLI lets it choose one.
 pub fn session_to_adopt(adapter: &dyn Adapter, new_session: &str) -> Option<String> {
@@ -423,7 +445,7 @@ mod interactive_tests {
         let c = for_agent(AgentKind::Claude).capabilities();
         assert_eq!(c.permission_levels, ["read", "edits", "auto", "all"]);
         assert!(c.live_approvals && c.choose_session_id && c.reports_limits_in_stream && c.efforts && c.resume && c.compact);
-        assert!(!c.steer && !c.interrupt && !c.app_server);
+        assert!(c.steer && !c.interrupt && !c.app_server);
         let c = for_agent(AgentKind::Codex).capabilities();
         assert_eq!(c.permission_levels, ["read", "edits", "all"]);
         assert!(c.live_approvals && c.app_server && c.steer && c.interrupt && c.resume && c.compact);

@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Fake `claude` in realtime stream-json input mode (the scenarios of the live steering tests).
+
+The prompt (first message, already read by claude-serve) names the scenario: `live:tool` runs a
+command during which steered messages queue, `live:text` and `live:end` take messages at the
+tool boundary or only after the result, `live:bg` ends its turn with a background subagent still
+working, `live:never` never echoes a message, `live:sleep` works until it is interrupted.
+Messages are echoed (`--replay-user-messages`) when the agent takes them in, like claude does at
+a tool boundary; one that arrives after the last boundary starts a new turn.
+FAKE_LOG receives `stdin: <text>` for every message read, FAKE_PID the pid.
+"""
+import json, os, queue, sys, threading, time
+
+prompt = sys.argv[1]
+sid = "fake-live-session"
+q = queue.Queue()
+
+
+def reader():
+    for line in sys.stdin:
+        q.put(line)
+    q.put(None)
+
+
+threading.Thread(target=reader, daemon=True).start()
+
+
+def out(o):
+    print(json.dumps(o), flush=True)
+
+
+def log(s):
+    with open(os.environ.get("FAKE_LOG", "/dev/null"), "a") as f:
+        f.write(s + "\n")
+
+
+def text_of(line):
+    c = json.loads(line)["message"]["content"]
+    return c if isinstance(c, str) else "".join(b.get("text", "") for b in c)
+
+
+def echo(t):
+    out({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": t}]}, "session_id": sid, "parent_tool_use_id": None, "uuid": "u-%d" % time.time_ns()})
+
+
+def assistant(blocks, parent=None):
+    out({"type": "assistant", "parent_tool_use_id": parent, "message": {"content": blocks}})
+
+
+def result(text):
+    out({"type": "result", "subtype": "success", "is_error": False, "result": text, "session_id": sid, "total_cost_usd": 0.01, "usage": {"input_tokens": 10, "output_tokens": 5}})
+
+
+seen = []
+
+
+def boundary():
+    """What claude does between a tool and the next model call: it takes in the queued messages."""
+    while True:
+        try:
+            line = q.get_nowait()
+        except queue.Empty:
+            return
+        if line is None:
+            q.put(None)
+            return
+        t = text_of(line)
+        log("stdin: " + t)
+        seen.append(t)
+        echo(t)
+
+
+if os.environ.get("FAKE_PID"):
+    open(os.environ["FAKE_PID"], "w").write(str(os.getpid()))
+log("stdin: " + prompt)
+out({"type": "system", "subtype": "init", "session_id": sid, "model": "fake-model"})
+echo(prompt)
+nap = float(os.environ.get("FAKE_TOOL_SLEEP", "1.5"))
+if "live:tool" in prompt:
+    open("live.txt", "w").write("written by the main pass\n")  # a change for a review to read
+    assistant([{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "sleep"}}])
+    time.sleep(nap)
+    out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}, "parent_tool_use_id": None})
+    boundary()
+    msg = "done with: " + " | ".join(seen)
+    assistant([{"type": "text", "text": msg}])
+    result(msg)
+elif "live:text" in prompt:
+    out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Thinking "}}})
+    time.sleep(nap)
+    assistant([{"type": "text", "text": "Thinking aloud."}])
+    boundary()
+    msg = "after text: " + " | ".join(seen)
+    assistant([{"type": "text", "text": msg}])
+    result(msg)
+elif "live:end" in prompt:
+    assistant([{"type": "text", "text": "first answer"}])
+    time.sleep(nap)  # a message arriving now has no tool boundary left to join
+    result("first answer")
+elif "live:bg" in prompt:
+    assistant([{"type": "tool_use", "id": "ag1", "name": "Agent", "input": {"subagent_type": "worker", "description": "Slow job", "prompt": "p"}}])
+    out({"type": "system", "subtype": "task_started", "tool_use_id": "ag1", "subagent_type": "worker", "description": "Slow job", "is_backgrounded": True})
+    out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "ag1", "content": "Async agent launched"}]}, "parent_tool_use_id": None})
+    assistant([{"type": "text", "text": "launched"}])
+    result("launched")
+    time.sleep(nap)
+    out({"type": "system", "subtype": "task_notification", "tool_use_id": "ag1", "status": "completed"})
+    assistant([{"type": "text", "text": "the subagent is done"}])
+    result("the subagent is done")
+elif "live:never" in prompt:
+    assistant([{"type": "text", "text": "working"}])
+    time.sleep(nap)
+    result("working")
+elif "live:sleep" in prompt:
+    assistant([{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "sleep"}}])
+    time.sleep(60)
+else:
+    assistant([{"type": "text", "text": "plain"}])
+    result("plain")
+
+# like claude with its stdin open: wait for the next message, one turn each, until the end of input
+while True:
+    line = q.get()
+    if line is None:
+        break
+    if "live:never" in prompt:
+        continue
+    t = text_of(line)
+    log("stdin: " + t)
+    echo(t)
+    assistant([{"type": "text", "text": "then: " + t}])
+    result("then: " + t)
