@@ -81,6 +81,7 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 | `miso ["<prompt>"]` · `miso ui [-- <codex args>]` | The Codex terminal UI backed by Miso, in the current directory (an optional prompt is the first message) |
 | `miso resume [id]` (or `miso --resume [id]`) · `miso sessions` | `codex resume`: the latest (or the given) Codex session · the session picker |
 | `miso serve` | Only the app-server, for any Codex TUI (see [Codex UI front-end](#%EF%B8%8F-codex-ui-front-end)) |
+| `miso attach [--thread ID] [--list [--json]] [--exit-on-end] [<agent-id>\|main]` | Follow one agent of a served thread live, read-only (see [Following an agent](#following-an-agent)) |
 | `miso embed` | Route once, then run the selected native CLI inside an embedded terminal |
 | `miso dash [--once] [--no-live]` | Open the interactive TUI dashboard (or print a text snapshot with `--once`) |
 | `miso --tier <standard\|high\|max\|eco>` · `miso --eco` | Start at that routing tier for this invocation, whatever `[routing]` says |
@@ -164,6 +165,26 @@ Limits: approvals are not forwarded (agents run headless with `[chat] permission
 
 - **Build.** `scripts/build-tui.sh` builds `vendor/codex` (gitignored, local branch `miso`; the script clones the tag and applies `tui/miso-codex.patch` on a fresh checkout) and installs `~/.miso/bin/miso-tui` (`MISO_TUI_DEST` to change it). `--fast` builds without optimisation, much quicker for trying a change; sccache is used when installed. The first build takes a while (a Rust 1.99 toolchain, installed for that folder only, and about 14 GB of build output and git dependencies).
 - **Lookup.** `MISO_CODEX_BIN`, then `~/.miso/bin/miso-tui`, then a `miso-tui` next to the `miso` executable, then `codex` on PATH. With the stock `codex`, `miso ui` prints one line and works as before (no family step).
+
+### Following an agent
+
+`miso attach` is a read-only live viewer of one agent of a `miso ui` / `miso serve` thread, in any terminal: a header kept on the first line (`● name · agent · model · 12s · ↓ 1.2k tokens`) over a scrolling coloured log (assistant text, `▸ Bash ls` calls, dim truncated results, errors in red), and `✓ finished (12s · 1.2k tokens)` at the end. It stays open until `q` (`--exit-on-end` leaves 3 seconds after the end; with no terminal it leaves at the end). Files are polled 4 times a second and never written.
+
+```
+miso attach                     # newest thread of this folder, a small chooser of its agents
+miso attach main                # the main pass
+miso attach pass-judge-0        # a review pass (the id the agents panel shows)
+miso attach --thread 019b… <id> # another thread (an id or a unique prefix)
+miso attach --list --json       # the rows, for scripts: id, name, kind, agent, state, started, ended, transcript, miso_log, elapsedMs
+```
+
+While a thread is served, `<state>/serve/agents/<thread>.json` lists its agents (written atomically at each start and end) and `<state>/serve/agents/<thread>/<id>.jsonl` logs the main pass (`main`) and each review pass with what the adapters parse (text, tool calls and results, usage). What can be followed live depends on the CLI:
+
+| Agent | Native subagents | Passes Miso runs (main, judge, critic, escalate) |
+| :--- | :--- | :--- |
+| Claude Code | Its own transcript, `~/.claude/projects/<folder>/<session>/subagents/agent-*.jsonl` (found by the tool call id, `$CLAUDE_CONFIG_DIR` honoured): text, calls, results, tokens | Miso's log |
+| Codex | Its rollout file, `~/.codex/sessions/**/rollout-*-<thread id>.jsonl`: messages, calls, results, tokens | Miso's log |
+| Antigravity | No readable transcript (conversations are in a database): its activity and tokens from Miso's log of the pass | Miso's log |
 
 ## 🔌 ACP agents
 
