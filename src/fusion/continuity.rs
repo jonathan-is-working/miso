@@ -24,6 +24,18 @@ pub enum Outcome {
     SwitchFailure,
 }
 
+impl Outcome {
+    /// The word after "switched:" in the status line, and the row of the stats.
+    pub fn reason_word(self) -> &'static str {
+        match self {
+            Outcome::Keep => "kept",
+            Outcome::SwitchCapability => "capability",
+            Outcome::SwitchQuota => "quota",
+            Outcome::SwitchFailure => "failure",
+        }
+    }
+}
+
 impl fmt::Display for Outcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {

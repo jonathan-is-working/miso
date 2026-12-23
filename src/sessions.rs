@@ -128,6 +128,9 @@ pub struct Task {
     /// The fusion table rule that set the class this turn required.
     #[serde(default)]
     pub class_rule: Option<String>,
+    /// What the continuity step decided (keep or switch, which rule, what a switch would cost).
+    #[serde(default)]
+    pub continuity: Option<crate::fusion::continuity::Record>,
     /// The fusion table rule that chose the pattern (high and max turns).
     #[serde(default)]
     pub pattern_rule: Option<String>,
@@ -325,6 +328,7 @@ impl Store {
             undone: false,
             overridden: false,
             class_rule: None,
+            continuity: None,
             pattern_rule: None,
             fallback: None,
             skipped_reviewers: vec![],

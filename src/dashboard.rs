@@ -2199,6 +2199,7 @@ mod tests {
             undone: false,
             overridden: false,
             class_rule: None,
+            continuity: None,
             pattern_rule: None,
             fallback: None,
             skipped_reviewers: vec![],
@@ -2438,6 +2439,7 @@ mod tests {
             fallbacks: vec![],
             skipped_reviewers: vec![],
             kinds: vec![],
+            continuity: Default::default(),
         };
         assert_eq!(text(fusion_lines(&empty)), vec![" no reviewed turn yet"]);
         let st = Stats {

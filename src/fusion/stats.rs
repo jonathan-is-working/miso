@@ -55,6 +55,20 @@ pub struct CountStats {
     pub count: usize,
 }
 
+/// What the continuity step did: keeps, switches by reason, selector calls it saved.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ContinuityStats {
+    pub keeps: usize,
+    /// Switches by reason (capability, quota, failure).
+    pub switches: Vec<CountStats>,
+    /// Selector calls the keeps avoided.
+    pub selector_calls_saved: usize,
+    /// Conversation tokens the keeps did not make another agent read again (where known).
+    pub reread_tokens_avoided: u64,
+    /// Turns per continuity rule.
+    pub rules: Vec<CountStats>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct KindStats {
     pub kind: String,
@@ -75,6 +89,7 @@ pub struct Stats {
     /// Reviewers left out of a plan, per reason.
     pub skipped_reviewers: Vec<CountStats>,
     pub kinds: Vec<KindStats>,
+    pub continuity: ContinuityStats,
 }
 
 /// A pass that read and judged but did not change the project's files.
@@ -129,6 +144,7 @@ pub fn aggregate(tasks: &[Task], now: u64, days: u64, project: Option<&str>) -> 
         fallbacks: by_fallback(&tasks),
         skipped_reviewers: by_skipped(&tasks),
         kinds: by_kind(&tasks),
+        continuity: by_continuity(&tasks),
     }
 }
 
@@ -242,6 +258,19 @@ fn counts(it: impl Iterator<Item = String>) -> Vec<CountStats> {
     let mut v: Vec<CountStats> = m.into_iter().map(|(reason, count)| CountStats { reason, count }).collect();
     v.sort_by(|a, b| b.count.cmp(&a.count).then(a.reason.cmp(&b.reason)));
     v
+}
+
+fn by_continuity(tasks: &[&Task]) -> ContinuityStats {
+    use super::continuity::Outcome;
+    let recs: Vec<&super::continuity::Record> = tasks.iter().filter_map(|t| t.continuity.as_ref()).collect();
+    let keeps: Vec<&&super::continuity::Record> = recs.iter().filter(|r| r.outcome == Outcome::Keep).collect();
+    ContinuityStats {
+        keeps: keeps.len(),
+        switches: counts(recs.iter().filter(|r| r.outcome != Outcome::Keep).map(|r| r.outcome.reason_word().to_string())),
+        selector_calls_saved: keeps.iter().filter(|r| r.selector_saved).count(),
+        reread_tokens_avoided: keeps.iter().filter_map(|r| r.switch_cost_tokens).sum(),
+        rules: counts(recs.iter().map(|r| r.rule.clone())),
+    }
 }
 
 fn by_fallback(tasks: &[&Task]) -> Vec<CountStats> {
@@ -359,6 +388,21 @@ pub fn render(s: &Stats, bold: &dyn Fn(&str) -> String) -> String {
             }
         }
     }
+    let c = &s.continuity;
+    if c.keeps + c.switches.iter().map(|x| x.count).sum::<usize>() > 0 {
+        o.push_str(&format!("\n{}\n", bold("Continuity")));
+        o.push_str(&format!("  {:>5}  kept the agent holding the conversation\n", c.keeps));
+        for x in &c.switches {
+            o.push_str(&format!("  {:>5}  switched: {}\n", x.count, x.reason));
+        }
+        o.push_str(&format!("  {:>5}  selector calls saved\n", c.selector_calls_saved));
+        if c.reread_tokens_avoided > 0 {
+            o.push_str(&format!("  {:>5}  tokens of conversation not read again by another agent\n", c.reread_tokens_avoided));
+        }
+        for x in &c.rules {
+            o.push_str(&format!("          rule {:<26} {:>4}\n", x.reason, x.count));
+        }
+    }
     if !s.kinds.is_empty() {
         o.push_str(&format!("\n{}\n", bold("Per kind of request")));
         o.push_str(&format!("  {:<10} {:>6}  {:<22} {:>8}\n", "kind", "turns", "most used profile", "success"));
@@ -416,6 +460,7 @@ pub(crate) mod tests {
             undone: false,
             overridden: false,
             class_rule: None,
+            continuity: None,
             pattern_rule: None,
             fallback: None,
             skipped_reviewers: vec![],
@@ -508,6 +553,32 @@ pub(crate) mod tests {
         let j = serde_json::to_value(&s).unwrap();
         assert_eq!(j["fallbacks"][0]["count"], 2);
         assert_eq!(j["skipped_reviewers"][0]["reason"], "cooling down (rate limit)");
+    }
+
+    #[test]
+    fn continuity_counts_keeps_switches_and_saved_selector_calls() {
+        use crate::fusion::continuity::{Outcome, Record};
+        let rec = |outcome, rule: &str, cost, saved| Record { outcome, rule: rule.into(), switch_cost_tokens: cost, selector_saved: saved };
+        let mut a = task(0, "main", Status::Finished, None, 0.1, 1);
+        a.continuity = Some(rec(Outcome::Keep, "keep-default", Some(30_000), true));
+        let mut b = task(0, "main", Status::Finished, None, 0.1, 1);
+        b.continuity = Some(rec(Outcome::Keep, "keep-downgrade", None, false));
+        let mut c = task(0, "main", Status::Finished, None, 0.1, 1);
+        c.continuity = Some(rec(Outcome::SwitchQuota, "switch-quota", Some(9_000), false));
+        let mut d = task(0, "main", Status::Finished, None, 0.1, 1);
+        d.continuity = Some(rec(Outcome::SwitchQuota, "switch-quota", None, false));
+        let plain = task(0, "main", Status::Finished, None, 0.1, 1);
+        let s = aggregate(&[a, b, c, d, plain], NOW, 30, None);
+        let k = &s.continuity;
+        assert_eq!((k.keeps, k.selector_calls_saved, k.reread_tokens_avoided), (2, 1, 30_000));
+        assert_eq!(k.switches, [CountStats { reason: "quota".into(), count: 2 }]);
+        assert_eq!(k.rules.iter().find(|r| r.reason == "switch-quota").map(|r| r.count), Some(2));
+        let text = render(&s, &|t| t.to_string());
+        assert!(text.contains("Continuity") && text.contains("switched: quota") && text.contains("selector calls saved"), "{text}");
+        assert_eq!(serde_json::to_value(&s).unwrap()["continuity"]["keeps"], 2);
+        // no continuity recorded: no section
+        let none = aggregate(&[task(0, "main", Status::Finished, None, 0.1, 1)], NOW, 30, None);
+        assert!(!render(&none, &|t| t.to_string()).contains("Continuity"));
     }
 
     #[test]
