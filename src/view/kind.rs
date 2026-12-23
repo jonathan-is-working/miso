@@ -78,6 +78,23 @@ pub fn split_target(s: &str) -> (PathBuf, Option<usize>) {
     (PathBuf::from(s), None)
 }
 
+/// A test double for an external program. A script that was just written can fail to start with
+/// "text file busy" while another test thread forks, so wait until it runs.
+#[cfg(test)]
+pub fn fake_tool(dir: &Path, name: &str, body: &str) -> std::ffi::OsString {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join(name);
+    std::fs::write(&p, format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{body}\n")).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for _ in 0..200 {
+        if std::process::Command::new(&p).arg("--probe").status().is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    p.into()
+}
+
 #[cfg(test)]
 pub fn tmp(name: &str) -> std::path::PathBuf {
     use std::sync::atomic::{AtomicUsize, Ordering};

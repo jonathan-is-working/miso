@@ -729,14 +729,8 @@ mod tests {
 
     #[test]
     fn pdf_pages_navigate_with_fake_tools_and_place_the_image() {
-        use std::os::unix::fs::PermissionsExt;
         let d = kind::tmp("pdfapp");
-        let fake = |name: &str, body: &str| {
-            let p = d.join(name);
-            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-            p.into_os_string()
-        };
+        let fake = |name: &str, body: &str| kind::fake_tool(&d, name, body);
         // a 1x1 PNG header is enough: only the size is read
         let png = "\\211PNG\\r\\n\\032\\n\\0\\0\\0\\rIHDR\\0\\0\\3\\350\\0\\0\\7\\320";
         let tools = Tools {

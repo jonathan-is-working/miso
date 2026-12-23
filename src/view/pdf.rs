@@ -160,14 +160,8 @@ pub fn convert_image(tools: &Tools, src: &Path, dir: &Path) -> Result<PathBuf, S
 mod tests {
     use super::*;
     use crate::view::kind::tmp;
-    use std::os::unix::fs::PermissionsExt;
 
-    fn fake(dir: &Path, name: &str, body: &str) -> OsString {
-        let p = dir.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        p.into()
-    }
+    use crate::view::kind::fake_tool as fake;
 
     #[test]
     fn builds_pdftoppm_commands() {
