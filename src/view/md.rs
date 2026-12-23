@@ -1,6 +1,7 @@
 //! A small markdown renderer: headings, lists, quotes, fenced code, tables, rules and the usual
 //! inline marks, word-wrapped to the width given.
 
+use super::csv::Table;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -16,8 +17,14 @@ pub fn render(src: &str, width: usize) -> Rendered {
     let width = width.max(20);
     let mut out: Vec<Line<'static>> = Vec::new();
     let mut in_code = false;
+    let mut table: Vec<&str> = Vec::new();
     for raw in src.lines() {
         let t = raw.trim_start();
+        if !in_code && t.starts_with('|') {
+            table.push(t);
+            continue;
+        }
+        flush_table(&mut table, &mut out);
         if t.starts_with("```") || t.starts_with("~~~") {
             in_code = !in_code;
             let lang = t.trim_start_matches(['`', '~']).trim();
@@ -53,14 +60,43 @@ pub fn render(src: &str, width: usize) -> Rendered {
             let first = vec![Span::raw(pad.clone()), Span::styled(format!("{bullet} "), Style::new().fg(Color::Cyan))];
             let rest = vec![Span::raw(format!("{pad}{}", " ".repeat(bullet.chars().count() + 1)))];
             out.extend(wrap(&inline(text, Style::new()), width, first, rest));
-        } else if t.starts_with('|') {
-            out.push(Line::from(Span::styled(raw.to_string(), Style::new().fg(Color::Gray))));
         } else {
             out.extend(wrap(&inline(t, Style::new()), width, vec![], vec![]));
         }
     }
+    flush_table(&mut table, &mut out);
     let plain = out.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>()).collect();
     Rendered { lines: out, plain }
+}
+
+/// The cells of a `| a | b |` row.
+fn cells(row: &str) -> Vec<String> {
+    let t = row.trim();
+    let t = t.strip_prefix('|').unwrap_or(t);
+    let t = t.strip_suffix('|').unwrap_or(t);
+    t.split('|').map(|c| c.trim().replace("\\|", "|")).collect()
+}
+
+/// `| --- | :-: |`
+fn is_separator(row: &str) -> bool {
+    let c = cells(row);
+    !c.is_empty() && c.iter().all(|x| !x.is_empty() && x.contains('-') && x.chars().all(|ch| matches!(ch, '-' | ':' | ' ')))
+}
+
+/// The pending `|` lines as an aligned table (the same one `miso view` gives a CSV file): the
+/// first row is the header, the separator row is dropped.
+fn flush_table(pending: &mut Vec<&str>, out: &mut Vec<Line<'static>>) {
+    if pending.is_empty() {
+        return;
+    }
+    let rows: Vec<Vec<String>> = pending.drain(..).filter(|r| !is_separator(r)).map(cells).collect();
+    let t = Table::new(rows);
+    for r in 0..t.rows.len() {
+        out.push(t.line(r, 0, 0));
+        if r == 0 {
+            out.push(t.rule(0, 0));
+        }
+    }
 }
 
 fn heading(t: &str) -> Option<(usize, &str)> {
@@ -227,6 +263,18 @@ mod tests {
     fn lists_quotes_and_rules() {
         let r = render("- one\n  - nested\n1. first\n- [x] done\n> quoted\n---", 60);
         assert_eq!(r.plain, ["• one", "  • nested", "1. first", "☑ done", "▎ quoted", &"─".repeat(60)]);
+    }
+
+    #[test]
+    fn tables_are_aligned_with_a_rule_under_the_header() {
+        let r = render("intro\n\n| name | qty |\n|:--|--:|\n| apple | 3 |\n| kiwi | 12 |\n\nafter", 80);
+        let p: Vec<String> = r.plain.iter().map(|s| s.trim_end().to_string()).collect();
+        let i = p.iter().position(|l| l.contains("name")).unwrap();
+        assert!(p[i + 1].contains('┼') && !p.iter().any(|l| l.contains("--")), "{p:?}");
+        assert_eq!(p[i + 2].find("3"), p[i + 3].find("12").map(|c| c + 1), "numbers align right: {p:?}");
+        assert!(p[i + 2].contains("apple") && p[i + 3].contains("kiwi") && p.last().unwrap() == "after", "{p:?}");
+        let code = render("```\n| a | b |\n```", 80);
+        assert!(code.plain.iter().any(|l| l.contains("| a | b |")), "a table in a code block stays text");
     }
 
     #[test]
