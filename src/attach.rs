@@ -987,6 +987,8 @@ mod tests {
             preview: String::new(),
             sessions: vec![None; 4],
             holder: None,
+            last_profile: None,
+            ctx_tokens: None,
             turns: vec![],
         };
         crate::serve::history::save(&d, &s).unwrap();

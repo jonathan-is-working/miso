@@ -21,6 +21,12 @@ pub struct Stored {
     /// Native session id per agent (claude, codex, antigravity, acp order of `AgentKind`).
     pub sessions: Vec<Option<String>>,
     pub holder: Option<AgentKind>,
+    /// Id of the configuration that answered last and the tokens of that turn: what the continuity
+    /// step needs to keep the holder after a restart.
+    #[serde(default)]
+    pub last_profile: Option<String>,
+    #[serde(default)]
+    pub ctx_tokens: Option<u64>,
     /// Turns as the client shows them, items included.
     pub turns: Vec<Value>,
 }
@@ -118,6 +124,8 @@ mod tests {
             preview: preview.into(),
             sessions: vec![Some("s".into()), None, None, None],
             holder: Some(AgentKind::Claude),
+            last_profile: None,
+            ctx_tokens: None,
             turns: vec![json!({"id": "t", "items": [{"type": "userMessage", "content": [{"type": "text", "text": preview}]}]})],
         }
     }

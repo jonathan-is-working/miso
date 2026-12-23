@@ -50,7 +50,7 @@ struct Thread {
     /// Native session id per agent, so that a follow-up resumes.
     sessions: [Option<String>; 4],
     holder: Option<AgentKind>,
-    /// Id of the configuration that answered last, and the tokens of that turn (not kept on disk).
+    /// Id of the configuration that answered last, and the tokens of that turn (kept on disk with the thread).
     last_profile: Option<String>,
     ctx_tokens: Option<u64>,
     running: Option<Arc<exec::Running>>,
@@ -77,6 +77,8 @@ impl Thread {
             preview: self.preview.clone(),
             sessions: self.sessions.to_vec(),
             holder: self.holder,
+            last_profile: self.last_profile.clone(),
+            ctx_tokens: self.ctx_tokens,
             turns: self.turns.clone(),
         }
     }
@@ -93,8 +95,8 @@ impl Thread {
             title_helper: false,
             sessions,
             holder: s.holder,
-            last_profile: None,
-            ctx_tokens: None,
+            last_profile: s.last_profile,
+            ctx_tokens: s.ctx_tokens,
             running: None,
             name: s.name,
             created: s.created,
@@ -1092,6 +1094,39 @@ mod tests {
         assert_eq!(ids, ["miso-standard", "miso-high", "miso-max", "miso-eco", "a"]);
         assert_eq!(r["data"][0]["displayName"], "Miso · standard");
         assert_eq!(r["data"][0]["isDefault"], true);
+    }
+
+    #[test]
+    fn a_resumed_thread_keeps_its_last_profile_and_context_so_continuity_still_keeps_the_holder() {
+        let sh = shared();
+        let t = Thread {
+            cwd: sh.cwd.clone(),
+            model: None,
+            effort: None,
+            title_helper: false,
+            sessions: Default::default(),
+            holder: Some(AgentKind::Claude),
+            last_profile: Some("a".into()),
+            ctx_tokens: Some(40_000),
+            running: None,
+            name: None,
+            created: 1,
+            updated: 1,
+            warned: [false; 4],
+            ephemeral: false,
+            turns: vec![json!({"id": "t", "items": []})],
+            preview: "hello".into(),
+        };
+        persist(&sh, "resume-keep", &t);
+        let back = Thread::from_stored(history::load(&sh.state_dir, "resume-keep").unwrap());
+        assert_eq!((back.last_profile.as_deref(), back.ctx_tokens, back.holder), (Some("a"), Some(40_000), Some(AgentKind::Claude)));
+        let holding = exec::Holding { agent: back.holder.unwrap(), profile: back.last_profile.clone(), tokens: back.ctx_tokens };
+        let pick = exec::Pick::Tier(crate::fusion::Tier::from_config(&sh.cfg.routing));
+        let (d, notes) = exec::route(&sh.cfg, &sh.cwd, "continue", &pick, None, Some(holding)).unwrap();
+        assert!(d.continuity.is_some_and(|c| c.outcome == crate::fusion::continuity::Outcome::Keep), "{notes:?}");
+        // a thread stored before this field existed still loads
+        let old = json!({"id": "x", "cwd": "/", "name": null, "model": null, "created": 1, "updated": 1, "preview": "", "sessions": [], "holder": null, "turns": []});
+        assert_eq!(serde_json::from_value::<history::Stored>(old).unwrap().last_profile, None);
     }
 
     #[test]
