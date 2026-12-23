@@ -54,24 +54,16 @@ macro_rules! theme_files {
 
 /// The colour themes `miso ui` installs next to the TUI's own (`scripts/gen-themes.py`).
 const THEMES: &[(&str, &str)] = theme_files!(
-    "catppuccin-latte",
-    "catppuccin-mocha",
-    "dracula",
     "github-dark",
     "github-dark-colorblind",
     "github-dark-high-contrast",
     "github-light",
-    "gruvbox-dark",
-    "gruvbox-light",
     "kanagawa-wave",
     "kanso-mist",
     "kanso-zen",
-    "nord",
     "one-dark",
     "rose-pine",
     "rose-pine-dawn",
-    "solarized-dark",
-    "solarized-light",
     "tokyo-night",
     "tokyo-night-day",
     "tokyo-night-storm"
@@ -264,11 +256,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&file, json).unwrap();
         super::install_themes(&dir, Some(&file));
-        for id in ["github-dark", "github-light", "kanso-zen", "miso"] {
+        for id in ["github-dark", "github-light", "kanso-zen", "tokyo-night", "miso"] {
             let f = std::fs::read_to_string(dir.join("themes").join(format!("{id}.tmTheme"))).unwrap();
             assert!(f.contains("codex.accent") && f.contains("markup.inserted"), "{id}");
         }
-        assert_eq!(std::fs::read_dir(dir.join("themes")).unwrap().count(), 22);
+        assert_eq!(std::fs::read_dir(dir.join("themes")).unwrap().count(), 14);
         super::install_themes(&dir, None);
         assert!(!dir.join("themes/miso.tmTheme").exists(), "no theme file, no miso theme");
         let _ = std::fs::remove_dir_all(&dir);
