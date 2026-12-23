@@ -161,16 +161,25 @@ fn status_line_text() -> String {
 /// The first line of a config file `miso ui` created.
 const WRITTEN_BY_MISO: &str = "# written by `miso ui`; yours to edit";
 
-/// Writes the settings of the isolated home that the TUI reads itself (`status_line`; the
-/// stock `collapse_turn_details` default, true, folds a turn's tool calls), keeping whatever the user already set there: a file that does not parse is
-/// left alone (with a warning) and missing keys are inserted as text, comments untouched.
+/// Set once the one-time move to "tool rows stay visible" has run for a home.
+const HISTORY_MIGRATION_MARKER: &str = ".history-visible";
+
+/// Writes the settings of the isolated home that the TUI reads itself (`status_line`, and
+/// `collapse_turn_details = false` so a finished turn keeps its tool rows), keeping whatever the
+/// user already set there: a file that does not parse is left alone (with a warning) and missing
+/// keys are inserted as text, comments untouched.
 pub fn ensure_home_config(conf: &Path) {
     let mut text = std::fs::read_to_string(conf).unwrap_or_default();
-    // earlier versions wrote `collapse_turn_details = false` into a file they created: the stock
-    // folding of a turn's tool calls (a row per turn, details on demand) is what Miso uses now
-    if text.starts_with(WRITTEN_BY_MISO) && text.contains("\ncollapse_turn_details = false\n") {
-        text = text.replace("\ncollapse_turn_details = false\n", "\ncollapse_turn_details = true\n");
-        let _ = std::fs::write(conf, &text);
+    // A previous version flipped the file it wrote to `collapse_turn_details = true`, which folds
+    // every finished turn into one row. Undo that once, in a file Miso wrote; the marker keeps a
+    // level picked later (in the file or with ctrl+o) from being undone at the next start.
+    let marker = conf.with_file_name(HISTORY_MIGRATION_MARKER);
+    if !marker.exists() {
+        if text.starts_with(WRITTEN_BY_MISO) && text.contains("\ncollapse_turn_details = true\n") {
+            text = text.replace("\ncollapse_turn_details = true\n", "\ncollapse_turn_details = false\n");
+            let _ = std::fs::write(conf, &text);
+        }
+        let _ = std::fs::write(&marker, "");
     }
     if text.contains(OLD_STATUS_LINE) {
         text = text.replace(OLD_STATUS_LINE, &status_line_text());
@@ -188,6 +197,10 @@ pub fn ensure_home_config(conf: &Path) {
     let mut missing: Vec<String> = vec![];
     if tui.is_none_or(|t| !t.contains_key("status_line")) {
         missing.push(status);
+    }
+    // only when absent: a value the user chose is never touched
+    if tui.is_none_or(|t| !t.contains_key("collapse_turn_details")) {
+        missing.push("collapse_turn_details = false".into());
     }
     if missing.is_empty() {
         return;
@@ -214,7 +227,7 @@ pub fn run(cfg: Config, cwd: PathBuf, extra: &[String]) -> Result<ExitCode, Stri
     let cfg_ui = cfg.ui.clone();
     let home = codex_home();
     std::fs::create_dir_all(&home).map_err(|e| format!("cannot create {}: {e}", home.display()))?;
-    // shown settings of the isolated home, written once: the tool calls stay visible after a turn
+    // settings of the isolated home: the tool rows stay visible after a turn
     ensure_home_config(&home.join("config.toml"));
     let user_home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     install_themes(&home, cfg_ui.theme_file_in(&user_home).as_deref());
@@ -315,11 +328,6 @@ mod tests {
         assert!(text.contains("# my notes") && text.contains("a = 1 # keep") && text.contains("# mine"), "{text}");
         let t: toml::Table = text.parse().unwrap();
         assert_eq!((t["tui"]["animations"].as_bool(), t["tui"]["status_line"].as_array().is_some()), (Some(false), true));
-        // the file an earlier version created folds nothing: it now uses the stock folding
-        std::fs::write(&conf, format!("{WRITTEN_BY_MISO}\n[tui]\ncollapse_turn_details = false\n")).unwrap();
-        ensure_home_config(&conf);
-        let t: toml::Table = std::fs::read_to_string(&conf).unwrap().parse().unwrap();
-        assert_eq!(t["tui"]["collapse_turn_details"].as_bool(), Some(true));
         // a file the user wrote keeps what it says
         std::fs::write(&conf, "[tui]\ncollapse_turn_details = false\n").unwrap();
         ensure_home_config(&conf);
@@ -334,6 +342,57 @@ mod tests {
         std::fs::write(&conf, "[tui\nbroken = ").unwrap();
         ensure_home_config(&conf);
         assert_eq!(std::fs::read_to_string(&conf).unwrap(), "[tui\nbroken = ");
+    }
+
+    fn fresh_home(name: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("miso-ui-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let conf = dir.join("config.toml");
+        (dir, conf)
+    }
+
+    fn collapse(conf: &Path) -> Option<bool> {
+        let t: toml::Table = std::fs::read_to_string(conf).unwrap().parse().unwrap();
+        t["tui"]["collapse_turn_details"].as_bool()
+    }
+
+    #[test]
+    fn a_new_home_config_keeps_finished_turns_unfolded() {
+        let (dir, conf) = fresh_home("history-new");
+        ensure_home_config(&conf);
+        assert_eq!(collapse(&conf), Some(false));
+        assert!(std::fs::read_to_string(&conf).unwrap().starts_with(WRITTEN_BY_MISO));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_file_miso_wrote_moves_to_visible_history_once_and_a_later_choice_stays() {
+        let (dir, conf) = fresh_home("history-migrate");
+        // what the previous version left behind
+        std::fs::write(&conf, format!("{WRITTEN_BY_MISO}\n[tui]\ncollapse_turn_details = true\n")).unwrap();
+        ensure_home_config(&conf);
+        assert_eq!(collapse(&conf), Some(false));
+        // the user then picks the folded level: the next starts leave it alone
+        std::fs::write(&conf, std::fs::read_to_string(&conf).unwrap().replace("= false", "= true")).unwrap();
+        ensure_home_config(&conf);
+        ensure_home_config(&conf);
+        assert_eq!(collapse(&conf), Some(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_the_user_wrote_keeps_its_value_and_gets_the_default_only_when_absent() {
+        let (dir, conf) = fresh_home("history-user");
+        std::fs::write(&conf, "[tui]\ncollapse_turn_details = true\n").unwrap();
+        ensure_home_config(&conf);
+        assert_eq!(collapse(&conf), Some(true), "no Miso header: not migrated");
+        let (dir2, conf2) = fresh_home("history-user-absent");
+        std::fs::write(&conf2, "[tui]\nanimations = false\n").unwrap();
+        ensure_home_config(&conf2);
+        assert_eq!(collapse(&conf2), Some(false));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
     }
 
     #[test]
