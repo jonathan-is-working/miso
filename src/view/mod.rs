@@ -82,6 +82,7 @@ pub fn run(args: ViewArgs) -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     }
     let cache_root = sessions::default_dir().join("view-cache");
+    pdf::prune_cache(&cache_root, pdf::CACHE_MAX_AGE, pdf::CACHE_MAX_BYTES);
     let width = ratatui::crossterm::terminal::size().map(|s| s.0 as usize).unwrap_or(100).saturating_sub(2);
     let loaded = app::load(&path, at, &tools, &cache_root, width)?;
     if !tty {

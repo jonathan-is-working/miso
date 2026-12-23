@@ -208,12 +208,84 @@ pub fn gif_frames(tools: &Tools, src: &Path, dir: &Path) -> Option<Vec<(PathBuf,
     Some(delays.iter().enumerate().map(|(i, d)| (frame(i), *d)).collect())
 }
 
+/// Oldest entries a cache may keep, and the total size it may grow to.
+pub const CACHE_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(14 * 24 * 3600);
+pub const CACHE_MAX_BYTES: u64 = 500 * 1024 * 1024;
+
+fn collect_files(dir: &Path, out: &mut Vec<(PathBuf, std::time::SystemTime, u64)>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let Ok(m) = std::fs::symlink_metadata(e.path()) else { continue };
+        if m.is_dir() {
+            collect_files(&e.path(), out);
+        } else if m.is_file() {
+            out.push((e.path(), m.modified().unwrap_or(UNIX_EPOCH), m.len()));
+        }
+    }
+}
+
+fn remove_empty_dirs(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        if std::fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_dir()) {
+            remove_empty_dirs(&e.path());
+            let _ = std::fs::remove_dir(e.path());
+        }
+    }
+}
+
+/// Prune the page/GIF cache: drop files older than `max_age`, then the oldest ones until the
+/// total is at most `max_bytes`. Only ever touches files under `root`.
+pub fn prune_cache(root: &Path, max_age: std::time::Duration, max_bytes: u64) {
+    let mut files = Vec::new();
+    collect_files(root, &mut files);
+    let now = std::time::SystemTime::now();
+    files.retain(|(p, t, _)| {
+        let old = now.duration_since(*t).is_ok_and(|a| a > max_age);
+        !(old && std::fs::remove_file(p).is_ok())
+    });
+    files.sort_by_key(|(_, t, _)| *t);
+    let mut total: u64 = files.iter().map(|f| f.2).sum();
+    for (p, _, n) in &files {
+        if total <= max_bytes {
+            break;
+        }
+        if std::fs::remove_file(p).is_ok() {
+            total -= n;
+        }
+    }
+    remove_empty_dirs(root);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::view::kind::tmp;
 
     use crate::view::kind::fake_tool as fake;
+
+    #[test]
+    fn prune_drops_old_files_then_the_oldest_over_budget() {
+        let d = tmp("prune");
+        let age = |days: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(days * 24 * 3600);
+        let put = |name: &str, bytes: usize, days: u64| {
+            let p = d.join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, vec![0u8; bytes]).unwrap();
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(age(days)).unwrap();
+            p
+        };
+        let stale = put("images/stale.png", 10, 20);
+        let old = put("gif-a/f-0000.png", 100, 5);
+        let mid = put("b.png", 100, 3);
+        let new = put("c.png", 100, 1);
+        prune_cache(&d, CACHE_MAX_AGE, 250);
+        assert!(!stale.exists() && !old.exists(), "stale by age, then oldest over budget");
+        assert!(mid.exists() && new.exists());
+        assert!(!d.join("images").exists() && !d.join("gif-a").exists(), "empty folders go too");
+        prune_cache(&d, CACHE_MAX_AGE, CACHE_MAX_BYTES);
+        assert!(mid.exists() && new.exists());
+    }
 
     #[test]
     fn builds_pdftoppm_commands() {
