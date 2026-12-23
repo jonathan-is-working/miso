@@ -77,6 +77,15 @@ pub fn route_label(cat: Option<&Catalog>, p: &crate::registry::Profile) -> Strin
     }
 }
 
+/// `route_label` followed by the continuity outcome: "Opus · high (kept)", "Opus (switched: quota)".
+pub fn route_label_with(cat: Option<&Catalog>, p: &crate::registry::Profile, cont: Option<&crate::fusion::continuity::Record>) -> String {
+    let label = route_label(cat, p);
+    match cont {
+        Some(c) => format!("{label} ({})", c.marker()),
+        None => label,
+    }
+}
+
 fn claude_entry(m: &ModelInfo) -> Value {
     let id = format!("claude:{}", m.id);
     let name = if m.legacy { format!("Claude · {}", m.label) } else { format!("Claude · {}", without_version(&m.label)) };
@@ -212,6 +221,11 @@ mod tests {
         assert_eq!(route_label(Some(&cat), &p("b")), "Opus");
         assert_eq!(route_label(Some(&cat), &p("c")), "zzz");
         assert_eq!(route_label(None, &p("a")), "gpt-6 · low");
+        use crate::fusion::continuity::{Outcome, Record};
+        let rec = |outcome| Record { outcome, rule: "r".into(), switch_cost_tokens: None, selector_saved: false };
+        assert_eq!(route_label_with(Some(&cat), &p("a"), Some(&rec(Outcome::Keep))), "GPT-6 · low (kept)");
+        assert_eq!(route_label_with(Some(&cat), &p("b"), Some(&rec(Outcome::SwitchQuota))), "Opus (switched: quota)");
+        assert_eq!(route_label_with(Some(&cat), &p("b"), None), "Opus");
     }
 
     #[test]

@@ -206,6 +206,16 @@ pub struct Record {
     pub selector_saved: bool,
 }
 
+impl Record {
+    /// The suffix of the status line: `kept`, `switched: quota`.
+    pub fn marker(&self) -> String {
+        match self.outcome {
+            Outcome::Keep => "kept".into(),
+            o => format!("switched: {}", o.reason_word()),
+        }
+    }
+}
+
 // ───── native router detection
 
 /// The standing-rule file and the agents directory of a CLI's native router.
@@ -302,6 +312,14 @@ mod tests {
             let h = t.continuity(&c);
             assert_eq!((h.outcome, h.rule.as_str()), (outcome, rule), "{name}");
         }
+    }
+
+    #[test]
+    fn the_marker_names_the_outcome() {
+        let r = |o| Record { outcome: o, rule: "x".into(), switch_cost_tokens: None, selector_saved: false };
+        assert_eq!(r(Outcome::Keep).marker(), "kept");
+        assert_eq!(r(Outcome::SwitchQuota).marker(), "switched: quota");
+        assert_eq!(r(Outcome::SwitchCapability).marker(), "switched: capability");
     }
 
     #[test]

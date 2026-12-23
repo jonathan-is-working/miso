@@ -250,6 +250,16 @@ pub fn route_line(d: &Decision) -> String {
     format!("◆ {} · {}: {}", d.profile.label().replace(" / ", " · "), source_label(&d.source), adapters::short(&d.reason, 100))
 }
 
+/// The agent holding a conversation, and what continuity needs to know about it.
+#[derive(Debug, Clone)]
+pub struct Holding {
+    pub agent: AgentKind,
+    /// Id of the configuration that answered the previous message.
+    pub profile: Option<String>,
+    /// Tokens of the previous turn (what another agent would read again).
+    pub tokens: Option<u64>,
+}
+
 /// Routes `request`: an explicit profile is a manual choice, otherwise the tier decides. The
 /// agent holding the thread is preferred while it has quota (its native session has the memory).
 pub fn route(
@@ -258,7 +268,7 @@ pub fn route(
     request: &str,
     pick: &Pick,
     effort: Option<&str>,
-    holder: Option<AgentKind>,
+    holder: Option<Holding>,
 ) -> Result<(Decision, Vec<String>), String> {
     let (manual, tier) = match pick {
         Pick::Profile(id) => (ManualChoice { profile: Some(id.clone()), ..Default::default() }, fusion::Tier::from_config(&cfg.routing)),
@@ -277,13 +287,15 @@ pub fn route(
             )
         }
     };
-    let prefer = holder.filter(|_| cfg.chat.sticky && !manual.is_set()).map(|agent| crate::Prefer {
-        agent,
-        keep: None,
-        min_left: cfg.chat.sticky_min_pct / 100.0,
-        lock: None,
-    });
-    crate::decide_with(cfg, cwd, request, &manual, false, prefer.as_ref(), tier, &fusion::Input::default())
+    let holding = holder.filter(|_| cfg.chat.sticky && !manual.is_set());
+    let input = fusion::Input {
+        holder_profile: holding.as_ref().and_then(|h| h.profile.clone()),
+        holder_ctx: (holding.as_ref().and_then(|h| h.tokens), None),
+        ..fusion::Input::default()
+    };
+    let prefer =
+        holding.map(|h| h.agent).map(|agent| crate::Prefer { agent, keep: None, min_left: cfg.chat.sticky_min_pct / 100.0, lock: None });
+    crate::decide_with(cfg, cwd, request, &manual, false, prefer.as_ref(), tier, &input)
 }
 
 /// The profile with the arguments of the chat permission level and the streaming flags.

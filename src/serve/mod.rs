@@ -47,6 +47,9 @@ struct Thread {
     /// Native session id per agent, so that a follow-up resumes.
     sessions: [Option<String>; 4],
     holder: Option<AgentKind>,
+    /// Id of the configuration that answered last, and the tokens of that turn (not kept on disk).
+    last_profile: Option<String>,
+    ctx_tokens: Option<u64>,
     running: Option<Arc<exec::Running>>,
     name: Option<String>,
     created: u64,
@@ -87,6 +90,8 @@ impl Thread {
             title_helper: false,
             sessions,
             holder: s.holder,
+            last_profile: None,
+            ctx_tokens: None,
             running: None,
             name: s.name,
             created: s.created,
@@ -571,6 +576,8 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
                 title_helper: p["threadSource"] == "thread_title",
                 sessions: Default::default(),
                 holder: None,
+                last_profile: None,
+                ctx_tokens: None,
                 running: None,
                 name: None,
                 created: now_secs(),

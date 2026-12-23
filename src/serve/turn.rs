@@ -359,6 +359,7 @@ fn record_main(project: &str, decision: &Decision, tier: Tier, request: &str, ou
             t.pattern = Some("single".into());
             t.kind = Some(fusion::signals::signals(request, 0).kind.to_string());
             t.class_rule = decision.class_rule.clone();
+            t.continuity = decision.continuity.clone();
             t.native_session_id = out.session.clone();
             t.status = out.status;
             t.runs.push(RunRecord {
@@ -406,7 +407,13 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
     let finish = |status: &str, err: Option<&str>| send(lock(tr).finish(status, err));
     let (model, effort, holder) = {
         let threads = lock(&sh.threads);
-        threads.get(id).map(|t| (t.model.clone(), t.effort.clone(), t.holder)).unwrap_or((None, None, None))
+        threads
+            .get(id)
+            .map(|t| {
+                let holding = t.holder.map(|agent| exec::Holding { agent, profile: t.last_profile.clone(), tokens: t.ctx_tokens });
+                (t.model.clone(), t.effort.clone(), holding)
+            })
+            .unwrap_or((None, None, None))
     };
     let pick = exec::pick_of_model(&sh.cfg, model.as_deref()).unwrap_or_else(|| exec::Pick::Tier(Tier::from_config(&sh.cfg.routing)));
     let (decision, notes) = match exec::route(&sh.cfg, cwd, request, &pick, effort.as_deref(), holder) {
@@ -422,7 +429,7 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
     debug_log(sh, &format!("route: {}", exec::route_line(&decision)));
     let cat = (sh.cfg.routing.catalog != "off").then(|| crate::catalog::load(&sh.cfg, false));
     let from = model.clone().unwrap_or_else(|| format!("miso-{}", Tier::from_config(&sh.cfg.routing)));
-    send(lock(tr).routed(&from, &super::models::route_label(cat.as_ref(), &decision.profile)));
+    send(lock(tr).routed(&from, &super::models::route_label_with(cat.as_ref(), &decision.profile, decision.continuity.as_ref())));
     // the router's notes (signals, quota remarks) are for the log, not for the conversation
     for n in notes {
         debug_log(sh, &format!("route note: {n}"));
@@ -486,6 +493,8 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
             t.sessions[kind as usize] = Some(s.clone());
         }
         t.holder = Some(kind);
+        t.last_profile = Some(decision.profile.id.clone());
+        t.ctx_tokens = main.usage.input_tokens.map(|i| i + main.usage.output_tokens.unwrap_or(0));
     }
     let task_id = record_main(&project, &decision, tier.unwrap_or(Tier::from_config(&sh.cfg.routing)), request, &main);
     let mut status = turn_status(main.status);
