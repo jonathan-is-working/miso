@@ -105,6 +105,12 @@ impl Adapter for Codex {
                             .collect();
                         ev.push(Event::Tool(format!("files: {}", short(&files.join(", "), 160))));
                     }
+                    // an image the agent looked at (the client previews it)
+                    Some("image_view") | Some("view_image") => {
+                        if let Some(path) = it["path"].as_str() {
+                            ev.push(Event::Tool(format!("view_image {path}")));
+                        }
+                    }
                     Some("error") => ev.push(Event::Warning(short(it["message"].as_str().unwrap_or("error"), 200))),
                     _ => {}
                 }
@@ -189,6 +195,8 @@ mod tests {
         // no status in the item: as before
         let bare = r#"{"type":"item.completed","item":{"id":"i","type":"file_change","changes":[{"path":"a.txt","kind":"add"}]}}"#;
         assert_eq!(a.parse_line(bare), vec![Event::Tool("files: a.txt (add)".into())]);
+        let img = r#"{"type":"item.completed","item":{"type":"image_view","id":"i","path":"/p/a b.png"}}"#;
+        assert_eq!(a.parse_line(img), vec![Event::Tool("view_image /p/a b.png".into())]);
     }
 
     #[test]
