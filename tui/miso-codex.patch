@@ -1,7 +1,7 @@
 From e408532f0ad664d663abbc0648643b6fc2454fd4 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:24:20 +0100
-Subject: [PATCH 1/5] feat(tui): add Miso branding and a family model picker
+Subject: [PATCH 1/6] feat(tui): add Miso branding and a family model picker
 
 ---
  NOTICE                                      |   2 +
@@ -323,7 +323,7 @@ index bcda59d..3cea20a 100644
 From 348596f724ed00129dc7a098b1e96aa9d4211a32 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 09:51:25 +0100
-Subject: [PATCH 2/5] feat(tui): add /usage listing the quota left on every
+Subject: [PATCH 2/6] feat(tui): add /usage listing the quota left on every
  provider
 
 ---
@@ -729,7 +729,7 @@ index 5abfb9a..1bc087e 100644
 From e4a07f725f382e92d8f2b7ad7ca0b6da8210b654 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:28:19 +0100
-Subject: [PATCH 3/5] feat(tui): show viewed-image thumbnails inline when the
+Subject: [PATCH 3/6] feat(tui): show viewed-image thumbnails inline when the
  app server shares local files
 
 ---
@@ -823,7 +823,7 @@ index b108aeb..b11c6d8 100644
 From 6a1cf4b13d790829293f884dcc94c476b794cb01 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH 4/5] feat(tui): show the routed model, ~/ path and branch in
+Subject: [PATCH 4/6] feat(tui): show the routed model, ~/ path and branch in
  the status line
 
 ---
@@ -1304,7 +1304,7 @@ index 0000000..a67443c
 From 91f71a9db3218b457233dbe6dafb3481ff36f07c Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH 5/5] feat(tui): draw hex colour literals as colour chips
+Subject: [PATCH 5/6] feat(tui): draw hex colour literals as colour chips
 
 ---
  codex-rs/tui/src/hex_chips.rs       | 206 ++++++++++++++++++++++++++++
@@ -1554,6 +1554,61 @@ index 86ed758..5a70801 100644
      }
  
      fn handle_event<I>(&mut self, event: Event<'a>, range: Range<usize>, iter: &mut I)
+-- 
+2.56.1
+
+
+From 031ca9105abc44a54e18cbeefd023689a42584db Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:00:51 +0100
+Subject: [PATCH 6/6] feat(tui): open file diffs in full, foldable
+
+---
+ codex-rs/tui/src/transcript_view/disclosure.rs | 3 +++
+ codex-rs/tui/src/transcript_view/layout.rs     | 9 +++++++++
+ 2 files changed, 12 insertions(+)
+
+diff --git a/codex-rs/tui/src/transcript_view/disclosure.rs b/codex-rs/tui/src/transcript_view/disclosure.rs
+index b40b975..fcca5c7 100644
+--- a/codex-rs/tui/src/transcript_view/disclosure.rs
++++ b/codex-rs/tui/src/transcript_view/disclosure.rs
+@@ -17,6 +17,8 @@ use super::*;
+ 
+ pub(super) struct Disclosure {
+     pub(super) expanded: HashSet<String>,
++    // Activities opened on first sight (file diffs), so a manual collapse sticks.
++    pub(super) auto_opened: HashSet<String>,
+     pub(super) focused: Option<(EntryKey, Vec<String>)>,
+     pub(super) resume_after_approval: Option<(ThreadId, String)>,
+     // Resolve against the next layout, once a toggled live row has also been rebuilt.
+@@ -30,6 +32,7 @@ impl Default for Disclosure {
+     fn default() -> Self {
+         Self {
+             expanded: HashSet::new(),
++            auto_opened: HashSet::new(),
+             focused: None,
+             resume_after_approval: None,
+             anchor_control: None,
+diff --git a/codex-rs/tui/src/transcript_view/layout.rs b/codex-rs/tui/src/transcript_view/layout.rs
+index b11c6d8..383fd16 100644
+--- a/codex-rs/tui/src/transcript_view/layout.rs
++++ b/codex-rs/tui/src/transcript_view/layout.rs
+@@ -200,6 +200,15 @@ impl TranscriptView {
+     ) -> CellPresentation {
+         let ids = cell.activity_ids();
+         let disclosure = !self.detailed && mode == HistoryRenderMode::Rich && !ids.is_empty();
++        // A file diff is the point of an edit: show it in full at first, as a reader of a
++        // pull request would, and let the reader fold it.
++        if disclosure && cell.as_any().is::<crate::history_cell::PatchHistoryCell>() {
++            for id in &ids {
++                if self.disclosure.auto_opened.insert(id.clone()) {
++                    self.disclosure.expanded.insert(id.clone());
++                }
++            }
++        }
+         let manually_expanded = self.disclosure.is_expanded(&ids);
+         // Viewed images are the point of the cell, so show the thumbnail without expanding.
+         let reveal_image = ids.is_empty()
 -- 
 2.56.1
 
