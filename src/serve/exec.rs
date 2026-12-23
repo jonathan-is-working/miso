@@ -43,6 +43,8 @@ struct Live {
     acked: usize,
     /// Steers written and not yet echoed, oldest first, with the text sent.
     pending: std::collections::VecDeque<(SteerInput, String)>,
+    /// The prompt's echo was seen (the first echo that is no steer).
+    prompt_seen: bool,
     /// A server that takes the message as a request and answers it (`codex app-server`).
     rpc: Option<crate::adapters::codex_app::SteerFn>,
 }
@@ -96,7 +98,9 @@ impl Running {
             self.live.lock().unwrap_or_else(|e| e.into_inner()).pending.push_back((input, text.to_string()));
             return match rpc(text) {
                 Ok(()) => Ok(()),
-                Err(_) => {
+                // sent, no answer yet: it may still be taken in, so it stays pending (its echo shows it)
+                Err(adapters::codex_app::SteerErr::Unknown) => Ok(()),
+                Err(adapters::codex_app::SteerErr::Refused(_)) => {
                     self.live.lock().unwrap_or_else(|e| e.into_inner()).pending.pop_back();
                     Err(NotLive::Agent)
                 }
@@ -113,18 +117,25 @@ impl Running {
         Ok(())
     }
 
-    /// The agent echoed a message: the steer it answers. A stream that echoes every message of the
-    /// stdin starts with the prompt; a server that answers requests (`rpc`) echoes the oldest steer.
+    /// The agent echoed a message: the steer it answers, matched to the text that was sent (a
+    /// message the agent adds itself, a skill loading, is none). On a stream that echoes every
+    /// message of the stdin the first echo that is no steer is the prompt.
     fn echoed(&self, text: &str) -> Option<SteerInput> {
         let mut l = self.live.lock().unwrap_or_else(|e| e.into_inner());
-        if l.rpc.is_some() {
-            return (l.pending.front().is_some_and(|(_, t)| t.trim() == text.trim())).then(|| l.pending.pop_front().map(|p| p.0))?;
+        let ours = l.pending.front().is_some_and(|(_, t)| t.trim() == text.trim());
+        if l.rpc.is_none() {
+            if ours {
+                l.acked += 1;
+            } else if !l.prompt_seen {
+                l.prompt_seen = true;
+                l.acked += 1;
+            }
         }
-        l.acked += 1;
-        if l.acked == 1 {
-            return None;
+        if ours {
+            l.pending.pop_front().map(|p| p.0)
+        } else {
+            None
         }
-        l.pending.pop_front().map(|p| p.0)
     }
 
     /// The steers written and not echoed by the time the agent stopped (an interrupt, a crash).
@@ -238,14 +249,31 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
             resume: launch.resume,
             extra_args: &launch.profile.extra_args,
         };
+        // stopped while it starts: nothing runs, not even `codex exec`
+        if run.interrupt.load(Ordering::SeqCst) {
+            end.interrupted = true;
+            return end;
+        }
         match adapters::codex_app::start(
             params,
             Box::new(move |l| {
                 let _ = otx.send(Line::Out(l));
             }),
+            &run.interrupt,
+            &|pid, up| if up { run.add(pid) } else { run.remove(pid) },
         ) {
             Ok(a) => app = Some(a),
-            Err(e) => end.stderr_tail.push(format!("codex app-server unavailable ({e}): running codex exec")),
+            Err(adapters::codex_app::StartErr::Interrupted) => {
+                end.interrupted = true;
+                return end;
+            }
+            Err(adapters::codex_app::StartErr::Failed(e)) => {
+                end.stderr_tail.push(format!("codex app-server unavailable ({e}): running codex exec"))
+            }
+        }
+        if run.interrupt.load(Ordering::SeqCst) {
+            end.interrupted = true;
+            return end;
         }
     }
     let live = app.is_none() && adapter.prompt_on_stdin() && adapter.live_input(launch);
@@ -395,9 +423,13 @@ pub struct GitDiffer {
     /// The snapshot the turn started from; none outside a git repository.
     base: Option<String>,
     last: String,
-    /// The snapshot of the previous check, and what changed since the one before.
+    /// The latest snapshot taken, the one the shell changes were last read at (`mark`), and what
+    /// changed since it: kept until `shell_changes` reads it, whoever took snapshots meanwhile.
     prev: Option<String>,
+    mark: Option<String>,
     incr: String,
+    /// Files a write tool already reported (`changes`): their change is no shell change.
+    reported: std::collections::HashSet<String>,
     /// Other repositories the turn works in (the thread's folder may be `~`), least recent first.
     watched: Vec<Watched>,
 }
@@ -412,12 +444,15 @@ struct Watched {
 }
 
 impl Watched {
-    /// The unified diffs since the turn's first look and since the previous check; moves the check on.
-    fn refresh(&mut self) -> (String, String) {
+    /// The unified diffs since the turn's first look and since the shell changes were last read;
+    /// `consume` moves that mark on (only the reader of the shell changes does).
+    fn refresh(&mut self, consume: bool) -> (String, String) {
         let Ok(now) = snapshot::take(&self.root) else { return Default::default() };
         let since_base = snapshot::diff(&self.root, &self.base, &now).map(|(d, _)| d).unwrap_or_default();
         let incr = if now == self.prev { String::new() } else { snapshot::diff_renames(&self.root, &self.prev, &now).unwrap_or_default() };
-        self.prev = now;
+        if consume {
+            self.prev = now;
+        }
         (since_base, incr)
     }
 }
@@ -443,21 +478,35 @@ impl GitDiffer {
     pub fn start(cwd: &Path) -> Option<GitDiffer> {
         Some({
             let base = snapshot::take(cwd).ok();
-            GitDiffer { cwd: cwd.to_path_buf(), prev: base.clone(), base, last: String::new(), incr: String::new(), watched: vec![] }
+            GitDiffer {
+                cwd: cwd.to_path_buf(),
+                prev: base.clone(),
+                mark: base.clone(),
+                base,
+                last: String::new(),
+                incr: String::new(),
+                reported: Default::default(),
+                watched: vec![],
+            }
         })
     }
 
+    /// Looks at the tree again: what changed since the turn began, and since the shell changes
+    /// were last read (that one is kept until they are). A tree that cannot be read leaves no stale diff.
     fn refresh(&mut self) {
         let Some(base) = &self.base else { return };
-        if let Ok(now) = snapshot::take(&self.cwd) {
-            if let Ok((d, _)) = snapshot::diff(&self.cwd, base, &now) {
-                self.last = d;
+        match snapshot::take(&self.cwd) {
+            Ok(now) => {
+                if let Ok((d, _)) = snapshot::diff(&self.cwd, base, &now) {
+                    self.last = d;
+                }
+                self.incr = match &self.mark {
+                    Some(m) if *m != now => snapshot::diff_renames(&self.cwd, m, &now).unwrap_or_default(),
+                    _ => String::new(),
+                };
+                self.prev = Some(now);
             }
-            self.incr = match &self.prev {
-                Some(p) if *p != now => snapshot::diff_renames(&self.cwd, p, &now).unwrap_or_default(),
-                _ => String::new(),
-            };
-            self.prev = Some(now);
+            Err(_) => self.incr.clear(),
         }
     }
 }
@@ -467,7 +516,7 @@ impl translate::Differ for GitDiffer {
         self.refresh();
         let files = translate::split_git_diff(&self.last);
         let root = snapshot::root(&self.cwd);
-        paths
+        let out: Vec<translate::Change> = paths
             .iter()
             .map(|p| {
                 let rel = root.as_ref().and_then(|r| crate::guard::repo_relative(r, &self.cwd, p));
@@ -481,7 +530,7 @@ impl translate::Differ for GitDiffer {
                     // a repository watched since the turn started: its snapshots know
                     _ if self.watched.iter().any(|w| Path::new(p).starts_with(&w.root)) => {
                         let w = self.watched.iter_mut().find(|w| Path::new(p).starts_with(&w.root)).unwrap();
-                        let (since_base, _) = w.refresh();
+                        let (since_base, _) = w.refresh(false);
                         let rel = Path::new(p).strip_prefix(&w.root).unwrap().to_string_lossy().into_owned();
                         translate::split_git_diff(&since_base)
                             .into_iter()
@@ -493,7 +542,9 @@ impl translate::Differ for GitDiffer {
                     _ => translate::vs_head(p),
                 }
             })
-            .collect()
+            .collect();
+        self.reported.extend(out.iter().map(|c| c.path.clone()));
+        out
     }
 
     fn turn_diff(&mut self) -> String {
@@ -507,10 +558,16 @@ impl translate::Differ for GitDiffer {
             Some(root) => git_changes(&root, &self.incr),
             None => vec![],
         };
+        // read: the next reading starts from here
+        self.mark = self.prev.clone();
+        self.incr.clear();
         for w in &mut self.watched {
-            let (_, incr) = w.refresh();
+            let (_, incr) = w.refresh(true);
             out.extend(git_changes(&w.root, &incr));
         }
+        // a file a write tool reported is not reported again as the shell's
+        out.retain(|c| !self.reported.contains(&c.path) && !c.moved_to.as_ref().is_some_and(|m| self.reported.contains(m)));
+        self.reported.clear();
         out
     }
 
@@ -668,17 +725,73 @@ mod tests {
     fn a_steer_waits_for_its_echo_and_the_stdin_closes_only_when_all_are_answered() {
         let r = Running::default();
         let rx = live(&r);
-        assert!(r.echoed("p").is_none(), "the first echo is the prompt");
+        assert!(r.echoed("the prompt").is_none(), "the first echo that is no steer is the prompt");
         r.steer(input("a"), "one").unwrap();
         r.steer(input("b"), "two").unwrap();
         assert_eq!(rx.try_iter().count(), 2);
         assert!(!r.close_if_answered(), "two messages are not answered yet");
-        assert_eq!(r.echoed("x").unwrap().client_id.as_deref(), Some("a"));
+        assert_eq!(r.echoed("one").unwrap().client_id.as_deref(), Some("a"));
         assert!(!r.close_if_answered());
-        assert_eq!(r.echoed("x").unwrap().client_id.as_deref(), Some("b"));
+        assert_eq!(r.echoed("two").unwrap().client_id.as_deref(), Some("b"));
         assert!(r.close_if_answered());
         // closed: nothing reaches the agent any more
         assert_eq!(r.steer(input("c"), "late"), Err(NotLive::Agent));
+    }
+
+    #[test]
+    fn a_message_the_agent_adds_itself_is_not_the_echo_of_a_steer() {
+        let r = Running::default();
+        let _rx = live(&r);
+        assert!(r.echoed("the prompt").is_none());
+        r.steer(input("a"), "go left").unwrap();
+        assert!(r.echoed("<skill loaded>").is_none(), "no steer matches it");
+        assert!(!r.close_if_answered(), "the steer is still unanswered");
+        assert_eq!(r.echoed("go left").unwrap().client_id.as_deref(), Some("a"));
+        assert!(r.close_if_answered());
+    }
+
+    fn repo(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("miso-differ-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |a: &[&str]| assert!(std::process::Command::new("git").args(a).current_dir(&dir).status().unwrap().success());
+        git(&["init", "-q"]);
+        std::fs::write(dir.join("README"), "x\n").unwrap();
+        git(&["add", "."]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"]);
+        dir
+    }
+
+    #[test]
+    fn a_file_written_between_two_looks_is_still_a_shell_change() {
+        use translate::Differ;
+        let dir = repo("between");
+        let mut d = GitDiffer::start(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "a\n").unwrap();
+        let first = d.shell_changes();
+        assert_eq!(first.len(), 1, "{first:?}");
+        // a second file appears, then something else looks at the tree (the turn's diff) before the
+        // shell changes are read: it must not swallow the file
+        std::fs::write(dir.join("b.txt"), "b\n").unwrap();
+        let _ = d.turn_diff();
+        let second = d.shell_changes();
+        assert_eq!(second.iter().map(|c| c.path.rsplit('/').next().unwrap()).collect::<Vec<_>>(), ["b.txt"], "{second:?}");
+        assert!(d.shell_changes().is_empty(), "read once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_a_write_tool_reported_is_not_reported_again_as_the_shells() {
+        use translate::Differ;
+        let dir = repo("reported");
+        let mut d = GitDiffer::start(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "a\n").unwrap();
+        std::fs::write(dir.join("sh.txt"), "s\n").unwrap();
+        let named = d.changes(&[dir.join("a.txt").display().to_string()]);
+        assert_eq!(named.len(), 1);
+        let shell = d.shell_changes();
+        assert_eq!(shell.iter().map(|c| c.path.rsplit('/').next().unwrap()).collect::<Vec<_>>(), ["sh.txt"], "{shell:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

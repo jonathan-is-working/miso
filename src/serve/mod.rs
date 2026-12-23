@@ -375,7 +375,22 @@ fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, v: Value) {
         });
         return;
     }
-    let reply = match dispatch(sh, tx, method, &v["params"]) {
+    if method == "turn/steer" {
+        // a steer may wait for the agent's answer: the connection goes on meanwhile (events, interrupt)
+        let (sh, tx, params, method) = (sh.clone(), tx.clone(), v["params"].clone(), method.to_string());
+        std::thread::spawn(move || {
+            let reply = rpc_reply(&id, dispatch(&sh, &tx, &method, &params));
+            let _ = tx.send(reply);
+        });
+        return;
+    }
+    let reply = rpc_reply(&id, dispatch(sh, tx, method, &v["params"]));
+    let _ = tx.send(reply);
+}
+
+/// The JSON-RPC answer to request `id`.
+fn rpc_reply(id: &Value, r: Rpc) -> Value {
+    match r {
         Ok(result) => json!({"id": id, "result": result}),
         Err((code, message)) => match message.split_once(ERROR_DATA) {
             Some((message, data)) => {
@@ -383,8 +398,7 @@ fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, v: Value) {
             }
             None => json!({"id": id, "error": {"code": code, "message": message}}),
         },
-    };
-    let _ = tx.send(reply);
+    }
 }
 
 /// The answer to `/refresh-models`: the refresh report as one bucket per block (`limitName` is
@@ -1067,10 +1081,6 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
         } else {
             let tr = Mutex::new(tr);
             turn::run_turn(&sh, &id, &tr, &request, &cwd, &run, &send);
-            for lost in run.unanswered() {
-                // written to the agent, which stopped before taking it in: the client still holds it
-                debug_log(&sh, &format!("steer {:?} was not taken in before the turn ended", lost.client_id));
-            }
             let turn_json = lock(&tr).history_turn();
             if let Some(t) = lock(&sh.threads).get_mut(&id) {
                 if t.preview.is_empty() {

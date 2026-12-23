@@ -1534,12 +1534,10 @@ fn a_message_sent_during_a_codex_command_is_forwarded_natively_and_shown_in_plac
     assert!(seen.contains("steer: use the other file"), "{seen}");
     assert!(seen.contains("-c sandbox_mode=\"workspace-write\""), "{seen}");
     assert!(seen.contains("-c model_reasoning_effort=\"low\""), "{seen}");
-    assert!(
-        seen.contains("\"sandbox\": \"workspace-write\"")
-            && seen.contains("\"approvalPolicy\": \"never\"")
-            && seen.contains("\"model\": \"gpt-6-luna\""),
-        "{seen}"
-    );
+    assert!(seen.contains("\"sandbox\": \"workspace-write\"") && seen.contains("\"model\": \"gpt-6-luna\""), "{seen}");
+    // no explicit folder (codex would trust it and load the project's own configuration), no approval policy forced
+    let thread_line = seen.lines().find(|l| l.starts_with("thread:")).unwrap();
+    assert!(!thread_line.contains("\"cwd\"") && !thread_line.contains("approvalPolicy"), "{thread_line}");
     assert!(seen.contains("turn/start effort=low"), "{seen}");
     assert_agent_gone(&pid);
     // it survives a restart
@@ -1630,4 +1628,109 @@ fn real_codex_takes_a_message_sent_while_it_runs() {
     let last = items.iter().rev().find(|i| i["type"] == "agentMessage").unwrap();
     assert!(last["text"].as_str().unwrap().to_uppercase().contains("PINEAPPLE"), "the answer ignored the message: {last}");
     assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed", "{}", notes.last().unwrap());
+}
+
+#[test]
+fn a_codex_subagent_thread_never_ends_the_turn_or_speaks_for_the_main_agent() {
+    let (f, pid, _) = codex_live_fixture("codex-child", &[("FAKE_TOOL_SLEEP", "1.5".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start(&mut ws, &thread, "live:child go");
+    let notes = until_completed(&mut ws);
+    let items = completed_items(&notes);
+    let texts: Vec<String> =
+        items.iter().filter(|i| i["type"] == "agentMessage").map(|i| i["text"].as_str().unwrap().to_string()).collect();
+    // the child's `turn/completed` did not end the turn: the main agent's answer came after it
+    assert!(texts.iter().any(|t| t.starts_with("main done")), "the turn ended with the subagent: {texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("CHILD SAID")), "the subagent's message became the main agent's: {texts:?}");
+    assert!(!items.iter().any(|i| i["type"] == "commandExecution" && i["command"] == "child-cmd"));
+    // its tokens are not the turn's, and neither is the usage of another turn
+    for n in notes.iter().filter(|n| n["method"] == "thread/tokenUsage/updated") {
+        assert!(n["params"]["tokenUsage"]["total"]["totalTokens"].as_u64().unwrap() < 99999, "{n}");
+    }
+    // the agents panel still lists the subagent while it works
+    let lists = agent_lists(&notes);
+    assert!(lists.iter().any(|l| l.to_string().contains("child job")), "{lists:?}");
+    // a warning of the server is shown, as exec's were
+    assert!(commentary(&notes).iter().any(|c| c.contains("careful with that")), "{:?}", commentary(&notes));
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn a_steer_answered_late_is_delivered_once_and_never_queued() {
+    let (f, pid, _) = codex_live_fixture(
+        "codex-slow",
+        &[("FAKE_TOOL_SLEEP", "1.0".into()), ("FAKE_STEER_DELAY", "1.2".into()), ("MISO_STEER_WAIT_MS", "300".into())],
+    );
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:slow live:tool go");
+    let mut notes = until(&mut ws, &is_command_start);
+    let (r, more) = steer(&mut ws, &thread, &turn, "slow-1", "late answer");
+    // no answer within the wait: sent, outcome unknown, so not queued by the client
+    assert!(r["result"].is_object(), "{r}");
+    notes.extend(more);
+    notes.extend(until_completed(&mut ws));
+    let users = user_texts(&completed_items(&notes));
+    assert_eq!(users.iter().filter(|u| u.0 == "slow-1").count(), 1, "{users:?}");
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn a_steer_whose_server_dies_is_refused_at_once_and_the_connection_stays_free() {
+    let (f, _, _) = codex_live_fixture("codex-die", &[("FAKE_TOOL_SLEEP", "5".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:die live:tool go");
+    until(&mut ws, &is_command_start);
+    let t0 = Instant::now();
+    let (r, _) = steer(&mut ws, &thread, &turn, "d1", "anyone there");
+    assert!(r["error"]["data"]["codexErrorInfo"]["activeTurnNotSteerable"].is_object(), "{r}");
+    assert!(t0.elapsed() < Duration::from_secs(4), "waited for the full timeout");
+}
+
+#[test]
+fn interrupting_while_the_codex_server_starts_stops_the_turn_and_never_runs_exec() {
+    let (f, _, log) = codex_live_fixture("codex-early-stop", &[("FAKE_NOHANDSHAKE", "1".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "go");
+    std::thread::sleep(Duration::from_millis(500));
+    let t0 = Instant::now();
+    send(&mut ws, json!({"id": "int", "method": "turn/interrupt", "params": {"threadId": thread, "turnId": turn}}));
+    let n = until_completed(&mut ws);
+    assert_eq!(n.last().unwrap()["params"]["turn"]["status"], "interrupted");
+    assert!(t0.elapsed() < Duration::from_secs(5), "waited for the handshake");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!std::fs::read_to_string(&log).unwrap_or_default().contains("exec-started"), "codex exec started after the interrupt");
+}
+
+#[test]
+fn a_message_the_agent_died_before_taking_in_comes_back_in_the_conversation() {
+    let (f, _, _) = live_fixture("steer-dies", &[]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:die go");
+    until(&mut ws, &is_command_start);
+    let (r, more) = steer(&mut ws, &thread, &turn, "x1", "do not lose me");
+    assert!(r["result"].is_object(), "{r}");
+    let mut notes = more;
+    notes.extend(until_completed(&mut ws));
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "failed");
+    assert!(commentary(&notes).iter().any(|c| c.contains("do not lose me") && c.contains("send it again")), "{:?}", commentary(&notes));
+}
+
+#[test]
+fn a_user_message_the_agent_adds_itself_is_not_taken_for_the_steer() {
+    let (f, _, _) = live_fixture("steer-inject", &[("FAKE_TOOL_SLEEP", "1.0".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:inject go");
+    let mut notes = until(&mut ws, &is_command_start);
+    notes.extend(steer(&mut ws, &thread, &turn, "real", "my message").1);
+    notes.extend(until_completed(&mut ws));
+    let users = user_texts(&completed_items(&notes));
+    assert!(users.iter().any(|u| u == &("real".to_string(), "my message".to_string())), "{users:?}");
+    assert!(!users.iter().any(|u| u.1.contains("skill loaded")), "{users:?}");
 }

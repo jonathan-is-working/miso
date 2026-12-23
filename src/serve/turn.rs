@@ -441,6 +441,20 @@ impl Drop for RepoGuard<'_> {
     }
 }
 
+/// Messages the user sent that the agent stopped before taking in (it died, it ended first): said
+/// in the conversation with their text, so that they are never lost. After an interrupt the client
+/// holds them itself.
+fn report_unanswered(tr: &Mutex<Translator>, run: &exec::Running, send: &Out<'_>) {
+    let lost = run.unanswered();
+    if run.interrupt.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    for l in lost {
+        let text = super::input_text(&l.items);
+        send(lock(tr).say(&format!("✗ the agent stopped before it took in this message, send it again: {text}"), "commentary"));
+    }
+}
+
 pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &str, cwd: &Path, run: &Arc<exec::Running>, send: &Out<'_>) {
     let say = |text: &str| send(lock(tr).say(text, "commentary"));
     let finish = |status: &str, err: Option<&str>| send(lock(tr).finish(status, err));
@@ -535,6 +549,7 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
     if fusion_tier.is_some() {
         run.set_review(true);
     }
+    report_unanswered(tr, run, send);
     if let Some(t) = lock(&sh.threads).get_mut(id) {
         if let Some(s) = &main.session {
             t.sessions[kind as usize] = Some(s.clone());

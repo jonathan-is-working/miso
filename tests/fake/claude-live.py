@@ -111,6 +111,18 @@ elif "live:never" in prompt:
     assistant([{"type": "text", "text": "working"}])
     time.sleep(nap)
     result("working")
+elif "live:die" in prompt:
+    assistant([{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "sleep"}}])
+    q.get()  # the first steer: the agent dies before it takes it in
+    os._exit(1)
+elif "live:inject" in prompt:
+    assistant([{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "sleep"}}])
+    time.sleep(nap)
+    echo("<skill loaded by the agent itself>")  # a user message nobody sent
+    boundary()
+    msg = "done with: " + " | ".join(seen)
+    assistant([{"type": "text", "text": msg}])
+    result(msg)
 elif "live:sleep" in prompt:
     assistant([{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "sleep"}}])
     time.sleep(60)

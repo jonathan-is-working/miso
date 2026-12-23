@@ -33,11 +33,47 @@ fn handshake() -> Duration {
     ms.map_or(Duration::from_secs(20), Duration::from_millis)
 }
 /// How long a steer waits for the server's answer.
-const STEER_WAIT: Duration = Duration::from_secs(5);
+fn steer_wait() -> Duration {
+    let ms = std::env::var("MISO_STEER_WAIT_MS").ok().and_then(|v| v.parse().ok());
+    ms.map_or(Duration::from_secs(5), Duration::from_millis)
+}
 
-/// Whether the launch asks for the app-server.
+/// Whether the launch asks for the app-server and it can run it as strictly as `codex exec`: it
+/// takes `-c key=value` pairs only (any other argument, `--sandbox`, `--profile`, `--add-dir`,
+/// `--disable`..., has no equivalent there), and not a login by `CODEX_API_KEY` alone (`exec`
+/// enables it, the app-server does not).
 pub fn wanted(l: &Launch) -> bool {
-    l.profile.agent == AgentKind::Codex && l.profile.extra_args.iter().any(|a| a == APP_FLAG)
+    l.profile.agent == AgentKind::Codex
+        && l.profile.extra_args.iter().any(|a| a == APP_FLAG)
+        && only_config_args(&l.profile.extra_args)
+        && !api_key_only()
+}
+
+/// Every argument but the app-server flag is a `-c`/`--config` pair.
+fn only_config_args(extra: &[String]) -> bool {
+    let mut it = extra.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            APP_FLAG => {}
+            "-c" | "--config" => {
+                if it.next().is_none() {
+                    return false;
+                }
+            }
+            a if a.starts_with("--config=") => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// The only credential is the `CODEX_API_KEY` variable (no saved login in the codex home).
+fn api_key_only() -> bool {
+    key_without_login(std::env::var_os("CODEX_API_KEY").is_some_and(|v| !v.is_empty()), &crate::quotas::codex_home())
+}
+
+fn key_without_login(key: bool, home: &std::path::Path) -> bool {
+    key && !home.join("auth.json").exists()
 }
 
 /// What the app-server needs to run one turn.
@@ -52,8 +88,25 @@ pub struct Params<'a> {
     pub extra_args: &'a [String],
 }
 
-/// Sends a message to the running turn (`turn/steer`) and waits for the server to accept it.
-pub type SteerFn = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+/// Why a message did not reach the turn for sure.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SteerErr {
+    /// The server refused it (or is gone): nothing was delivered.
+    Refused(String),
+    /// Sent, no answer yet: it may still be taken in (its echo tells).
+    Unknown,
+}
+
+/// Why the app-server did not run the turn.
+#[derive(Debug)]
+pub enum StartErr {
+    /// The turn was interrupted while the server started: nothing must run.
+    Interrupted,
+    Failed(String),
+}
+
+/// Sends a message to the running turn (`turn/steer`) and waits for the server's answer.
+pub type SteerFn = Arc<dyn Fn(&str) -> Result<(), SteerErr> + Send + Sync>;
 
 /// `-c key=value` pairs of the arguments.
 pub fn config_pairs(extra: &[String]) -> Vec<String> {
@@ -71,9 +124,9 @@ pub fn config_pairs(extra: &[String]) -> Vec<String> {
     out
 }
 
-/// The value of `key` in the `-c` pairs, unquoted.
+/// The value of `key` in the `-c` pairs, unquoted: the last one wins, as in codex.
 fn pair<'a>(pairs: &'a [String], key: &str) -> Option<&'a str> {
-    pairs.iter().find_map(|p| p.strip_prefix(key)?.strip_prefix('=')).map(|v| v.trim_matches('"'))
+    pairs.iter().rev().find_map(|p| p.strip_prefix(key)?.strip_prefix('=')).map(|v| v.trim_matches('"'))
 }
 
 /// The server's shared state: what the steer needs, and who waits for an answer.
@@ -105,17 +158,22 @@ impl Link {
         Some(lock(&self.ids).clone()).filter(|(t, u)| !t.is_empty() && !u.is_empty())
     }
 
-    fn steer(&self, text: &str) -> Result<(), String> {
-        let (thread, turn) = self.ids().ok_or("the turn has not started")?;
+    fn steer(&self, text: &str) -> Result<(), SteerErr> {
+        let (thread, turn) = self.ids().ok_or_else(|| SteerErr::Refused("the turn has not started".into()))?;
         if lock(&self.stdin).is_none() {
-            return Err("the turn is ending".into());
+            return Err(SteerErr::Refused("the turn is ending".into()));
         }
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = channel();
         lock(&self.waiters).insert(id, tx);
         self.write(&json!({"jsonrpc": "2.0", "id": id, "method": "turn/steer", "params": {
             "threadId": thread, "expectedTurnId": turn, "input": [{"type": "text", "text": text, "text_elements": []}]}}));
-        let r = rx.recv_timeout(STEER_WAIT).unwrap_or_else(|_| Err("no answer from codex".into()));
+        let r = match rx.recv_timeout(steer_wait()) {
+            Ok(r) => r.map_err(SteerErr::Refused),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(SteerErr::Unknown),
+            // the server ended: the waiters were released
+            Err(_) => Err(SteerErr::Refused("codex app-server stopped".into())),
+        };
         lock(&self.waiters).remove(&id);
         r
     }
@@ -124,31 +182,36 @@ impl Link {
 /// Starts `codex app-server`, runs the handshake and begins the turn. `out` receives the driver's
 /// lines. An error (the server did not start, did not answer, refused the thread) means nothing was
 /// sent to the model: the caller can run `codex exec` instead. The child's stderr is left to the caller.
-pub fn start(p: Params, out: Box<dyn Fn(String) + Send>) -> Result<(Child, SteerFn), String> {
-    let mut pairs = config_pairs(p.extra_args);
-    if let Some(e) = p.effort {
-        pairs.push(format!("model_reasoning_effort=\"{e}\""));
-    }
+pub fn start(
+    p: Params,
+    out: Box<dyn Fn(String) + Send>,
+    interrupted: &std::sync::atomic::AtomicBool,
+    registered: &dyn Fn(i32, bool),
+) -> Result<(Child, SteerFn), StartErr> {
+    // like `codex exec`: the effort first, so that a pair of the arguments overrides it
+    let mut pairs: Vec<String> = p.effort.map(|e| format!("model_reasoning_effort=\"{e}\"")).into_iter().collect();
+    pairs.extend(config_pairs(p.extra_args));
     let mut cmd = Command::new(p.exe);
     cmd.arg("app-server");
     for c in &pairs {
         cmd.args(["-c", c]);
     }
     cmd.current_dir(p.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
-    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let mut child = cmd.spawn().map_err(|e| StartErr::Failed(e.to_string()))?;
+    // known from now on: an interrupt reaches the server while it starts
+    registered(child.id() as i32, true);
     let link = Arc::new(Link {
         stdin: Mutex::new(child.stdin.take()),
         ids: Mutex::new((String::new(), String::new())),
         next: AtomicU64::new(100),
         waiters: Mutex::new(HashMap::new()),
     });
-    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let stdout = child.stdout.take().ok_or_else(|| StartErr::Failed("no stdout".into()))?;
     let (ready_tx, ready_rx) = channel::<Result<(), String>>();
     // the sandbox and approvals of the arguments; `codex exec` never asks, so neither does this
     let setup = Setup {
-        cwd: p.cwd.display().to_string(),
         sandbox: pair(&pairs, "sandbox_mode").map(String::from),
-        approval: pair(&pairs, "approval_policy").unwrap_or("never").to_string(),
+        approval: pair(&pairs, "approval_policy").map(String::from),
         prompt: p.prompt.to_string(),
         model: p.model.map(String::from),
         effort: p.effort.map(String::from),
@@ -156,29 +219,41 @@ pub fn start(p: Params, out: Box<dyn Fn(String) + Send>) -> Result<(Child, Steer
     };
     let l = link.clone();
     std::thread::spawn(move || drive(l, stdout, out, ready_tx, setup));
-    match ready_rx.recv_timeout(handshake()) {
-        Ok(Ok(())) => {
+    let deadline = std::time::Instant::now() + handshake();
+    let outcome = loop {
+        match ready_rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(r) => break Some(r),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break Some(Err("codex app-server stopped".into())),
+            Err(_) => {}
+        }
+        if interrupted.load(Ordering::SeqCst) || std::time::Instant::now() > deadline {
+            break None;
+        }
+    };
+    match outcome {
+        Some(Ok(())) => {
             let l = link.clone();
             Ok((child, Arc::new(move |t: &str| l.steer(t))))
         }
         other => {
+            let stopped = interrupted.load(Ordering::SeqCst);
             let why = match other {
-                Ok(Err(e)) => e,
+                Some(Err(e)) => e,
                 _ => format!("no answer from codex app-server within {} ms", handshake().as_millis()),
             };
             // SAFETY: kill(2) on the process group of the child we spawned.
             unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
             let _ = child.wait();
+            registered(child.id() as i32, false);
             link.close();
-            Err(why)
+            Err(if stopped { StartErr::Interrupted } else { StartErr::Failed(why) })
         }
     }
 }
 
 struct Setup {
-    cwd: String,
     sandbox: Option<String>,
-    approval: String,
+    approval: Option<String>,
     prompt: String,
     model: Option<String>,
     effort: Option<String>,
@@ -204,6 +279,8 @@ fn drive(link: Arc<Link>, stdout: std::process::ChildStdout, out: Box<dyn Fn(Str
                 if !finished {
                     fail("codex app-server stopped".into(), &mut ready);
                 }
+                // whoever waits for an answer is released (their senders drop)
+                lock(&link.waiters).clear();
                 break;
             }
             Ok(_) => {}
@@ -228,7 +305,12 @@ fn drive(link: Arc<Link>, stdout: std::process::ChildStdout, out: Box<dyn Fn(Str
             match id {
                 Some(0) => {
                     link.write(&json!({"jsonrpc": "2.0", "method": "initialized"}));
-                    let mut p = json!({"cwd": s.cwd, "approvalPolicy": s.approval});
+                    // no `cwd`: the server runs in the folder already, and an explicit one makes codex
+                    // trust it (written to the user's config) and load the project's own configuration
+                    let mut p = json!({});
+                    if let Some(a) = &s.approval {
+                        p["approvalPolicy"] = json!(a);
+                    }
                     if let Some(sb) = &s.sandbox {
                         p["sandbox"] = json!(sb);
                     }
@@ -291,8 +373,21 @@ fn drive(link: Arc<Link>, stdout: std::process::ChildStdout, out: Box<dyn Fn(Str
             link.write(&r);
             continue;
         }
+        // only the main thread's own notifications are the turn's: a subagent has threads of its own
+        let (main, turn) = {
+            let ids = lock(&link.ids);
+            (ids.0.clone(), ids.1.clone())
+        };
+        let p = &m["params"];
+        if p["threadId"].as_str().is_some_and(|t| !main.is_empty() && t != main) {
+            continue;
+        }
+        let other_turn = |id: &Value| id.as_str().is_some_and(|t| !turn.is_empty() && t != turn);
         match method {
             "thread/tokenUsage/updated" => {
+                if other_turn(&p["turnId"]) {
+                    continue;
+                }
                 let u = &m["params"]["tokenUsage"];
                 let pair = |x: &Value| (x["inputTokens"].as_u64().unwrap_or(0), x["outputTokens"].as_u64().unwrap_or(0));
                 let (total, last) = (pair(&u["total"]), pair(&u["last"]));
@@ -300,8 +395,11 @@ fn drive(link: Arc<Link>, stdout: std::process::ChildStdout, out: Box<dyn Fn(Str
                 usage_base.get_or_insert((total.0.saturating_sub(last.0), total.1.saturating_sub(last.1)));
                 usage_now = Some(total);
             }
-            "item/started" | "item/completed" | "error" => out(buf.trim_end().to_string()),
+            "item/started" | "item/completed" | "error" | "warning" => out(buf.trim_end().to_string()),
             "turn/completed" => {
+                if other_turn(&p["turn"]["id"]) {
+                    continue;
+                }
                 if let (Some(b), Some(n)) = (usage_base, usage_now) {
                     out(json!({"sr": "usage", "input": n.0.saturating_sub(b.0), "output": n.1.saturating_sub(b.1)}).to_string());
                 }
@@ -379,6 +477,7 @@ pub fn parse(v: &Value) -> Vec<Event> {
             Some("collabAgentToolCall") => collab(it, &mut ev),
             _ => {}
         },
+        "warning" => ev.push(Event::Warning(short(p["message"].as_str().unwrap_or("warning"), 200))),
         "error" => {
             if p["willRetry"] != true {
                 ev.push(Event::Warning(short(p["error"]["message"].as_str().unwrap_or("error"), 200)));
@@ -430,6 +529,33 @@ mod tests {
         assert_eq!(pair(&pairs, "sandbox_mode"), Some("workspace-write"));
         assert_eq!(pair(&pairs, "approval_policy"), Some("never"));
         assert_eq!(pair(&pairs, "model"), None);
+    }
+
+    #[test]
+    fn only_config_pairs_may_go_through_the_app_server() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(only_config_args(&a(&["-c", "x=1", "--config=y=2", APP_FLAG])));
+        for bad in [&["--sandbox", "read-only"][..], &["--profile", "p"], &["--add-dir", "/x"], &["--disable", "f"], &["-c"]] {
+            assert!(!only_config_args(&a(bad)), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_last_pair_wins_as_in_codex() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let pairs = config_pairs(&a(&["-c", "sandbox_mode=\"read-only\"", "-c", "sandbox_mode=\"workspace-write\""]));
+        assert_eq!(pair(&pairs, "sandbox_mode"), Some("workspace-write"));
+    }
+
+    #[test]
+    fn an_api_key_alone_is_a_job_for_exec() {
+        let dir = std::env::temp_dir().join(format!("miso-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(key_without_login(true, &dir));
+        assert!(!key_without_login(false, &dir));
+        std::fs::write(dir.join("auth.json"), "{}").unwrap();
+        assert!(!key_without_login(true, &dir));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
