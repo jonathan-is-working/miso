@@ -584,31 +584,42 @@ impl Drop for RawKeys {
     }
 }
 
-/// The log under a header kept on the first line (a scroll region) when it is a terminal.
+/// The log under a header kept on the first line (a scroll region) when it is a terminal. The
+/// region is lifted when this is dropped, so an error or a panic does not leave the shell with a
+/// one-line-shorter screen.
 struct Screen {
     tty: bool,
     st: Style,
     last_header: String,
+    out: std::cell::RefCell<Box<dyn Write>>,
+    closed: std::cell::Cell<bool>,
 }
 
 impl Screen {
     fn open(header: &str) -> Screen {
         let tty = std::io::stdout().is_terminal();
-        let s = Screen { tty, st: Style::detect(), last_header: header.into() };
+        Screen::with_writer(header, tty, Box::new(std::io::stdout()))
+    }
+
+    fn with_writer(header: &str, tty: bool, out: Box<dyn Write>) -> Screen {
+        let s = Screen { tty, st: Style::detect(), last_header: header.into(), out: out.into(), closed: false.into() };
         if tty {
             let (rows, _) = term_size();
-            print!("\x1b[2J\x1b[H{}\n\x1b[2;{rows}r\x1b[2;1H", s.st.bold(header));
+            s.write(&format!("\x1b[2J\x1b[H{}\n\x1b[2;{rows}r\x1b[2;1H", s.st.bold(header)));
         } else {
-            println!("{header}");
+            s.write(&format!("{header}\n"));
         }
-        let _ = std::io::stdout().flush();
         s
+    }
+
+    fn write(&self, text: &str) {
+        let mut o = self.out.borrow_mut();
+        let _ = o.write_all(text.as_bytes()).and_then(|_| o.flush());
     }
 
     fn header(&mut self, h: &str) {
         if self.tty && h != self.last_header {
-            print!("\x1b7\x1b[1;1H\x1b[2K{}\x1b8", self.st.bold(h));
-            let _ = std::io::stdout().flush();
+            self.write(&format!("\x1b7\x1b[1;1H\x1b[2K{}\x1b8", self.st.bold(h)));
         }
         self.last_header = h.into();
     }
@@ -622,16 +633,20 @@ impl Screen {
             Kind::Error => self.st.red(t),
             Kind::Note => self.st.yellow(t),
         };
-        println!("{line}");
-        let _ = std::io::stdout().flush();
+        self.write(&format!("{line}\n"));
     }
 
     fn close(&self) {
-        if self.tty {
+        if self.tty && !self.closed.replace(true) {
             let (rows, _) = term_size();
-            println!("\x1b[r\x1b[{rows};1H");
-            let _ = std::io::stdout().flush();
+            self.write(&format!("\x1b[r\x1b[{rows};1H\n"));
         }
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -730,6 +745,40 @@ pub fn run(args: Args, cwd: &Path, state: &Path) -> Result<ExitCode, String> {
 mod tests {
     use super::*;
     use crate::adapters::{antigravity::Antigravity, claude::Claude, codex::Codex, Adapter};
+
+    /// A writer a test can read after the screen that owns it is gone.
+    #[derive(Clone, Default)]
+    struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl Write for Sink {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_scroll_region_is_lifted_even_when_the_follower_panics() {
+        let sink = Sink::default();
+        let writer = sink.clone();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _screen = Screen::with_writer("agent", true, Box::new(writer));
+            panic!("boom");
+        }));
+        assert!(result.is_err());
+        let out = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        assert!(out.contains("r\x1b[2;1H"), "opened: {out:?}");
+        assert_eq!(out.matches("\x1b[r").count(), 1, "lifted once: {out:?}");
+        // closing by hand and then dropping lifts it once, not twice
+        let sink = Sink::default();
+        let screen = Screen::with_writer("agent", true, Box::new(sink.clone()));
+        screen.close();
+        drop(screen);
+        assert_eq!(String::from_utf8(sink.0.lock().unwrap().clone()).unwrap().matches("\x1b[r").count(), 1);
+    }
 
     fn row(id: &str, kind: &str, ended: Option<u64>) -> Row {
         Row {
