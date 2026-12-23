@@ -624,6 +624,19 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
             let _ = tx.send(translate::note("thread/name/updated", json!({"threadId": id, "threadName": name})));
             Ok(json!({}))
         }
+        "thread/settings/update" => {
+            // the model and level the client picked, kept for the next turn
+            let id = thread_id()?;
+            if let Some(t) = lock(&sh.threads).get_mut(&id) {
+                if let Some(m) = p["model"].as_str() {
+                    t.model = Some(m.to_string());
+                }
+                if let Some(e) = p["effort"].as_str() {
+                    t.effort = Some(e.to_string());
+                }
+            }
+            Ok(json!({}))
+        }
         "command/exec" => command_exec(sh, p),
         "turn/start" => start_turn(sh, tx, p),
         "turn/interrupt" => {
