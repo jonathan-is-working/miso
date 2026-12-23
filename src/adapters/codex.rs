@@ -107,10 +107,13 @@ impl Adapter for Codex {
                             .collect();
                         ev.push(Event::Tool(format!("files: {}", short(&files.join(", "), 160))));
                     }
-                    // an image the agent looked at (the client previews it)
-                    Some("image_view") | Some("view_image") => {
-                        if let Some(path) = it["path"].as_str() {
-                            ev.push(Event::Tool(format!("view_image {path}")));
+                    // `codex exec --json` reports an image the agent looked at (and every other tool
+                    // without a richer item) as `{"type":"tool_call","tool":"view_image"}`: the
+                    // exec event types (exec/src/exec_events.rs) carry no path, so there is
+                    // nothing to preview. `exec` is the shell, reported by its command item.
+                    Some("tool_call") => {
+                        if let Some(tool) = it["tool"].as_str().filter(|t| *t != "exec") {
+                            ev.push(Event::Tool(tool.into()));
                         }
                     }
                     Some("collab_tool_call") => collab(it, &mut ev),
@@ -219,8 +222,11 @@ mod tests {
         // no status in the item: as before
         let bare = r#"{"type":"item.completed","item":{"id":"i","type":"file_change","changes":[{"path":"a.txt","kind":"add"}]}}"#;
         assert_eq!(a.parse_line(bare), vec![Event::Tool("files: a.txt (add)".into())]);
-        let img = r#"{"type":"item.completed","item":{"type":"image_view","id":"i","path":"/p/a b.png"}}"#;
-        assert_eq!(a.parse_line(img), vec![Event::Tool("view_image /p/a b.png".into())]);
+        // the real shape of a viewed image (exec_events.rs `ThreadItemDetails::ToolCall`): no path
+        let img = r#"{"type":"item.completed","item":{"id":"item_4","type":"tool_call","tool":"view_image"}}"#;
+        assert_eq!(a.parse_line(img), vec![Event::Tool("view_image".into())]);
+        let shell = r#"{"type":"item.completed","item":{"id":"item_0","type":"tool_call","tool":"exec"}}"#;
+        assert!(a.parse_line(shell).is_empty(), "the shell has its own command item");
     }
 
     #[test]
