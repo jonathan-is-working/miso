@@ -1,7 +1,7 @@
 From e408532f0ad664d663abbc0648643b6fc2454fd4 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:24:20 +0100
-Subject: [PATCH] feat(tui): add Miso branding and a family model picker
+Subject: [PATCH 1/2] feat(tui): add Miso branding and a family model picker
 
 ---
  NOTICE                                      |   2 +
@@ -316,6 +316,412 @@ index bcda59d..3cea20a 100644
  
  /// The result marker inherits the row fill, including the reverse-video selection fallback.
  pub(crate) fn task_marker(unread: bool, row: Style) -> ratatui::text::Span<'static> {
+-- 
+2.56.1
+
+
+From 348596f724ed00129dc7a098b1e96aa9d4211a32 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 09:51:25 +0100
+Subject: [PATCH 2/2] feat(tui): add /usage listing the quota left on every
+ provider
+
+---
+ codex-rs/tui/src/app/event_dispatch.rs        |   3 +
+ codex-rs/tui/src/app_event.rs                 |   3 +
+ .../tui/src/bottom_pane/slash_commands.rs     |   8 +-
+ codex-rs/tui/src/chatwidget/slash_dispatch.rs |   8 +-
+ .../src/chatwidget/tests/slash_commands.rs    |  37 +--
+ codex-rs/tui/src/lib.rs                       |   1 +
+ codex-rs/tui/src/miso_usage.rs                | 217 ++++++++++++++++++
+ codex-rs/tui/src/slash_command.rs             |   2 +-
+ 8 files changed, 241 insertions(+), 38 deletions(-)
+ create mode 100644 codex-rs/tui/src/miso_usage.rs
+
+diff --git a/codex-rs/tui/src/app/event_dispatch.rs b/codex-rs/tui/src/app/event_dispatch.rs
+index 017b93d..47c877f 100644
+--- a/codex-rs/tui/src/app/event_dispatch.rs
++++ b/codex-rs/tui/src/app/event_dispatch.rs
+@@ -2584,6 +2584,9 @@ impl App {
+                 self.overlay = Some(Overlay::Analytics(view));
+                 tui.frame_requester().schedule_frame();
+             }
++            AppEvent::MisoUsage => {
++                crate::miso_usage::spawn(app_server.request_handle(), self.app_event_tx.clone());
++            }
+             AppEvent::OpenRateLimitResetCredits => {
+                 let request_id = self.chat_widget.show_rate_limit_reset_loading_popup();
+                 self.refresh_rate_limits(
+diff --git a/codex-rs/tui/src/app_event.rs b/codex-rs/tui/src/app_event.rs
+index b1ecd20..0c329fc 100644
+--- a/codex-rs/tui/src/app_event.rs
++++ b/codex-rs/tui/src/app_event.rs
+@@ -1058,6 +1058,9 @@ pub(crate) enum AppEvent {
+         view: Option<crate::analytics::TokenActivityView>,
+     },
+ 
++    /// Miso: `/usage` shows the quota left on every provider.
++    MisoUsage,
++
+     /// Open the reset-credit flow selected from the `/usage` menu.
+     OpenRateLimitResetCredits,
+ 
+diff --git a/codex-rs/tui/src/bottom_pane/slash_commands.rs b/codex-rs/tui/src/bottom_pane/slash_commands.rs
+index 4f32b7a..12173d1 100644
+--- a/codex-rs/tui/src/bottom_pane/slash_commands.rs
++++ b/codex-rs/tui/src/bottom_pane/slash_commands.rs
+@@ -86,7 +86,6 @@ pub(crate) fn builtins_for_input(flags: BuiltinCommandFlags) -> Vec<(&'static st
+         .filter(|(_, cmd)| flags.collaboration_modes_enabled || *cmd != SlashCommand::Plan)
+         .filter(|(_, cmd)| flags.connectors_enabled || *cmd != SlashCommand::Apps)
+         .filter(|(_, cmd)| flags.plugins_command_enabled || *cmd != SlashCommand::Plugins)
+-        .filter(|(_, cmd)| flags.token_activity_command_enabled || *cmd != SlashCommand::Usage)
+         .filter(|(_, cmd)| {
+             flags.goal_command_enabled
+                 || flags.persistent_command_description.is_some()
+@@ -377,14 +376,13 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn usage_command_is_hidden_from_input_when_account_token_activity_is_disabled() {
++    fn usage_command_is_listed_for_miso_without_a_chatgpt_account() {
+         let mut flags = all_enabled_flags();
+         flags.token_activity_command_enabled = false;
+-        assert_eq!(
++        assert!(
+             builtins_for_input(flags)
+                 .into_iter()
+-                .find(|(_, command)| *command == SlashCommand::Usage),
+-            None
++                .any(|(_, command)| command == SlashCommand::Usage)
+         );
+     }
+ 
+diff --git a/codex-rs/tui/src/chatwidget/slash_dispatch.rs b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
+index 1071feb..d9aae45 100644
+--- a/codex-rs/tui/src/chatwidget/slash_dispatch.rs
++++ b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
+@@ -636,7 +636,10 @@ impl ChatWidget {
+                 );
+             }
+             SlashCommand::Usage => {
+-                if self.ensure_usage_command_available() {
++                if !self.has_codex_backend_auth {
++                    // Miso: no ChatGPT account, the server lists the quota of every provider
++                    self.app_event_tx.send(AppEvent::MisoUsage);
++                } else if self.ensure_usage_command_available() {
+                     self.open_usage_menu();
+                 }
+             }
+@@ -922,6 +925,9 @@ impl ChatWidget {
+             SlashCommand::Pwd => {
+                 self.add_error_message("Usage: /pwd".to_string());
+             }
++            SlashCommand::Usage if !self.has_codex_backend_auth => {
++                self.app_event_tx.send(AppEvent::MisoUsage);
++            }
+             SlashCommand::Usage => {
+                 if self.ensure_usage_command_available() {
+                     match crate::analytics::TokenActivityView::parse(trimmed) {
+diff --git a/codex-rs/tui/src/chatwidget/tests/slash_commands.rs b/codex-rs/tui/src/chatwidget/tests/slash_commands.rs
+index 0656ad4..25026a8 100644
+--- a/codex-rs/tui/src/chatwidget/tests/slash_commands.rs
++++ b/codex-rs/tui/src/chatwidget/tests/slash_commands.rs
+@@ -1809,41 +1809,16 @@ async fn usage_error_slash_command_is_available_from_local_recall() {
+ }
+ 
+ #[tokio::test]
+-async fn signed_out_usage_command_reports_chatgpt_login_requirement() {
++async fn signed_out_usage_command_asks_the_server_for_every_provider() {
+     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+ 
+     submit_composer_text(&mut chat, "/usage");
+ 
+-    let cells = drain_insert_history(&mut rx);
+-    let rendered = cells
+-        .iter()
+-        .map(|cell| lines_to_single_string(cell))
+-        .collect::<Vec<_>>()
+-        .join("\n");
+-    assert_chatwidget_snapshot!(
+-        "signed_out_usage_command_reports_chatgpt_login_requirement",
+-        rendered
+-    );
+-    assert_eq!(recall_latest_after_clearing(&mut chat), "/usage");
+-}
+-
+-#[tokio::test]
+-async fn signed_out_usage_command_with_args_reports_chatgpt_login_requirement() {
+-    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+-
+-    submit_composer_text(&mut chat, "/usage weekly");
+-
+-    let cells = drain_insert_history(&mut rx);
+-    let rendered = cells
+-        .iter()
+-        .map(|cell| lines_to_single_string(cell))
+-        .collect::<Vec<_>>()
+-        .join("\n");
+-    assert!(
+-        rendered.contains("Sign in with ChatGPT to use /usage."),
+-        "expected ChatGPT login requirement, got: {rendered:?}"
+-    );
+-    assert_eq!(recall_latest_after_clearing(&mut chat), "/usage weekly");
++    let mut asked = false;
++    while let Ok(event) = rx.try_recv() {
++        asked |= matches!(event, AppEvent::MisoUsage);
++    }
++    assert!(asked);
+ }
+ 
+ #[tokio::test]
+diff --git a/codex-rs/tui/src/lib.rs b/codex-rs/tui/src/lib.rs
+index 65d7fec..2810b30 100644
+--- a/codex-rs/tui/src/lib.rs
++++ b/codex-rs/tui/src/lib.rs
+@@ -196,6 +196,7 @@ mod markdown_render;
+ mod markdown_stream;
+ mod markdown_text_merge;
+ mod mention_codec;
++mod miso_usage;
+ mod model_catalog;
+ mod model_migration;
+ mod motion;
+diff --git a/codex-rs/tui/src/miso_usage.rs b/codex-rs/tui/src/miso_usage.rs
+new file mode 100644
+index 0000000..b58e04e
+--- /dev/null
++++ b/codex-rs/tui/src/miso_usage.rs
+@@ -0,0 +1,217 @@
++//! Miso: `/usage` shows the quota left on every provider.
++//!
++//! Miso's server answers `account/rateLimits/read` with `threadId = "miso:usage"` by one bucket
++//! per provider (and quota scope) instead of the current agent's snapshot. `limitName` is the
++//! title, an optional second line a note (an error, a missing reading).
++
++use crate::app_event::AppEvent;
++use crate::app_event_sender::AppEventSender;
++use crate::history_cell::PlainHistoryCell;
++use codex_app_server_client::AppServerRequestHandle;
++use codex_app_server_protocol::ClientRequest;
++use codex_app_server_protocol::GetAccountRateLimitsParams;
++use codex_app_server_protocol::GetAccountRateLimitsResponse;
++use codex_app_server_protocol::RateLimitSnapshot;
++use codex_app_server_protocol::RateLimitWindow;
++use codex_app_server_protocol::RequestId;
++use ratatui::style::Stylize;
++use ratatui::text::Line;
++use ratatui::text::Span;
++
++const MARKER: &str = "miso:usage";
++const BAR_WIDTH: usize = 10;
++
++/// Asks the server for every provider's quota and inserts the answer as a history cell.
++pub(crate) fn spawn(handle: AppServerRequestHandle, tx: AppEventSender) {
++    tokio::spawn(async move {
++        let request = ClientRequest::GetAccountRateLimits {
++            request_id: RequestId::String(format!("miso-usage-{}", uuid::Uuid::new_v4())),
++            params: Some(GetAccountRateLimitsParams {
++                thread_id: Some(MARKER.to_string()),
++                ..Default::default()
++            }),
++        };
++        let lines = match handle
++            .request_typed::<GetAccountRateLimitsResponse>(request)
++            .await
++        {
++            Ok(response) => {
++                let mut snaps: Vec<RateLimitSnapshot> = response
++                    .rate_limits_by_limit_id
++                    .map(|m| m.into_values().collect())
++                    .unwrap_or_default();
++                if snaps.is_empty() {
++                    snaps.push(response.rate_limits);
++                }
++                usage_lines(snaps, now_secs())
++            }
++            Err(err) => vec![Line::from(format!("■ /usage failed: {err}")).red()],
++        };
++        tx.send(AppEvent::InsertHistoryCell(Box::new(
++            PlainHistoryCell::new(lines),
++        )));
++    });
++}
++
++fn now_secs() -> i64 {
++    std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map_or(0, |d| d.as_secs() as i64)
++}
++
++fn order(snap: &RateLimitSnapshot) -> (usize, String) {
++    let id = snap.limit_id.clone().unwrap_or_default();
++    let rank = ["claude", "codex", "antigravity"]
++        .iter()
++        .position(|p| id.starts_with(p))
++        .unwrap_or(9);
++    (rank, id)
++}
++
++fn window_label(mins: Option<i64>) -> String {
++    match mins {
++        Some(300) => "5h".to_string(),
++        Some(1440) => "day".to_string(),
++        Some(10080) => "week".to_string(),
++        Some(m) if m % 1440 == 0 => format!("{}d", m / 1440),
++        Some(m) if m % 60 == 0 => format!("{}h", m / 60),
++        Some(m) => format!("{m}min"),
++        None => "limit".to_string(),
++    }
++}
++
++fn countdown(secs: i64) -> String {
++    match secs {
++        s if s < 3600 => format!("{} min", (s / 60).max(1)),
++        s if s < 86400 => format!("{} h {} min", s / 3600, s % 3600 / 60),
++        s => format!("{} d {} h", s / 86400, s % 86400 / 3600),
++    }
++}
++
++fn bar(left: i32) -> String {
++    let filled = ((left.clamp(0, 100) as usize) * BAR_WIDTH + 50) / 100;
++    format!("{}{}", "█".repeat(filled), "░".repeat(BAR_WIDTH - filled))
++}
++
++fn window_line(w: &RateLimitWindow, now: i64) -> Line<'static> {
++    let left = (100 - w.used_percent).clamp(0, 100);
++    let tone = if left >= 30 {
++        crate::style::StatusTone::Success
++    } else if left >= 10 {
++        crate::style::StatusTone::Attention
++    } else {
++        crate::style::StatusTone::Failure
++    };
++    let mut spans: Vec<Span<'static>> = vec![
++        "    ".into(),
++        format!("{:<6}", window_label(w.window_duration_mins)).into(),
++        Span::styled(bar(left), crate::style::status_style(tone)),
++        format!(" {left:>3}% left").into(),
++    ];
++    if let Some(secs) = w.resets_at.map(|t| t - now).filter(|s| *s > 0) {
++        spans.push(format!("  resets in {}", countdown(secs)).dim());
++    }
++    Line::from(spans)
++}
++
++/// The text of `/usage`: a title, then each provider with its windows.
++pub(crate) fn usage_lines(mut snaps: Vec<RateLimitSnapshot>, now: i64) -> Vec<Line<'static>> {
++    snaps.sort_by_key(order);
++    let mut lines: Vec<Line<'static>> = vec![Line::from(vec!["• ".dim(), "Quota left".bold()])];
++    for snap in snaps {
++        let name = snap.limit_name.clone().unwrap_or_default();
++        let (title, note) = name.split_once('\n').unwrap_or((name.as_str(), ""));
++        lines.push(Line::from(vec!["  ".into(), title.to_string().bold()]));
++        for w in [&snap.primary, &snap.secondary].into_iter().flatten() {
++            lines.push(window_line(w, now));
++        }
++        if let Some(balance) = snap.credits.as_ref().and_then(|c| c.balance.as_ref()) {
++            lines.push(Line::from(vec![
++                "    ".into(),
++                format!("credits {balance}").into(),
++            ]));
++        }
++        if !note.is_empty() {
++            lines.push(Line::from(vec!["    ".into(), note.to_string().dim()]));
++        }
++    }
++    lines
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use pretty_assertions::assert_eq;
++
++    fn win(used: i32, mins: i64, resets: Option<i64>) -> RateLimitWindow {
++        RateLimitWindow {
++            used_percent: used,
++            window_duration_mins: Some(mins),
++            resets_at: resets,
++        }
++    }
++
++    fn snap(
++        id: &str,
++        name: &str,
++        primary: Option<RateLimitWindow>,
++        secondary: Option<RateLimitWindow>,
++    ) -> RateLimitSnapshot {
++        RateLimitSnapshot {
++            limit_id: Some(id.into()),
++            limit_name: Some(name.into()),
++            normal_model_slug: None,
++            primary,
++            secondary,
++            credits: None,
++            individual_limit: None,
++            spend_control_reached: None,
++            plan_type: None,
++            rate_limit_reached_type: None,
++        }
++    }
++
++    fn text(lines: &[Line<'static>]) -> Vec<String> {
++        lines
++            .iter()
++            .map(|l| {
++                l.spans
++                    .iter()
++                    .map(|s| s.content.as_ref())
++                    .collect::<String>()
++            })
++            .collect()
++    }
++
++    #[test]
++    fn providers_are_listed_in_order_with_bars_resets_and_notes() {
++        let snaps = vec![
++            snap("antigravity:", "Agy\nexit 1", None, None),
++            snap(
++                "claude:",
++                "Claude",
++                Some(win(48, 300, Some(1_000 + 3 * 3600 + 120))),
++                Some(win(93, 10080, None)),
++            ),
++        ];
++        assert_eq!(
++            text(&usage_lines(snaps, 1_000)),
++            vec![
++                "• Quota left",
++                "  Claude",
++                "    5h    █████░░░░░  52% left  resets in 3 h 2 min",
++                "    week  █░░░░░░░░░   7% left",
++                "  Agy",
++                "    exit 1",
++            ]
++        );
++    }
++
++    #[test]
++    fn bars_round_and_clamp() {
++        assert_eq!(bar(100), "██████████");
++        assert_eq!(bar(0), "░░░░░░░░░░");
++        assert_eq!(bar(-5), "░░░░░░░░░░");
++        assert_eq!(bar(54), "█████░░░░░");
++    }
++}
+diff --git a/codex-rs/tui/src/slash_command.rs b/codex-rs/tui/src/slash_command.rs
+index 5abfb9a..1bc087e 100644
+--- a/codex-rs/tui/src/slash_command.rs
++++ b/codex-rs/tui/src/slash_command.rs
+@@ -127,7 +127,7 @@ impl SlashCommand {
+             SlashCommand::Status => "show current session configuration and token usage",
+             SlashCommand::Cd => "change the current working directory",
+             SlashCommand::Pwd => "show the current working directory",
+-            SlashCommand::Usage => "view account usage or use a usage limit reset",
++            SlashCommand::Usage => "show the quota left on Claude, Codex and Agy",
+             SlashCommand::DebugConfig => "show config layers and requirement sources for debugging",
+             SlashCommand::Title => "configure which items appear in the terminal title",
+             SlashCommand::Statusline => "configure which items appear in the status line",
 -- 
 2.56.1
 
