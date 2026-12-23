@@ -30,6 +30,8 @@ pub struct PdfDoc {
     cache: PathBuf,
     pages: u32,
     page: u32,
+    /// The text of every page, read on the first search.
+    texts: Option<Vec<String>>,
 }
 
 pub enum Content {
@@ -69,7 +71,7 @@ pub fn load(path: &Path, at: Option<usize>, tools: &Tools, cache_root: &Path, wi
             let pages = pdf::page_count(tools, path)?;
             let cache = cache_root.join(pdf::cache_key(path)?);
             let page = at.map(|p| p as u32).unwrap_or(1).clamp(1, pages.max(1));
-            let mut d = PdfDoc { path: path.to_path_buf(), cache, pages, page };
+            let mut d = PdfDoc { path: path.to_path_buf(), cache, pages, page, texts: None };
             let (png, size) = pdf_page(tools, &mut d, page)?;
             Content::Image(ImageView { png, size, pdf: Some(d), note: String::new() })
         }
@@ -320,7 +322,43 @@ impl App {
         }
     }
 
+    /// The pages of the PDF whose text has the query (reads the text of each page once).
+    fn pdf_matches(&mut self) -> Result<Vec<u32>, String> {
+        let Content::Image(ImageView { pdf: Some(d), .. }) = &mut self.content else { return Ok(vec![]) };
+        if d.texts.is_none() {
+            let texts = (1..=d.pages).map(|p| pdf::page_text(&self.tools, &d.path, p)).collect::<Result<Vec<_>, _>>()?;
+            d.texts = Some(texts);
+        }
+        let q = self.query.to_lowercase();
+        let texts = d.texts.as_deref().unwrap_or(&[]);
+        Ok(if q.is_empty() { vec![] } else { (1..=d.pages).filter(|&p| texts[p as usize - 1].to_lowercase().contains(&q)).collect() })
+    }
+
+    /// `/` then `n` / `N` on a PDF: from page to page with a match.
+    fn jump_to_pdf_match(&mut self, forward: bool, include_here: bool) {
+        let here = self.page().map_or(1, |p| p.0);
+        let m = match self.pdf_matches() {
+            Ok(m) => m,
+            Err(e) => return self.msg = e,
+        };
+        if m.is_empty() {
+            return self.msg = format!("no match for \"{}\"", self.query);
+        }
+        let target = if forward {
+            m.iter().find(|&&p| p > here || include_here && p == here).or(m.first())
+        } else {
+            m.iter().rev().find(|&&p| p < here).or(m.last())
+        };
+        if let Some(&p) = target {
+            self.set_page(p as i64, false);
+            self.msg = format!("match {}/{} · page {p}", m.iter().position(|&x| x == p).unwrap_or(0) + 1, m.len());
+        }
+    }
+
     fn jump_to_match(&mut self, forward: bool) {
+        if self.page().is_some() {
+            return self.jump_to_pdf_match(forward, false);
+        }
         let m = self.matches();
         if m.is_empty() {
             self.msg = format!("no match for \"{}\"", self.query);
@@ -339,7 +377,11 @@ impl App {
         match self.input {
             Input::Search => {
                 self.query = text;
-                if !self.query.is_empty() {
+                if self.page().is_some() {
+                    if !self.query.is_empty() {
+                        self.jump_to_pdf_match(true, true);
+                    }
+                } else if !self.query.is_empty() {
                     let m = self.matches();
                     match m.iter().find(|&&i| i >= self.top).or(m.first()) {
                         Some(&i) => {
@@ -384,7 +426,7 @@ impl App {
             return Flow::Continue;
         }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        let is_text = matches!(self.content, Content::Lines { .. } | Content::Table(_));
+        let is_text = matches!(self.content, Content::Lines { .. } | Content::Table(_)) || self.page().is_some();
         let last = self.len().max(1);
         self.msg.clear();
         match k.code {
@@ -736,13 +778,15 @@ mod tests {
         let tools = Tools {
             pdfinfo: fake("pdfinfo", "echo 'Pages: 3'"),
             pdftoppm: fake("pdftoppm", &format!("for last; do :; done\nprintf '{png}' > \"$last.png\"")),
+            // the text of page N is "page N" plus a marker on the pages 2 and 3
+            pdftotext: fake("pdftotext", "p=$2\necho \"page $p\"\n[ \"$p\" -ge 2 ] && echo needle\nexit 0"),
             ..Tools::default()
         };
         let pdf = d.join("d.pdf");
         std::fs::write(&pdf, "%PDF").unwrap();
         let l = load(&pdf, None, &tools, &d.join("cache"), 40).unwrap();
-        let mut a = App::new(pdf, l, tools, d.join("cache"), (40, 8));
-        let mut t = Terminal::new(TestBackend::new(40, 8)).unwrap();
+        let mut a = App::new(pdf, l, tools, d.join("cache"), (70, 8));
+        let mut t = Terminal::new(TestBackend::new(70, 8)).unwrap();
         t.draw(|f| a.draw(f)).unwrap();
         assert!(screen(&t).contains("page 1/3"), "{}", screen(&t));
         let seq = a.after_draw();
@@ -763,6 +807,21 @@ mod tests {
         assert!(screen(&t).contains("page 1/3"));
         assert!(a.after_draw().contains("_Ga=d"), "moving replaces the image");
         assert!(a.cleanup().contains("a=d"));
+        // search: the pages with a match, n / N from page to page
+        for c in "/needle\n".chars() {
+            a.key(key(if c == '\n' { KeyCode::Enter } else { KeyCode::Char(c) }));
+        }
+        t.draw(|f| a.draw(f)).unwrap();
+        assert!(screen(&t).contains("match 1/2 · page 2"), "{}", screen(&t));
+        a.key(key(KeyCode::Char('n')));
+        t.draw(|f| a.draw(f)).unwrap();
+        assert!(screen(&t).contains("match 2/2 · page 3"), "{}", screen(&t));
+        a.key(key(KeyCode::Char('n')));
+        t.draw(|f| a.draw(f)).unwrap();
+        assert!(screen(&t).contains("match 1/2 · page 2"), "wraps: {}", screen(&t));
+        a.key(key(KeyCode::Char('N')));
+        t.draw(|f| a.draw(f)).unwrap();
+        assert!(screen(&t).contains("match 2/2 · page 3"), "{}", screen(&t));
     }
 
     #[test]

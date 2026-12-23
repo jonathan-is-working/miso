@@ -11,11 +11,12 @@ pub struct Tools {
     pub pdftoppm: OsString,
     pub pdfinfo: OsString,
     pub magick: OsString,
+    pub pdftotext: OsString,
 }
 
 impl Default for Tools {
     fn default() -> Self {
-        Tools { pdftoppm: "pdftoppm".into(), pdfinfo: "pdfinfo".into(), magick: "magick".into() }
+        Tools { pdftoppm: "pdftoppm".into(), pdfinfo: "pdfinfo".into(), magick: "magick".into(), pdftotext: "pdftotext".into() }
     }
 }
 
@@ -76,6 +77,20 @@ pub fn page_count(tools: &Tools, pdf: &Path) -> Result<u32, String> {
         .lines()
         .find_map(|l| l.strip_prefix("Pages:").and_then(|n| n.trim().parse().ok()))
         .ok_or_else(|| format!("cannot read the page count of {}", pdf.display()))
+}
+
+/// The text of one page, layout kept (`pdftotext -f N -l N -layout`).
+pub fn page_text(tools: &Tools, pdf: &Path, page: u32) -> Result<String, String> {
+    let out = Command::new(&tools.pdftotext)
+        .args(["-f", &page.to_string(), "-l", &page.to_string(), "-layout"])
+        .arg(pdf)
+        .arg("-")
+        .output()
+        .map_err(|e| format!("pdftotext: {e} (install poppler)"))?;
+    if !out.status.success() {
+        return Err(format!("pdftotext failed on page {page}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Render one page into `out` unless a file newer than the PDF is already there.
@@ -192,6 +207,7 @@ mod tests {
             pdfinfo: fake(&d, "pdfinfo", "echo 'Pages:          3'"),
             pdftoppm: fake(&d, "pdftoppm", &format!("echo \"$@\" >> {}\nfor last; do :; done\nprintf png > \"$last.png\"", log.display())),
             magick: "magick".into(),
+            ..Tools::default()
         };
         let pdf = d.join("doc.pdf");
         std::fs::write(&pdf, "%PDF").unwrap();
@@ -206,6 +222,14 @@ mod tests {
         export_pages(&tools, &pdf, &out, Some(2), None, Some(640)).unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2, "second export hits the cache");
         assert!(export_pages(&tools, &pdf, &out, Some(5), None, None).is_err());
+    }
+
+    #[test]
+    fn page_text_asks_pdftotext_for_that_page_only() {
+        let d = tmp("pagetext");
+        let tools = Tools { pdftotext: fake(&d, "pdftotext", "echo \"$@\""), ..Tools::default() };
+        let t = page_text(&tools, Path::new("/x/a.pdf"), 7).unwrap();
+        assert_eq!(t.trim(), "-f 7 -l 7 -layout /x/a.pdf -");
     }
 
     #[test]
