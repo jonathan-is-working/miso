@@ -1,0 +1,220 @@
+//! PDF pages and image conversion through `pdftoppm` / `pdfinfo` / `magick`, cached by file.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::UNIX_EPOCH;
+
+/// External programs, replaceable in tests.
+#[derive(Clone)]
+pub struct Tools {
+    pub pdftoppm: OsString,
+    pub pdfinfo: OsString,
+    pub magick: OsString,
+}
+
+impl Default for Tools {
+    fn default() -> Self {
+        Tools { pdftoppm: "pdftoppm".into(), pdfinfo: "pdfinfo".into(), magick: "magick".into() }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scale {
+    Dpi(u32),
+    /// Output width in pixels, height keeps the ratio.
+    Width(u32),
+}
+
+impl Scale {
+    fn tag(self) -> String {
+        match self {
+            Scale::Dpi(d) => format!("r{d}"),
+            Scale::Width(w) => format!("w{w}"),
+        }
+    }
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3))
+}
+
+/// Stable key of a file: its absolute path, modification time and size.
+pub fn cache_key(path: &Path) -> Result<String, String> {
+    let abs = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let md = std::fs::metadata(&abs).map_err(|e| format!("{}: {e}", abs.display()))?;
+    let mtime = md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+    Ok(key_of(&abs, mtime, md.len()))
+}
+
+pub fn key_of(abs: &Path, mtime_nanos: u128, size: u64) -> String {
+    let s = format!("{}\0{mtime_nanos}\0{size}", abs.display());
+    format!("{:016x}", fnv1a(s.as_bytes()))
+}
+
+/// Arguments of one `pdftoppm` call rendering one page to `<prefix>.png`.
+pub fn pdftoppm_args(pdf: &Path, page: u32, scale: Scale, prefix: &Path) -> Vec<OsString> {
+    let mut a: Vec<OsString> =
+        vec!["-png".into(), "-singlefile".into(), "-f".into(), page.to_string().into(), "-l".into(), page.to_string().into()];
+    match scale {
+        Scale::Dpi(d) => a.extend(["-r".into(), d.to_string().into()]),
+        Scale::Width(w) => a.extend(["-scale-to-x".into(), w.to_string().into(), "-scale-to-y".into(), "-1".into()]),
+    }
+    a.push(pdf.into());
+    a.push(prefix.into());
+    a
+}
+
+/// `<dir>/<stem>-<key>-p<page>-<scale>.png`
+pub fn page_png(dir: &Path, stem: &str, key: &str, page: u32, scale: Scale) -> PathBuf {
+    dir.join(format!("{stem}-{}-p{page}-{}.png", &key[..8], scale.tag()))
+}
+
+pub fn page_count(tools: &Tools, pdf: &Path) -> Result<u32, String> {
+    let out = Command::new(&tools.pdfinfo).arg(pdf).output().map_err(|e| format!("pdfinfo: {e} (install poppler)"))?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix("Pages:").and_then(|n| n.trim().parse().ok()))
+        .ok_or_else(|| format!("cannot read the page count of {}", pdf.display()))
+}
+
+/// Render one page into `out` unless a file newer than the PDF is already there.
+pub fn render_page(tools: &Tools, pdf: &Path, page: u32, scale: Scale, out: &Path) -> Result<(), String> {
+    if fresh(out, pdf) {
+        return Ok(());
+    }
+    if let Some(d) = out.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    let prefix = out.with_extension("");
+    let st = Command::new(&tools.pdftoppm)
+        .args(pdftoppm_args(pdf, page, scale, &prefix))
+        .stdout(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("pdftoppm: {e} (install poppler)"))?;
+    if !st.status.success() || !out.is_file() {
+        return Err(format!("pdftoppm failed on page {page}: {}", String::from_utf8_lossy(&st.stderr).trim()));
+    }
+    Ok(())
+}
+
+fn fresh(out: &Path, src: &Path) -> bool {
+    let m = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    matches!((m(out), m(src)), (Some(o), Some(s)) if o >= s)
+}
+
+/// `miso view --export-pages`: one absolute PNG path per page.
+pub fn export_pages(
+    tools: &Tools,
+    pdf: &Path,
+    dir: &Path,
+    first: Option<u32>,
+    last: Option<u32>,
+    width: Option<u32>,
+) -> Result<Vec<PathBuf>, String> {
+    let total = page_count(tools, pdf)?;
+    let first = first.unwrap_or(1).max(1);
+    let last = last.unwrap_or(total).min(total);
+    if first > last {
+        return Err(format!("no page {first} in {} ({total} pages)", pdf.display()));
+    }
+    let scale = width.map(Scale::Width).unwrap_or(Scale::Dpi(110));
+    let key = cache_key(pdf)?;
+    let stem = pdf.file_stem().and_then(|s| s.to_str()).unwrap_or("page");
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dir = std::fs::canonicalize(dir).map_err(|e| e.to_string())?;
+    (first..=last)
+        .map(|p| {
+            let out = page_png(&dir, stem, &key, p, scale);
+            render_page(tools, pdf, p, scale, &out).map(|_| out)
+        })
+        .collect()
+}
+
+/// Convert any picture `magick` reads to a PNG (first frame) in `dir`; returns the PNG path.
+pub fn convert_image(tools: &Tools, src: &Path, dir: &Path) -> Result<PathBuf, String> {
+    let key = cache_key(src)?;
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("image");
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let out = std::fs::canonicalize(dir).map_err(|e| e.to_string())?.join(format!("{stem}-{}.png", &key[..8]));
+    if fresh(&out, src) {
+        return Ok(out);
+    }
+    let mut input = src.as_os_str().to_owned();
+    input.push("[0]");
+    let r = Command::new(&tools.magick)
+        .arg("-background")
+        .arg("none")
+        .arg(&input)
+        .arg("-auto-orient")
+        .arg(&out)
+        .output()
+        .map_err(|e| format!("magick: {e} (install ImageMagick)"))?;
+    if !r.status.success() || !out.is_file() {
+        return Err(format!("cannot convert {}: {}", src.display(), String::from_utf8_lossy(&r.stderr).trim()));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view::kind::tmp;
+
+    use crate::view::kind::fake_tool as fake;
+
+    #[test]
+    fn builds_pdftoppm_commands() {
+        let a = pdftoppm_args(Path::new("/x/a.pdf"), 3, Scale::Dpi(150), Path::new("/o/p"));
+        let a: Vec<_> = a.iter().map(|s| s.to_str().unwrap()).collect();
+        assert_eq!(a, ["-png", "-singlefile", "-f", "3", "-l", "3", "-r", "150", "/x/a.pdf", "/o/p"]);
+        let a = pdftoppm_args(Path::new("a.pdf"), 1, Scale::Width(800), Path::new("p"));
+        let a: Vec<_> = a.iter().map(|s| s.to_str().unwrap()).collect();
+        assert_eq!(&a[6..10], ["-scale-to-x", "800", "-scale-to-y", "-1"]);
+    }
+
+    #[test]
+    fn cache_key_follows_path_mtime_and_size() {
+        let p = Path::new("/a/b.pdf");
+        let k = key_of(p, 1, 10);
+        assert_eq!(k, key_of(p, 1, 10));
+        assert_ne!(k, key_of(p, 2, 10));
+        assert_ne!(k, key_of(p, 1, 11));
+        assert_ne!(k, key_of(Path::new("/a/c.pdf"), 1, 10));
+        assert_eq!(k.len(), 16);
+    }
+
+    #[test]
+    fn exports_pages_with_fake_tools_and_reuses_the_cache() {
+        let d = tmp("export");
+        let log = d.join("calls.log");
+        let tools = Tools {
+            pdfinfo: fake(&d, "pdfinfo", "echo 'Pages:          3'"),
+            pdftoppm: fake(&d, "pdftoppm", &format!("echo \"$@\" >> {}\nfor last; do :; done\nprintf png > \"$last.png\"", log.display())),
+            magick: "magick".into(),
+        };
+        let pdf = d.join("doc.pdf");
+        std::fs::write(&pdf, "%PDF").unwrap();
+        let out = d.join("out");
+        let r = export_pages(&tools, &pdf, &out, Some(2), None, Some(640)).unwrap();
+        assert_eq!(r.len(), 2);
+        assert!(r.iter().all(|p| p.is_absolute() && p.is_file()));
+        assert!(r[0].to_str().unwrap().contains("-p2-w640.png"));
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(calls.lines().count(), 2);
+        assert!(calls.contains("-scale-to-x 640"));
+        export_pages(&tools, &pdf, &out, Some(2), None, Some(640)).unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2, "second export hits the cache");
+        assert!(export_pages(&tools, &pdf, &out, Some(5), None, None).is_err());
+    }
+
+    #[test]
+    fn converts_images_with_magick() {
+        let d = tmp("convert");
+        let tools = Tools { magick: fake(&d, "magick", "for last; do :; done\nprintf png > \"$last\""), ..Tools::default() };
+        let src = d.join("pic.svg");
+        std::fs::write(&src, "<svg/>").unwrap();
+        let p = convert_image(&tools, &src, &d.join("o")).unwrap();
+        assert!(p.is_file() && p.extension().unwrap() == "png");
+    }
+}
