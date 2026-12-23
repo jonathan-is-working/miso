@@ -32,6 +32,22 @@ pub trait Differ: Send {
     fn changes(&mut self, paths: &[String]) -> Vec<Change>;
     /// The unified diff of the whole turn, as of the last `changes` call (or now).
     fn turn_diff(&mut self) -> String;
+    /// The files that changed since the previous check (any `changes` or `turn_diff` call
+    /// counts as one): what a shell command did. Nothing without snapshots.
+    fn shell_changes(&mut self) -> Vec<Change> {
+        vec![]
+    }
+}
+
+/// Past this size a changed file is named, not drawn.
+const DRAW_MAX: usize = 1_000_000;
+
+/// What the client draws of a file whose diff is huge or binary: a line, not the content.
+pub fn bounded(mut c: Change) -> Change {
+    if c.diff.len() > DRAW_MAX {
+        c.diff = format!("Binary or large file ({} bytes)\n", c.diff.len());
+    }
+    c
 }
 
 /// No git repository: files are named, without diff.
@@ -500,7 +516,27 @@ impl Translator {
                 let started = item["startedAtMs"].as_u64().unwrap_or_else(now_ms);
                 item["durationMs"] = json!(now_ms().saturating_sub(started));
                 self.done.push(item.clone());
-                vec![note("item/completed", self.with_ids(json!({"item": item})))]
+                let mut out = vec![note("item/completed", self.with_ids(json!({"item": item.clone()})))];
+                // a command may write, delete or move files: what it changed is a file item of its own
+                let reads_only = item["commandActions"].as_array().is_some_and(|a| {
+                    !a.is_empty() && a.iter().all(|x| matches!(x["type"].as_str(), Some("read" | "listFiles" | "search")))
+                });
+                if !reads_only {
+                    let changes: Vec<Change> = self.differ.shell_changes().into_iter().map(bounded).collect();
+                    if !changes.is_empty() {
+                        self.seq += 1;
+                        let id = format!("exec-sh-{}-{}", &self.turn_id[..self.turn_id.len().min(8)], self.seq);
+                        let file = json!({"type": "fileChange", "id": id, "changes": changes_json(changes), "status": "inProgress"});
+                        out.push(note("item/started", self.with_ids(json!({"item": file.clone()}))));
+                        let mut done = file;
+                        done["status"] = json!("completed");
+                        self.done.push(done.clone());
+                        out.push(note("item/completed", self.with_ids(json!({"item": done}))));
+                        let diff = self.differ.turn_diff();
+                        out.push(note("turn/diff/updated", self.with_ids(json!({"diff": diff}))));
+                    }
+                }
+                out
             }
             Open::Image { item } => {
                 self.done.push(item.clone());
@@ -709,6 +745,10 @@ pub fn split_git_diff(diff: &str) -> Vec<(String, &'static str, String)> {
         } else {
             "update"
         };
+        if section.contains("\nBinary files ") {
+            out.push((path, kind, "Binary file\n".to_string()));
+            continue;
+        }
         let hunks = section.find("\n@@").map(|i| &section[i + 1..]).unwrap_or("");
         let body = match kind {
             "update" => hunks.to_string(),
@@ -748,6 +788,41 @@ mod tests {
         fn turn_diff(&mut self) -> String {
             "diff --git a/n.txt b/n.txt\n".into()
         }
+    }
+
+    struct Shell;
+    impl Differ for Shell {
+        fn changes(&mut self, _: &[String]) -> Vec<Change> {
+            vec![]
+        }
+        fn turn_diff(&mut self) -> String {
+            String::new()
+        }
+        fn shell_changes(&mut self) -> Vec<Change> {
+            vec![
+                Change { path: "/work/old.py".into(), kind: "delete", diff: "a\n".into() },
+                Change { path: "/work/snake.py".into(), kind: "add", diff: "b\n".into() },
+            ]
+        }
+    }
+
+    #[test]
+    fn a_command_that_changed_files_is_followed_by_a_file_item_whatever_the_agent() {
+        // agy reports a command after the fact, as a bare `Tool`
+        let mut t = Translator::new("th", "01234567-turn", Path::new("/work"), Box::new(Shell));
+        let out = t.event(Event::Tool("run_command rm old.py".into()));
+        let m = methods(&out);
+        assert_eq!(&m[m.len() - 4..m.len() - 1], ["item/completed", "item/started", "item/completed"], "{m:?}");
+        let file = &out[m.len() - 3]["params"]["item"];
+        assert_eq!(file["type"], "fileChange");
+        assert_eq!(file["changes"][0]["kind"]["type"], "delete");
+        assert_eq!(file["changes"][0]["diff"], "a\n");
+        assert_eq!(file["changes"][1]["kind"]["type"], "add");
+        // a read-only command changes nothing
+        let out = t.event(Event::Tool("Read /work/x".into()));
+        assert!(
+            !methods(&out).contains(&"turn/diff/updated".to_string()) || out.iter().all(|n| n["params"]["item"]["type"] != "fileChange")
+        );
     }
 
     fn methods(v: &[Value]) -> Vec<String> {

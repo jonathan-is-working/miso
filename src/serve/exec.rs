@@ -164,13 +164,19 @@ pub struct GitDiffer {
     /// The snapshot the turn started from; none outside a git repository.
     base: Option<String>,
     last: String,
+    /// The snapshot of the previous check, and what changed since the one before.
+    prev: Option<String>,
+    incr: String,
 }
 
 impl GitDiffer {
     /// Outside a git repository there are no snapshots: the files are read against the HEAD of
     /// the repository that holds each of them (the folder of the thread may be `~`).
     pub fn start(cwd: &Path) -> Option<GitDiffer> {
-        Some(GitDiffer { cwd: cwd.to_path_buf(), base: snapshot::take(cwd).ok(), last: String::new() })
+        Some({
+            let base = snapshot::take(cwd).ok();
+            GitDiffer { cwd: cwd.to_path_buf(), prev: base.clone(), base, last: String::new(), incr: String::new() }
+        })
     }
 
     fn refresh(&mut self) {
@@ -179,6 +185,11 @@ impl GitDiffer {
             if let Ok((d, _)) = snapshot::diff(&self.cwd, base, &now) {
                 self.last = d;
             }
+            self.incr = match &self.prev {
+                Some(p) if *p != now => snapshot::diff(&self.cwd, p, &now).map(|(d, _)| d).unwrap_or_default(),
+                _ => String::new(),
+            };
+            self.prev = Some(now);
         }
     }
 }
@@ -209,6 +220,15 @@ impl translate::Differ for GitDiffer {
     fn turn_diff(&mut self) -> String {
         self.refresh();
         self.last.clone()
+    }
+
+    fn shell_changes(&mut self) -> Vec<translate::Change> {
+        self.refresh();
+        let Some(root) = snapshot::root(&self.cwd) else { return vec![] };
+        translate::split_git_diff(&self.incr)
+            .into_iter()
+            .map(|(f, kind, diff)| translate::Change { path: root.join(f).display().to_string(), kind, diff })
+            .collect()
     }
 }
 

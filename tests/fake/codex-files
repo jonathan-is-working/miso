@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
 # Fake `codex exec --json` that changes files under $FAKE_TARGET and reports them the way codex
 # does: one `file_change` item with `changes:[{path,kind}]` and no diff, after the files were written.
-cat > /dev/null
+prompt=$(cat)
 cd "$FAKE_TARGET" || exit 1
+case "$prompt" in *shell*)  # the agent edits through the shell: the commands are the only report
+  echo '{"type":"thread.started","thread_id":"fake-codex-files"}'
+  echo '{"type":"turn.started"}'
+  echo '{"type":"item.started","item":{"id":"c1","type":"command_execution","command":"rm old.py && cat > snake.py","status":"in_progress"}}'
+  rm old.py; printf 'print(1)\nprint(2)\n' > snake.py
+  echo '{"type":"item.completed","item":{"id":"c1","type":"command_execution","command":"rm old.py && cat > snake.py","aggregated_output":"","exit_code":0,"status":"completed"}}'
+  echo '{"type":"item.completed","item":{"id":"c2","type":"agent_message","text":"done"}}'
+  echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":5,"reasoning_output_tokens":0}}'
+  exit 0 ;;
+esac
 rm old.py
 printf 'print(1)\nprint(2)\n' > snake.py
 printf 'x\ny\n' > README

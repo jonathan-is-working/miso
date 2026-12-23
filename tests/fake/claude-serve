@@ -40,6 +40,14 @@ case "$prompt" in *"edit readme"*)  # edits a tracked file, the way claude annou
   sleep 0.3; printf 'x\ny\n' > README
   echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t4","content":"ok"}]}}' ;;
 esac
+case "$prompt" in *"shell swap"*)  # deletes a file and creates another through the shell only
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t5","name":"Bash","input":{"command":"rm old.py && cat > snake.py"}}]}}'
+  rm old.py; printf 'print(1)\nprint(2)\n' > snake.py
+  echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t5","content":""}]}}'
+  echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}}"
+  echo '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"s","usage":{"input_tokens":1,"output_tokens":1}}'
+  exit 0 ;;
+esac
 printf 'hello\n' > hello.txt
 echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t2\",\"name\":\"Write\",\"input\":{\"file_path\":\"$PWD/hello.txt\",\"content\":\"hello\"}}]}}"
 echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"ok"}]}}'
