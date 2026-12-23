@@ -1,6 +1,6 @@
 //! What a path is, and how `path:N` / `path#L12` targets are split.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -58,6 +58,26 @@ fn sniff(path: &Path) -> Kind {
     }
 }
 
+/// `path`, `path:12`, `path#12`, `path#L12` and `file:///path#L12`. A path that exists as written
+/// wins over a suffix reading, so a file really named `a:1` still opens.
+pub fn split_target(s: &str) -> (PathBuf, Option<usize>) {
+    let s = s.strip_prefix("file://").unwrap_or(s);
+    if Path::new(s).exists() {
+        return (PathBuf::from(s), None);
+    }
+    if let Some((p, frag)) = s.rsplit_once('#') {
+        if let Ok(n) = frag.trim_start_matches(['L', 'l']).parse::<usize>() {
+            return (PathBuf::from(p), Some(n));
+        }
+    }
+    if let Some((p, n)) = s.rsplit_once(':') {
+        if let Ok(n) = n.parse::<usize>() {
+            return (PathBuf::from(p), Some(n));
+        }
+    }
+    (PathBuf::from(s), None)
+}
+
 #[cfg(test)]
 pub fn tmp(name: &str) -> std::path::PathBuf {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -91,5 +111,17 @@ mod tests {
         assert_eq!(w("bin", b"ab\0cd"), Kind::Binary);
         assert_eq!(w("main.rs", b"fn main() {}"), Kind::Text);
         assert_eq!(detect(&d), Kind::Dir);
+    }
+
+    #[test]
+    fn splits_line_suffixes() {
+        assert_eq!(split_target("/no/such/a.rs:42"), (PathBuf::from("/no/such/a.rs"), Some(42)));
+        assert_eq!(split_target("file:///no/such/a.rs#L7"), (PathBuf::from("/no/such/a.rs"), Some(7)));
+        assert_eq!(split_target("/no/such/a.rs#9"), (PathBuf::from("/no/such/a.rs"), Some(9)));
+        assert_eq!(split_target("/no/such/a.rs"), (PathBuf::from("/no/such/a.rs"), None));
+        let d = tmp("split");
+        let odd = d.join("a:1");
+        std::fs::write(&odd, "x").unwrap();
+        assert_eq!(split_target(odd.to_str().unwrap()), (odd, None));
     }
 }

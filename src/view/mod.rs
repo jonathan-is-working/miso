@@ -1,15 +1,24 @@
 //! `miso view`: look at PDFs, pictures, markdown, tables, source and folders without leaving the
 //! terminal, and the non-interactive exports other parts of Miso use to show them inline.
 
+mod app;
+mod csv;
 mod kind;
+mod kitty;
+mod md;
 mod pdf;
 
+use crate::sessions;
 use clap::Args;
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Args, Debug, Default)]
 pub struct ViewArgs {
+    /// File or folder to view; `path:N` (or `path#L12`) opens at line N, or page N of a PDF
+    #[arg(value_name = "PATH[:N]")]
+    pub target: Option<String>,
     /// Render the pages of this PDF to PNG files and print one absolute path per line
     #[arg(long, value_name = "PDF", conflicts_with = "export")]
     pub export_pages: Option<PathBuf>,
@@ -49,5 +58,31 @@ pub fn run(args: ViewArgs) -> Result<ExitCode, String> {
         println!("{}", png.display());
         return Ok(ExitCode::SUCCESS);
     }
-    Err("nothing to view: give a path, --export-pages or --export".into())
+    let target = args.target.ok_or("nothing to view: give a path, --export-pages or --export")?;
+    let (path, at) = kind::split_target(&target);
+    if !path.exists() {
+        return Err(format!("{}: no such file or folder", path.display()));
+    }
+    let kind = kind::detect(&path);
+    let graphic = matches!(kind, kind::Kind::Pdf | kind::Kind::Png | kind::Kind::Image);
+    let tty = std::io::stdout().is_terminal() && std::io::stdin().is_terminal();
+    if graphic && !kitty::is_kitty() {
+        println!(
+            "{}: needs a kitty terminal to show a {}. Use `miso view --export{} {} --dir <dir>` to get PNG files.",
+            path.display(),
+            if kind == kind::Kind::Pdf { "PDF" } else { "picture" },
+            if kind == kind::Kind::Pdf { "-pages" } else { "" },
+            path.display()
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+    let cache_root = sessions::default_dir().join("view-cache");
+    let width = ratatui::crossterm::terminal::size().map(|s| s.0 as usize).unwrap_or(100).saturating_sub(2);
+    let loaded = app::load(&path, at, &tools, &cache_root, width)?;
+    if !tty {
+        println!("{}", app::dump(&loaded.content, &path));
+        return Ok(ExitCode::SUCCESS);
+    }
+    app::run_tui(path, loaded, tools, cache_root)?;
+    Ok(ExitCode::SUCCESS)
 }
