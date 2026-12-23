@@ -48,6 +48,111 @@ pub fn client_command(bin: &str, addr: std::net::SocketAddr, home: &Path, token:
     c
 }
 
+macro_rules! theme_files {
+    ($($id:literal),*) => { &[$(($id, include_str!(concat!("../../assets/themes/", $id, ".tmTheme")))),*] };
+}
+
+/// The colour themes `miso ui` installs next to the TUI's own (`scripts/gen-themes.py`).
+const THEMES: &[(&str, &str)] = theme_files!(
+    "catppuccin-latte",
+    "catppuccin-mocha",
+    "dracula",
+    "github-dark",
+    "github-dark-colorblind",
+    "github-dark-high-contrast",
+    "github-light",
+    "gruvbox-dark",
+    "gruvbox-light",
+    "kanagawa-wave",
+    "kanso-mist",
+    "kanso-zen",
+    "nord",
+    "one-dark",
+    "rose-pine",
+    "rose-pine-dawn",
+    "solarized-dark",
+    "solarized-light",
+    "tokyo-night",
+    "tokyo-night-day",
+    "tokyo-night-storm"
+);
+
+/// The `miso` theme's template, filled in from the user's theme file.
+const MISO_THEME_TEMPLATE: &str = include_str!("../../assets/themes/miso.tmTheme.in");
+
+/// `#rrggbb` as bytes.
+fn rgb(h: &str) -> Option<[u8; 3]> {
+    let h = h.strip_prefix('#')?;
+    (h.len() == 6 && h.is_ascii()).then_some(())?;
+    let p = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+    Some([p(0)?, p(2)?, p(4)?])
+}
+
+fn mix(fg: [u8; 3], bg: [u8; 3], t: f32) -> [u8; 3] {
+    [0, 1, 2].map(|i| (f32::from(fg[i]) * t + f32::from(bg[i]) * (1.0 - t)).round() as u8)
+}
+
+fn up(c: [u8; 3]) -> String {
+    format!("{:02X}{:02X}{:02X}", c[0], c[1], c[2])
+}
+
+/// The tmTheme of a theme file (`bg`, `text`, `muted`, `accent`, `sel`, `ok`, `warn`, `due`,
+/// `concept`, `theme`, `session`), or `None` when its main colours are missing.
+pub fn miso_theme_from(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let get = |k: &str| v[k].as_str().and_then(rgb);
+    let (bg, fg, accent) = (get("bg")?, get("text")?, get("accent")?);
+    let (ok, warn, err) = (get("ok")?, get("warn")?, get("due")?);
+    let info = get("concept").unwrap_or(accent);
+    let t = if v["light"].as_bool().unwrap_or(false) { 0.16 } else { 0.18 };
+    let fills = [
+        ("@BG@", bg),
+        ("@FG@", fg),
+        ("@DIM@", get("muted").unwrap_or_else(|| mix(fg, bg, 0.6))),
+        ("@ACCENT@", accent),
+        ("@SEL@", get("sel").unwrap_or_else(|| mix(fg, bg, 0.1))),
+        ("@OK@", ok),
+        ("@WARN@", warn),
+        ("@ERR@", err),
+        ("@INFO@", info),
+        ("@PURPLE@", get("theme").unwrap_or(accent)),
+        ("@CYAN@", get("session").unwrap_or(ok)),
+        ("@ADDBG@", mix(ok, bg, t)),
+        ("@DELBG@", mix(err, bg, t)),
+    ];
+    let mut out =
+        MISO_THEME_TEMPLATE.replace("Miso (your theme file)", &format!("Miso ({})", v["label"].as_str().unwrap_or("your theme file")));
+    for (k, c) in fills {
+        out = out.replace(k, &up(c));
+    }
+    Some(out)
+}
+
+/// Writes the themes into `<home>/themes` (the folder `/theme` lists custom themes from): the
+/// bundled ones, and `miso` from the user's theme file when there is one. A file whose content is
+/// already right is not rewritten.
+pub fn install_themes(home: &Path, theme_file: Option<&Path>) {
+    let dir = home.join("themes");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let put = |name: &str, text: &str| {
+        let path = dir.join(format!("{name}.tmTheme"));
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(text) {
+            let _ = std::fs::write(path, text);
+        }
+    };
+    for (id, text) in THEMES {
+        put(id, text);
+    }
+    match theme_file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|j| miso_theme_from(&j)) {
+        Some(t) => put("miso", &t),
+        None => {
+            let _ = std::fs::remove_file(dir.join("miso.tmTheme"));
+        }
+    }
+}
+
 /// The status line of the isolated home: the folder (`~/…`) with its git branch (`[main]`) and
 /// the thread name, then the 5 h and weekly usage and the context the client shows from Miso's
 /// quota readings. The routed model (`Miso → …`) is drawn at the far right by the client itself.
@@ -114,6 +219,8 @@ pub fn run(cfg: Config, cwd: PathBuf, extra: &[String]) -> Result<ExitCode, Stri
     std::fs::create_dir_all(&home).map_err(|e| format!("cannot create {}: {e}", home.display()))?;
     // shown settings of the isolated home, written once: the tool calls stay visible after a turn
     ensure_home_config(&home.join("config.toml"));
+    let user_home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    install_themes(&home, cfg_ui.theme_file_in(&user_home).as_deref());
     let token = super::new_token();
     let server = Server::start(cfg, "ws://127.0.0.1:0", cwd.clone(), crate::sessions::default_dir().join("serve"), token.clone())?;
     // a signal to miso (not to the TUI, which is in raw mode) must not leave agents writing
@@ -128,7 +235,6 @@ pub fn run(cfg: Config, cwd: PathBuf, extra: &[String]) -> Result<ExitCode, Stri
     }
     let mut cmd = client_command(&bin, server.addr, &home, &token, &cwd, extra);
     cmd.current_dir(&cwd);
-    let user_home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     if let Some(theme) = cfg_ui.theme_file_in(&user_home) {
         cmd.env("MISO_THEME_FILE", theme);
     }
@@ -140,6 +246,29 @@ pub fn run(cfg: Config, cwd: PathBuf, extra: &[String]) -> Result<ExitCode, Stri
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_theme_file_becomes_the_miso_theme_and_every_bundled_theme_is_installed() {
+        let json = r##"{"label":"Kansō mist","bg":"#22262d","text":"#C5C9C7","muted":"#909398","accent":"#938AA9","sel":"#393B44","due":"#c4746e","warn":"#c4b28a","ok":"#8a9a7b","theme":"#a292a3","session":"#6A9589","concept":"#658594"}"##;
+        let t = super::miso_theme_from(json).unwrap();
+        assert!(t.contains("Miso (Kansō mist)") && t.contains("#22262D") && t.contains("#938AA9") && !t.contains('@'), "{t}");
+        assert!(super::miso_theme_from(r##"{"bg":"#000000"}"##).is_none());
+        assert!(super::miso_theme_from("nope").is_none());
+        let dir = std::env::temp_dir().join(format!("miso-themes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("theme.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, json).unwrap();
+        super::install_themes(&dir, Some(&file));
+        for id in ["github-dark", "github-light", "kanso-zen", "miso"] {
+            let f = std::fs::read_to_string(dir.join("themes").join(format!("{id}.tmTheme"))).unwrap();
+            assert!(f.contains("codex.accent") && f.contains("markup.inserted"), "{id}");
+        }
+        assert_eq!(std::fs::read_dir(dir.join("themes")).unwrap().count(), 22);
+        super::install_themes(&dir, None);
+        assert!(!dir.join("themes/miso.tmTheme").exists(), "no theme file, no miso theme");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_theme_file_is_the_configured_one_else_the_default_when_it_exists() {
         use crate::registry::UiConfig;
