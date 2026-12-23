@@ -182,6 +182,12 @@ impl Translator {
         ]
     }
 
+    /// Tells the client which model Miso routed the turn to (`model/rerouted`): `label` is the
+    /// display text for its status line ("GPT-6.2-Sol · low"), not a model id.
+    pub fn routed(&self, from: &str, label: &str) -> Vec<Value> {
+        vec![note("model/rerouted", self.with_ids(json!({"fromModel": from, "toModel": label, "reason": "highRiskCyberActivity"})))]
+    }
+
     /// A whole assistant message (started, one delta, completed): the route line, a warning.
     pub fn say(&mut self, text: &str, phase: &str) -> Vec<Value> {
         let id = self.next_id("msg");

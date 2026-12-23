@@ -48,16 +48,28 @@ pub fn client_command(bin: &str, addr: std::net::SocketAddr, home: &Path, token:
     c
 }
 
-/// The status line of the isolated home: the model, the folder and the thread name, then the
-/// 5 h and weekly usage and the context the client shows from Miso's quota readings.
-pub const STATUS_LINE: [&str; 6] =
-    ["model-with-reasoning", "current-dir", "thread-name", "five-hour-limit", "weekly-limit", "context-used"];
+/// The status line of the isolated home: the folder (`~/…`) with its git branch (`[main]`) and
+/// the thread name, then the 5 h and weekly usage and the context the client shows from Miso's
+/// quota readings. The routed model (`Miso → …`) is drawn at the far right by the client itself.
+pub const STATUS_LINE: [&str; 6] = ["current-dir", "git-branch", "thread-name", "five-hour-limit", "weekly-limit", "context-used"];
+
+/// The line written by earlier versions, replaced by the current one (a line the user edited stays).
+const OLD_STATUS_LINE: &str =
+    r#"status_line = ["model-with-reasoning", "current-dir", "thread-name", "five-hour-limit", "weekly-limit", "context-used"]"#;
+
+fn status_line_text() -> String {
+    format!("status_line = [{}]", STATUS_LINE.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(", "))
+}
 
 /// Writes the settings of the isolated home that the TUI reads itself (`collapse_turn_details`,
 /// `status_line`), keeping whatever the user already set there: a file that does not parse is
 /// left alone (with a warning) and missing keys are inserted as text, comments untouched.
 pub fn ensure_home_config(conf: &Path) {
-    let text = std::fs::read_to_string(conf).unwrap_or_default();
+    let mut text = std::fs::read_to_string(conf).unwrap_or_default();
+    if text.contains(OLD_STATUS_LINE) {
+        text = text.replace(OLD_STATUS_LINE, &status_line_text());
+        let _ = std::fs::write(conf, &text);
+    }
     let Ok(doc) = text.parse::<toml::Table>() else {
         eprintln!("miso ui: {} does not parse as TOML: left as it is (the status line and tool details may be hidden)", conf.display());
         return;
@@ -66,7 +78,7 @@ pub fn ensure_home_config(conf: &Path) {
     if doc.contains_key("tui") && tui.is_none() {
         return;
     }
-    let status = format!("status_line = [{}]", STATUS_LINE.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(", "));
+    let status = status_line_text();
     let mut missing: Vec<String> = vec![];
     if tui.is_none_or(|t| !t.contains_key("collapse_turn_details")) {
         missing.push("collapse_turn_details = false".into());
@@ -136,6 +148,12 @@ mod tests {
         ensure_home_config(&conf);
         let t: toml::Table = std::fs::read_to_string(&conf).unwrap().parse().unwrap();
         assert!(t["tui"]["status_line"].as_array().unwrap().iter().any(|v| v.as_str() == Some("five-hour-limit")));
+        // the line of an earlier version is replaced by the current one
+        std::fs::write(&conf, format!("[tui]\n{OLD_STATUS_LINE}\n")).unwrap();
+        ensure_home_config(&conf);
+        let t: toml::Table = std::fs::read_to_string(&conf).unwrap().parse().unwrap();
+        let items: Vec<&str> = t["tui"]["status_line"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+        assert_eq!(items[..2], ["current-dir", "git-branch"]);
         // the user's own line stays
         std::fs::write(&conf, "[tui]\nstatus_line = [\"current-dir\"]\ncollapse_turn_details = true\n").unwrap();
         ensure_home_config(&conf);

@@ -79,7 +79,7 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 | Command | Description |
 | :--- | :--- |
 | `miso ["<prompt>"]` · `miso ui [-- <codex args>]` | The Codex terminal UI backed by Miso, in the current directory (an optional prompt is the first message) |
-| `miso --resume [id]` · `miso sessions` | `codex resume`: the latest (or the given) Codex session · the session picker |
+| `miso resume [id]` (or `miso --resume [id]`) · `miso sessions` | `codex resume`: the latest (or the given) Codex session · the session picker |
 | `miso serve` | Only the app-server, for any Codex TUI (see [Codex UI front-end](#%EF%B8%8F-codex-ui-front-end)) |
 | `miso embed` | Route once, then run the selected native CLI inside an embedded terminal |
 | `miso dash [--once] [--no-live]` | Open the interactive TUI dashboard (or print a text snapshot with `--once`) |
@@ -144,7 +144,7 @@ MISO_TOKEN=<token> codex --remote ws://127.0.0.1:PORT --remote-auth-token-env MI
 ```
 
 - The TUI runs with its own `CODEX_HOME` (`~/.miso/codex-home`, `MISO_CODEX_HOME` to change it): your `~/.codex` is never read or written. `MISO_CODEX_BIN` points to another TUI executable (see Miso TUI below).
-- The model picker lists `miso · standard | high | max | eco` (the tier, Miso picks the agent) and each enabled profile (a manual choice). A line `◆ agent · model · effort · source: reason` opens each answer to show which agent took it; a thread keeps one native session per agent, so follow-ups resume.
+- The model picker lists `miso · standard | high | max | eco` (the tier, Miso picks the agent) and each enabled profile (a manual choice). The status line shows at its far right which model took the turn (`Miso → GPT-6.2-Sol · low`; the reason is in the serve debug log); a thread keeps one native session per agent, so follow-ups resume.
 - Commands, file changes, plans, token usage, `/diff` and interrupt (Esc) are translated from the agents' events.
 - **Fusion in the TUI.** With the model `miso · high` or `miso · max` (or `[routing] tier = "high"|"max"`, the default model of the picker), a turn that wrote files in a git repository is reviewed like `miso run --tier high`: the main pass streams as usual, then the plan (`◆ fusion·high · cascade — ... · judge a, escalate b`), each judge or critic as one dim line (`◇ judge codex-default: revise · 2 issues (high)` and its issues), an escalation or revision under a header (`◆ escalate claude-sonnet`) that streams like a normal pass, a line when a rejected draft was put back (with its snapshot and `git restore` command) and a final summary (`◆ fusion·high · cascade · main → judge x reject (2 issues) → draft put back → escalated to y`). Reviewers run read-only and the working tree is checked after each pass. Esc stops the whole chain. A profile picked by hand is a single pass. Every pass is recorded in `tasks.json` (role, verdict, tier, `chain_id`), so `miso stats` and learning include served turns.
 - **Usage.** The status line of the isolated home shows `5h NN% left` and `weekly NN% left` from the quota of the agent that holds the thread (before any turn: the reference profile's agent): claude's 5 h and weekly windows, codex's primary and secondary, agy's buckets. `account/rateLimits/read` answers from Miso's readings and `account/rateLimits/updated` is pushed after every turn, with the exact reset times the agent reported. The status line is written once to `config.toml` of the isolated home (`[tui] status_line`); edit it there.

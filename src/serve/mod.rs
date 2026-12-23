@@ -731,7 +731,7 @@ fn thread_list(sh: &Shared, p: &Value) -> Value {
 }
 
 /// Subcommands the client's `/diff` needs: they only read the repository.
-const GIT_READ: [&str; 7] = ["diff", "status", "ls-files", "rev-parse", "log", "show", "config"];
+const GIT_READ: [&str; 8] = ["diff", "status", "ls-files", "rev-parse", "log", "show", "config", "branch"];
 
 /// The only options `git config` may get: reading a value (the client probes `core.fsmonitor`
 /// and the diff filters), never setting, editing or naming another file.
@@ -789,6 +789,13 @@ pub fn git_argv(argv: &[&str], cwd: &Path) -> Result<Vec<String>, String> {
         let mut out: Vec<String> = ["git", "--no-pager", "config"].map(String::from).into();
         out.extend(rest.iter().map(|a| a.to_string()));
         return Ok(out);
+    }
+    if sub == "branch" {
+        // the status line reads the current branch: `git branch` lists, creates and deletes otherwise
+        if rest != ["--show-current"] {
+            return Err("git branch: only --show-current is allowed".into());
+        }
+        return Ok(["git", "--no-pager", "-c", "core.fsmonitor=false", "branch", "--show-current"].map(String::from).into());
     }
     if let Some(bad) = rest.iter().find(|a| git_arg_refused(a)) {
         return Err(format!("git {sub} {bad}: argument not allowed"));
@@ -1067,6 +1074,15 @@ mod tests {
         assert_eq!(v[..2], ["git", "--no-pager"]);
         assert!(v.contains(&"--no-ext-diff".to_string()) && v.contains(&"--cached".to_string()));
         // git config: reading only
+        assert!(git_argv(&["git", "branch", "--show-current"], cwd).is_ok());
+        for bad in [
+            vec!["git", "branch"],
+            vec!["git", "branch", "-D", "x"],
+            vec!["git", "branch", "--show-current", "x"],
+            vec!["git", "branch", "new"],
+        ] {
+            assert!(git_argv(&bad, cwd).is_err(), "{bad:?}");
+        }
         assert!(git_argv(&["git", "-c", "safe.bareRepository=explicit", "config", "--null", "--get", "core.fsmonitor"], cwd).is_ok());
         assert!(git_argv(&["git", "config", "--get-regexp", "^diff\\."], cwd).is_ok());
         for bad in [

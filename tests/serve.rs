@@ -184,10 +184,15 @@ fn a_turn_streams_text_a_command_and_a_file_change() {
     assert!(pos("turn/started") < pos("item/agentMessage/delta"));
     assert!(pos("turn/diff/updated") < pos("turn/completed"));
     assert!(m.contains(&"thread/tokenUsage/updated"));
-    // the route line, the streamed answer, the command and the file
+    // the routed model goes to the client's status line, not into the transcript
+    let routed = notes.iter().find(|n| n["method"] == "model/rerouted").expect("model/rerouted");
+    assert_eq!(routed["params"]["toModel"], "m · low", "{routed}");
+    assert_eq!(routed["params"]["threadId"], thread.as_str());
+    assert!(pos("model/rerouted") < pos("item/agentMessage/delta"));
+    // the streamed answer, the command and the file
     let items: Vec<&Value> = notes.iter().filter(|n| n["method"] == "item/completed").map(|n| &n["params"]["item"]).collect();
     let text_of = |t: &str| items.iter().filter(|i| i["type"] == t).map(|i| i.to_string()).collect::<Vec<_>>().join("\n");
-    assert!(text_of("agentMessage").contains("◆ claude · m · low"), "{}", text_of("agentMessage"));
+    assert!(!text_of("agentMessage").contains("◆ claude"), "no route line: {}", text_of("agentMessage"));
     assert!(text_of("agentMessage").contains("done: say hi"));
     let cmd = items.iter().find(|i| i["type"] == "commandExecution").unwrap();
     assert_eq!(
@@ -512,7 +517,7 @@ fn past_threads_are_listed_read_and_resumed_across_restarts() {
     );
     let (r, _) = call(&mut ws, "l2", "thread/list", json!({"cwd": "/somewhere/else"}));
     assert_eq!(r["result"]["data"], json!([]));
-    // read with items, then resume: the turn comes back with its user message, route line and answer
+    // read with items, then resume: the turn comes back with its user message and answer
     let (r, _) = call(&mut ws, "rd", "thread/read", json!({"threadId": thread, "includeTurns": true}));
     let turn = &r["result"]["thread"]["turns"][0];
     let types: Vec<&str> = turn["items"].as_array().unwrap().iter().filter_map(|i| i["type"].as_str()).collect();

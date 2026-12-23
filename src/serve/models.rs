@@ -60,6 +60,23 @@ pub fn agy_with_effort(model: &str, effort: Option<&str>) -> String {
     }
 }
 
+/// The routed model as the client's status line shows it: "Opus · high", "GPT-6.2-Sol · low".
+pub fn route_label(cat: Option<&Catalog>, p: &crate::registry::Profile) -> String {
+    let info = cat.and_then(|c| c.find(p.agent, p.model.as_deref()));
+    let name = match (info, &p.model) {
+        (Some(m), _) if m.agent == AgentKind::Claude => without_version(&m.label),
+        (Some(m), _) if m.agent == AgentKind::Antigravity => agy_label(&m.label),
+        (Some(m), _) => m.label.clone(),
+        (None, Some(m)) => m.clone(),
+        (None, None) => p.agent_name(),
+    };
+    let effort = p.effort.clone().or_else(|| info.and_then(|m| m.default_effort.clone()));
+    match effort {
+        Some(e) if !e.is_empty() => format!("{name} · {e}"),
+        _ => name,
+    }
+}
+
 fn claude_entry(m: &ModelInfo) -> Value {
     let id = format!("claude:{}", m.id);
     let name = if m.legacy { format!("Claude · {}", m.label) } else { format!("Claude · {}", without_version(&m.label)) };
@@ -173,6 +190,28 @@ mod tests {
         assert_eq!(agy_with_effort("gemini-4-neon-medium", Some("high")), "gemini-4-neon-high");
         assert_eq!(agy_with_effort("gemini-pro-orchestrator", Some("high")), "gemini-pro-orchestrator");
         assert_eq!(agy_with_effort("gemini-4-neon-medium", Some("max")), "gemini-4-neon-medium");
+    }
+
+    #[test]
+    fn the_routed_model_is_named_like_the_picker_with_its_effort() {
+        let cfg = Config::parse(
+            "reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"codex\"\nmodel = \"gpt-6\"\neffort = \"low\"\n\
+             [[profile]]\nid = \"b\"\nagent = \"claude\"\nmodel = \"opus\"\n[[profile]]\nid = \"c\"\nagent = \"claude\"\nmodel = \"zzz\"\n",
+        )
+        .unwrap();
+        let cat = Catalog {
+            fetched_at: 0,
+            errors: vec![],
+            models: vec![
+                info(AgentKind::Codex, "gpt-6", "GPT-6", &["low", "high"]),
+                info(AgentKind::Claude, "opus", "Opus 5.5", &["low", "high"]),
+            ],
+        };
+        let p = |id: &str| cfg.profile(id).unwrap().clone();
+        assert_eq!(route_label(Some(&cat), &p("a")), "GPT-6 · low");
+        assert_eq!(route_label(Some(&cat), &p("b")), "Opus");
+        assert_eq!(route_label(Some(&cat), &p("c")), "zzz");
+        assert_eq!(route_label(None, &p("a")), "gpt-6 · low");
     }
 
     #[test]

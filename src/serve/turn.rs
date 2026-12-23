@@ -418,8 +418,11 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
         }
     };
     let kind = decision.profile.agent;
-    // the route, as a commentary line above the answer
-    say(&format!("{}\n", exec::route_line(&decision)));
+    // the route and its reason go to the log; the client shows the routed model in its status line
+    debug_log(sh, &format!("route: {}", exec::route_line(&decision)));
+    let cat = (sh.cfg.routing.catalog != "off").then(|| crate::catalog::load(&sh.cfg, false));
+    let from = model.clone().unwrap_or_else(|| format!("miso-{}", Tier::from_config(&sh.cfg.routing)));
+    send(lock(tr).routed(&from, &super::models::route_label(cat.as_ref(), &decision.profile)));
     // the router's notes (signals, quota remarks) are for the log, not for the conversation
     for n in notes {
         debug_log(sh, &format!("route note: {n}"));

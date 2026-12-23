@@ -245,7 +245,7 @@ pub fn source_label(s: &Source) -> String {
     }
 }
 
-/// The route line shown before the answer.
+/// The route with its reason, for the debug log (the client only shows `models::route_label`).
 pub fn route_line(d: &Decision) -> String {
     format!("◆ {} · {}: {}", d.profile.label().replace(" / ", " · "), source_label(&d.source), adapters::short(&d.reason, 100))
 }
