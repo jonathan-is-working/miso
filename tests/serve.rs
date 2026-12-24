@@ -2384,3 +2384,22 @@ fn an_escalation_to_another_agent_hands_the_conversation_over_and_back() {
     let last = &p[5].1;
     assert!(last.starts_with(DELTA) && last.contains("### Turn 3") && !last.contains("### Turn 2"), "{last}");
 }
+
+/// What the thread keeps as the size of its context.
+fn ctx_tokens(f: &Fixture, thread: &str) -> Value {
+    let text = std::fs::read_to_string(f.dir.join(format!("state/serve/threads/{thread}.json"))).unwrap();
+    serde_json::from_str::<Value>(&text).unwrap()["ctx_tokens"].clone()
+}
+
+#[test]
+fn the_size_of_a_conversation_is_its_last_context_not_the_sum_of_its_calls() {
+    let (f, _) = two_agents("ctx", &[], "");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    // two calls (100 then 150 tokens in the context) and a total of 9000
+    turn_on(&mut ws, &thread, "cl", "two calls");
+    assert_eq!(ctx_tokens(&f, &thread), 150);
+    // `codex exec` only tells the total of the turn: unknown rather than wrong
+    turn_on(&mut ws, &thread, "cx", "go on");
+    assert_eq!(ctx_tokens(&f, &thread), Value::Null);
+}

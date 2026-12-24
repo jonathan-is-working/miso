@@ -77,6 +77,7 @@ All notable changes to Miso are listed here. The format follows
 
 ### Fixed
 
+- **The size of a conversation is its context, not the sum of its calls.** Every call of a turn was added up (millions of tokens for a long one), which made any conversation look too costly to leave and showed a wrong context gauge at the end of a turn. Codex's own figure is now read too; an agent that only reports totals counts as unknown.
 - **Codex rollouts of real sessions are read as they are written.** The attach reader now shows the results of code-mode calls (a list of `input_text` parts, header dropped), the command of an `exec` call instead of its script, and the role and nickname found under `source.subagent.thread_spawn`; the test fixture follows the real record shapes (sanitised, synthetic).
 - **A resumed thread keeps its continuity state.** The last profile and the context size of a served thread are stored with it, so after a restart the holder is still kept (a `kept` decision) instead of being routed as a first message.
 

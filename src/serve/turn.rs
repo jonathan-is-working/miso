@@ -25,6 +25,8 @@ pub struct PassOut {
     pub status: Status,
     pub text: String,
     pub usage: Usage,
+    /// Tokens in the context after its last model call, when the CLI tells.
+    pub context: Option<u64>,
     pub session: Option<String>,
     pub model: Option<String>,
     /// `(title, input)` of the tool calls that wrote nothing denied: what the guard reads.
@@ -51,7 +53,7 @@ pub fn run_pass(
     let adapter = adapters::for_profile(cfg, profile);
     let launch = adapters::Launch { exe: &exe, profile, prompt, images, resume };
     let (mut text, mut deltas, mut usage) = (None::<String>, String::new(), Usage::default());
-    let (mut session, mut model, mut blockers) = (None, None, vec![]);
+    let (mut session, mut model, mut blockers, mut context) = (None, None, vec![], None);
     let mut tools: Vec<(String, Value)> = vec![];
     let mut ids: Vec<(String, usize)> = vec![];
     let add = |a: Option<u64>, b: Option<u64>| match (a, b) {
@@ -64,6 +66,7 @@ pub fn run_pass(
             Event::TextDelta(d) => deltas.push_str(d),
             Event::Session(s) => session = session.take().or(Some(s.clone())),
             Event::Model(m) => model = Some(m.clone()),
+            Event::Context { used: Some(u), .. } => context = Some(*u),
             Event::Tool(t) => tools.push((t.clone(), Value::Null)),
             Event::ToolCall { id, title, input } => {
                 ids.push((id.clone(), tools.len()));
@@ -106,6 +109,7 @@ pub fn run_pass(
         status,
         text: text.unwrap_or(deltas).trim().to_string(),
         usage,
+        context,
         session,
         model,
         tools,
@@ -374,6 +378,9 @@ impl Runner for ServeRunner<'_> {
                     if took_in(&out) && told {
                         t.seen[kind] = before + 1;
                     } else if spec.resume.is_none() {
+                    if t.holder == Some(spec.profile.agent) {
+                        t.ctx_tokens = out.context;
+                    }
                         t.seen[kind] = 0;
                     }
                 }
@@ -670,13 +677,15 @@ pub fn run_turn(
     }
     report_unanswered(tr, run, send);
     if let Some(t) = lock(&sh.threads).get_mut(id) {
+        // a turn stopped before its first call leaves the context as it was
+        let as_before = t.ctx_tokens.filter(|_| t.holder == Some(kind) && main.usage.input_tokens.is_none());
+        t.ctx_tokens = main.context.or(as_before);
         if let Some(s) = &main.session {
             t.sessions[kind as usize] = Some(s.clone());
         }
         t.seen[kind as usize] = if took_in(&main) && told { past.turns.len() + 1 } else { past.seen[kind as usize] };
         t.holder = Some(kind);
         t.last_profile = Some(decision.profile.id.clone());
-        t.ctx_tokens = main.usage.input_tokens.map(|i| i + main.usage.output_tokens.unwrap_or(0));
     }
     let task_id = record_main(&project, &decision, tier.unwrap_or(Tier::from_config(&sh.cfg.routing)), request, &main);
     let mut status = turn_status(main.status);
