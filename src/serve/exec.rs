@@ -87,6 +87,17 @@ struct Live {
     rpc: Option<crate::adapters::codex_app::SteerFn>,
 }
 
+enum Copies {
+    Kept(adapters::image::Copies),
+    Over,
+}
+
+impl Default for Copies {
+    fn default() -> Self {
+        Copies::Kept(Default::default())
+    }
+}
+
 /// A running agent, shared with `turn/interrupt` and `turn/steer`.
 #[derive(Default)]
 pub struct Running {
@@ -98,6 +109,8 @@ pub struct Running {
     live: std::sync::Mutex<Live>,
     /// A review pass is running (or about to).
     review: AtomicBool,
+    /// The images of the messages sent while the turn runs.
+    copies: std::sync::Mutex<Copies>,
 }
 
 impl Running {
@@ -114,6 +127,18 @@ impl Running {
         for &p in self.pids.lock().unwrap_or_else(|e| e.into_inner()).iter() {
             signal_group(p, libc::SIGKILL);
         }
+    }
+
+    /// Images the agent may read until the turn ends (deleted now when it just did).
+    pub fn keep_until_end(&self, copies: adapters::image::Copies) {
+        if let Copies::Kept(c) = &mut *self.copies.lock().unwrap_or_else(|e| e.into_inner()) {
+            c.add(copies);
+        }
+    }
+
+    /// The turn is over: its images are deleted.
+    pub fn drop_copies(&self) {
+        *self.copies.lock().unwrap_or_else(|e| e.into_inner()) = Copies::Over;
     }
 
     /// A review pass starts: nothing the user says reaches it.

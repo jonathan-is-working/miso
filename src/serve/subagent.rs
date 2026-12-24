@@ -58,10 +58,10 @@ pub fn save(state: &Path, c: &Child) -> Result<(), String> {
         return Err("invalid subagent id".into());
     }
     let d = dir(state);
-    std::fs::create_dir_all(&d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
+    crate::private::dir(&d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
     let (path, tmp) = (d.join(format!("{}.json", c.id)), d.join(format!("{}.json.tmp", c.id)));
     let body = serde_json::to_string(c).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    crate::private::write_via(&tmp, &path, body.as_bytes()).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 pub fn load(state: &Path, id: &str) -> Option<Child> {

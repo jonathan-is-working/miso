@@ -327,6 +327,7 @@ impl Runner for ServeRunner<'_> {
         let mut rec = super::live::Recorder::start(
             &self.sh.state_dir,
             self.thread,
+            self.past.kept,
             &agent_id,
             headless::word(spec.role),
             profile.agent,
@@ -666,7 +667,7 @@ pub fn run_turn(
     let profile = exec::headless_profile(&sh.cfg, &decision.profile);
     lock(&sh.usage).agent = Some((kind, decision.profile.model.clone()));
     let mut seen_text = false;
-    let mut rec = super::live::Recorder::start(&sh.state_dir, id, "main", "main", kind, decision.profile.model.as_deref());
+    let mut rec = super::live::Recorder::start(&sh.state_dir, id, past.kept, "main", "main", kind, decision.profile.model.as_deref());
     let main = run_pass(&sh.cfg, &profile, &main_prompt, main_images, resume.as_deref(), cwd, run, &mut |ev| {
         rec.on_event(ev);
         seen_text |= matches!(ev, Event::Text(_) | Event::TextDelta(_));

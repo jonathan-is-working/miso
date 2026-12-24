@@ -127,11 +127,9 @@ fn write_index(state: &Path, thread: &str, rows: &mut [Row]) {
     // one temp file per write: servers of the same thread (and the heartbeat) can write at once
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp = dir.join(format!("{thread}.json.{me}-{}.tmp", SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let _ = std::fs::create_dir_all(dir);
+    let _ = crate::private::dir(dir);
     if let Ok(body) = serde_json::to_string(rows) {
-        if std::fs::write(&tmp, body).and_then(|()| std::fs::rename(&tmp, &path)).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
+        let _ = crate::private::write_via(&tmp, &path, body.as_bytes());
     }
 }
 
@@ -222,14 +220,17 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    pub fn start(state: &Path, thread: &str, id: &str, name: &str, agent: AgentKind, model: Option<&str>) -> Recorder {
-        let enabled = valid_id(thread);
+    /// `kept`: the thread is on disk; nothing is written for one that is not.
+    pub fn start(state: &Path, thread: &str, kept: bool, id: &str, name: &str, agent: AgentKind, model: Option<&str>) -> Recorder {
+        let enabled = kept && valid_id(thread);
         let path = log_path(state, thread, id);
         let log = enabled
             .then(|| {
-                let _ = std::fs::create_dir_all(path.parent()?);
+                let folder = path.parent()?;
+                let _ = crate::private::dir(folder.parent()?);
+                let _ = crate::private::dir(folder);
                 // a pass id comes back in a later turn of the thread (`main`): its log starts afresh
-                std::fs::File::create(&path).ok()
+                crate::private::create(&path).ok()
             })
             .flatten();
         let rec = Recorder {
@@ -509,7 +510,7 @@ mod tests {
     #[test]
     fn the_index_follows_a_pass_and_its_subagents_and_is_written_atomically() {
         let d = tmp("index");
-        let mut r = Recorder::start(&d, "t-1", "main", "main", AgentKind::Claude, Some("m"));
+        let mut r = Recorder::start(&d, "t-1", true, "main", "main", AgentKind::Claude, Some("m"));
         let rows = read_index(&d, "t-1");
         assert_eq!((rows.len(), rows[0].id.as_str(), rows[0].kind.as_str(), rows[0].state()), (1, "main", "fusion", "running"));
         r.on_event(&Event::SubagentStart { id: "toolu_A".into(), name: "Explore".into(), task: "list".into() });
@@ -531,7 +532,7 @@ mod tests {
     #[test]
     fn a_running_row_carries_the_pid_and_heartbeat_of_its_server_and_a_dead_server_keeps_its_own() {
         let d = tmp("heartbeat");
-        let mut rec = Recorder::start(&d, "t-hb", "main", "main", AgentKind::Claude, None);
+        let mut rec = Recorder::start(&d, "t-hb", true, "main", "main", AgentKind::Claude, None);
         let r = read_index(&d, "t-hb").remove(0);
         assert_eq!(r.pid, Some(std::process::id()));
         assert!(r.heartbeat.is_some_and(|h| now_ms().saturating_sub(h) < 5_000));
@@ -550,7 +551,7 @@ mod tests {
     #[test]
     fn the_log_gets_one_json_line_per_event() {
         let d = tmp("log");
-        let mut r = Recorder::start(&d, "t-2", "pass-judge-0", "judge", AgentKind::Codex, None);
+        let mut r = Recorder::start(&d, "t-2", true, "pass-judge-0", "judge", AgentKind::Codex, None);
         r.on_event(&Event::TextDelta("hi".into()));
         r.on_event(&Event::ToolCall { id: "c1".into(), title: "Bash ls".into(), input: Value::Null });
         r.on_event(&Event::ToolResult { id: "c1".into(), ok: true, output: "a b".into() });
@@ -566,7 +567,7 @@ mod tests {
     #[test]
     fn a_background_launch_does_not_end_the_row_but_its_notification_does() {
         let d = tmp("bg");
-        let mut r = Recorder::start(&d, "t-3", "main", "main", AgentKind::Claude, None);
+        let mut r = Recorder::start(&d, "t-3", true, "main", "main", AgentKind::Claude, None);
         r.on_event(&Event::SubagentStart { id: "a".into(), name: "w".into(), task: "t".into() });
         r.on_event(&Event::ToolResult { id: "a".into(), ok: true, output: "Async agent launched".into() });
         assert_eq!(read_index(&d, "t-3")[1].state(), "running");
@@ -592,7 +593,7 @@ mod tests {
     #[test]
     fn an_invalid_thread_id_records_nothing() {
         let d = tmp("bad");
-        let mut r = Recorder::start(&d, "../x", "main", "main", AgentKind::Claude, None);
+        let mut r = Recorder::start(&d, "../x", true, "main", "main", AgentKind::Claude, None);
         r.on_event(&Event::TextDelta("x".into()));
         r.finish(true);
         assert!(!d.join("agents").exists());

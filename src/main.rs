@@ -15,6 +15,7 @@ mod interactive;
 mod kdiff;
 mod kitty_setup;
 mod limits;
+mod private;
 mod proc;
 mod quotas;
 mod refresh;

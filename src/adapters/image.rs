@@ -110,10 +110,10 @@ pub fn prepare(raw: Vec<u8>, name: &str, dir: &Path) -> Result<Image, String> {
             }
         }
     }
-    std::fs::create_dir_all(dir).map_err(|e| format!("{name}: {e}"))?;
+    crate::private::dir(dir).map_err(|e| format!("{name}: {e}"))?;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let path = dir.join(format!("{stamp:x}-{}.{}", bytes.len(), ext(mime)));
-    std::fs::write(&path, &bytes).map_err(|e| format!("{name}: {e}"))?;
+    crate::private::create(&path).and_then(|mut f| std::io::Write::write_all(&mut f, &bytes)).map_err(|e| format!("{name}: {e}"))?;
     Ok(Image { mime, bytes: Arc::new(bytes), path })
 }
 
@@ -129,8 +129,6 @@ fn data_url(url: &str) -> Result<Vec<u8>, String> {
 /// Writes the image of a data URL into `dir`, named after its content (the same picture is kept
 /// once), readable by the user only. None when it is no data URL, no image, or cannot be written.
 pub fn store_data_url(url: &str, dir: &Path) -> Option<PathBuf> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let bytes = url.starts_with("data:").then(|| data_url(url).ok()).flatten()?;
     let mime = sniff(&bytes)?;
     // FNV-1a and the size: a name, not a checksum
@@ -139,12 +137,32 @@ pub fn store_data_url(url: &str, dir: &Path) -> Option<PathBuf> {
     if path.exists() {
         return Some(path);
     }
-    std::fs::create_dir_all(dir).ok()?;
-    let tmp = path.with_extension("tmp");
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).ok()?;
-    f.write_all(&bytes).ok()?;
-    std::fs::rename(&tmp, &path).ok()?;
+    crate::private::dir(dir).ok()?;
+    crate::private::write_via(&path.with_extension("tmp"), &path, &bytes).ok()?;
     Some(path)
+}
+
+/// Miso's copies of images, deleted when this goes: once the turn that uses them is over, or when
+/// it does not start.
+#[derive(Debug, Default)]
+pub struct Copies(Vec<PathBuf>);
+
+impl Copies {
+    pub fn of(images: &[Image]) -> Copies {
+        Copies(images.iter().map(|i| i.path.clone()).collect())
+    }
+
+    pub fn add(&mut self, mut other: Copies) {
+        self.0.append(&mut other.0);
+    }
+}
+
+impl Drop for Copies {
+    fn drop(&mut self) {
+        for p in &self.0 {
+            let _ = std::fs::remove_file(p);
+        }
+    }
 }
 
 /// The images of an `input` array (`localImage` paths, `image` data URLs), each made ready, and the

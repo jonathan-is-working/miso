@@ -166,8 +166,9 @@ impl Server {
         let listener = TcpListener::bind(hostport).map_err(|e| format!("cannot listen on {hostport}: {e}"))?;
         let addr = listener.local_addr().map_err(|e| e.to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-        let _ = std::fs::create_dir_all(&state_dir);
-        history::make_private(&state_dir);
+        let _ = crate::private::dir(&state_dir);
+        // what an earlier version wrote open to other users
+        crate::private::tighten(&state_dir);
         let shared = Arc::new(Shared {
             repos: Mutex::new(Default::default()),
             guarding: Default::default(),
@@ -437,13 +438,13 @@ fn trace(sh: &Shared, dir: &str, v: &Value) {
     if std::env::var_os("MISO_SERVE_TRACE").is_none() {
         return;
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(sh.state_dir.join("serve-trace.jsonl")) {
+    if let Ok(mut f) = crate::private::append(&sh.state_dir.join("serve-trace.jsonl")) {
         let _ = writeln!(f, "{}", json!({"dir": dir, "msg": v}));
     }
 }
 
 fn debug_log(sh: &Shared, line: &str) {
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(sh.state_dir.join("serve-debug.log")) {
+    if let Ok(mut f) = crate::private::append(&sh.state_dir.join("serve-debug.log")) {
         let _ = writeln!(f, "{line}");
     }
 }
@@ -483,7 +484,7 @@ fn save_default(sh: &Shared, key: &str, value: &Value) {
     let path = sh.state_dir.join("defaults.json");
     let mut v: Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}));
     v[key] = value.clone();
-    let _ = std::fs::write(path, v.to_string());
+    let _ = crate::private::write_via(&path.with_extension("tmp"), &path, v.to_string().as_bytes());
 }
 
 /// The level shown for a thread: its own, else the saved default, else `medium`.
@@ -1063,6 +1064,8 @@ fn steer_turn(sh: &Arc<Shared>, p: &Value) -> Rpc {
     let input = p["input"].as_array().cloned().unwrap_or_default();
     let text = input_text(&input);
     let (images, bad) = crate::adapters::image::collect(&input, &sh.state_dir.join("images"));
+    // deleted here unless the agent took the message: it may read them until the turn ends
+    let copies = crate::adapters::image::Copies::of(&images);
     if text.trim().is_empty() && images.is_empty() {
         let why = bad.first().cloned().unwrap_or_else(|| "input must not be empty".into());
         return Err((INVALID_PARAMS, why));
@@ -1081,6 +1084,7 @@ fn steer_turn(sh: &Arc<Shared>, p: &Value) -> Rpc {
     let input = exec::SteerInput { client_id: p["clientUserMessageId"].as_str().map(String::from), items: input };
     match run.steer(input, &text, &images) {
         Ok(()) => {
+            run.keep_until_end(copies);
             debug_log(sh, &format!("turn/steer delivered to the running agent ({} chars)", text.chars().count()));
             Ok(json!({"turnId": actual}))
         }
@@ -1105,6 +1109,7 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
     let request = input_text(&input);
     // each image is read now, while the file the client named still exists
     let (images, bad_images) = crate::adapters::image::collect(&input, &sh.state_dir.join("images"));
+    let copies = crate::adapters::image::Copies::of(&images);
     let turn_id = new_id(sh);
     let run = Arc::new(exec::Running::default());
     let (cwd, title_helper) = {
@@ -1159,9 +1164,8 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
                 let asked = if request.trim().is_empty() { "Look at the attached image(s).".to_string() } else { request.clone() };
                 turn::run_turn(&sh, &id, &tr, &asked, &images, &cwd, &run, &send);
             }
-            for i in &images {
-                let _ = std::fs::remove_file(&i.path);
-            }
+            drop(copies);
+            run.drop_copies();
             let mut turn_json = lock(&tr).history_turn();
             history::keep_images(&sh.state_dir, &id, &mut turn_json);
             if let Some(t) = lock(&sh.threads).get_mut(&id) {

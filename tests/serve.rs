@@ -2065,6 +2065,24 @@ fn an_image_sent_while_claude_works_is_a_native_block_of_the_message() {
     assert!(std::fs::read_to_string(&log).unwrap().contains(&format!("stdin-image: image/png:{}", png_len())));
     assert!(final_text(&notes).contains("this picture"));
     assert!(user_texts(&completed_items(&notes)).iter().any(|u| u.0 == "i1"));
+    no_image_left(&f);
+    // a message that reaches no turn leaves none either
+    let input = json!([{"type": "localImage", "path": pasted.display().to_string()}]);
+    let (r, _) = call(&mut ws, "late", "turn/steer", json!({"threadId": thread, "expectedTurnId": turn, "input": input}));
+    assert!(r["error"].is_object(), "{r}");
+    let (r, _) = call(&mut ws, "nowhere", "turn/start", json!({"threadId": "none", "input": input}));
+    assert!(r["error"].is_object(), "{r}");
+    no_image_left(&f);
+}
+
+/// Miso's copies of the images are deleted a moment after the end of the turn is told.
+fn no_image_left(f: &Fixture) {
+    let left = || std::fs::read_dir(f.dir.join("state/serve/images")).unwrap().count();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while left() > 0 {
+        assert!(Instant::now() < deadline, "{} image(s) left", left());
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -2480,4 +2498,71 @@ fn a_revision_stopped_before_its_first_call_keeps_the_size_of_the_context() {
     assert_eq!(n.last().unwrap()["params"]["turn"]["status"], "interrupted");
     let t = stored(&f, &thread);
     assert_eq!((t["holder"].as_str(), t["ctx_tokens"].as_u64()), (Some("claude"), Some(150)), "{t}");
+}
+
+/// Every file and folder under `p`, itself included, with its mode.
+fn modes(p: &Path) -> Vec<(PathBuf, bool, u32)> {
+    use std::os::unix::fs::PermissionsExt;
+    let m = std::fs::symlink_metadata(p).unwrap();
+    let mut all = vec![(p.to_path_buf(), m.is_dir(), m.permissions().mode() & 0o777)];
+    if m.is_dir() {
+        std::fs::read_dir(p).unwrap().flatten().for_each(|e| all.extend(modes(&e.path())));
+    }
+    all
+}
+
+fn assert_private(p: &Path) {
+    for (path, is_dir, mode) in modes(p) {
+        assert_eq!(mode, if is_dir { 0o700 } else { 0o600 }, "{}", path.display());
+    }
+}
+
+#[test]
+fn the_state_of_the_server_is_private_and_an_old_one_becomes_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let (mut f, _) = two_agents("private", &[("MISO_SERVE_TRACE", "1".into())], "");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start_input(
+        &mut ws,
+        &thread,
+        json!([{"type": "text", "text": "use agents", "text_elements": []}, {"type": "image", "url": format!("data:image/png;base64,{PNG_B64}")}]),
+    );
+    until_completed(&mut ws);
+    turn_on(&mut ws, &thread, "cl", "use agents");
+    drop(ws);
+    let state = f.dir.join("state/serve");
+    let agents = state.join("agents");
+    for p in [
+        state.join("serve-debug.log"),
+        state.join("serve-trace.jsonl"),
+        state.join("subagents"),
+        state.join("attachments").join(&thread),
+        agents.join(format!("{thread}.json")),
+        agents.join(&thread).join("main.jsonl"),
+    ] {
+        assert!(p.exists(), "{}", p.display());
+    }
+    let _ = f.server.kill();
+    let _ = f.server.wait();
+    assert_private(&state);
+    // as an earlier version left it
+    for (p, is_dir, _) in modes(&state) {
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(if is_dir { 0o755 } else { 0o644 })).unwrap();
+    }
+    restart(&mut f);
+    assert_private(&state);
+}
+
+#[test]
+fn an_ephemeral_conversation_leaves_no_live_log() {
+    let (f, _) = two_agents("ephemeral", &[], "");
+    let mut ws = client(&f);
+    handshake(&mut ws, &f.project);
+    let (r, _) = call(&mut ws, "e", "thread/start", json!({"cwd": f.project, "ephemeral": true}));
+    let thread = r["result"]["thread"]["id"].as_str().unwrap().to_string();
+    let n = turn_on(&mut ws, &thread, "cl", "say hello");
+    assert_eq!(n.last().unwrap()["params"]["turn"]["status"], "completed");
+    let agents = f.dir.join("state/serve/agents");
+    assert!(!agents.join(&thread).exists() && !agents.join(format!("{thread}.json")).exists());
 }
