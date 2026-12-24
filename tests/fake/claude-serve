@@ -41,7 +41,11 @@ case "$prompt" in *"use agents"*)  # two parallel native subagents, as `claude -
 esac
 [ -n "$FAKE_EXTRA_FILE" ] && [ ! -e "$FAKE_EXTRA_FILE" ] && printf 'not the draft\n' > "$FAKE_EXTRA_FILE"
 case "$*" in *"--model e"*) printf 'better\n' > hello.txt; echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"escalated: fixed\"}]}}"; echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"escalated: fixed\",\"session_id\":\"$sid\",\"total_cost_usd\":0.02,\"usage\":{\"input_tokens\":20,\"output_tokens\":9}}"; exit 0 ;; esac
-case "$prompt" in "two calls")  # two model calls, then the totals of the turn
+if [ -n "$FAKE_HANG" ]; then case "$*:$prompt" in *"--resume"*"fix the greeting"*)  # a revision that never calls the model
+  touch "$FAKE_HANG"; sleep 30; exit 1 ;;
+esac; fi
+case "$prompt" in "two calls"*) printf 'hello\n' > hello.txt ;; esac
+case "$prompt" in "two calls"*)  # two model calls, then the totals of the turn
   echo '{"type":"assistant","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":80,"output_tokens":10},"content":[]}}'
   echo '{"type":"assistant","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":120,"output_tokens":20},"content":[{"type":"text","text":"done"}]}}'
   echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"session_id\":\"$sid\",\"usage\":{\"input_tokens\":8900,\"output_tokens\":100}}"

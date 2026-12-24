@@ -12,6 +12,7 @@ echo '{"type":"turn.started"}'
 case "${FAKE_VERDICT:-accept}" in
   accept) body='{"verdict":"accept","issues":[],"summary":"looks right"}' ;;
   reject) body='{"verdict":"reject","issues":[{"severity":"high","file":"hello.txt","line":1,"message":"the greeting is wrong"},{"severity":"low","file":"hello.txt","line":1,"message":"missing newline"}],"summary":"wrong"}' ;;
+  revise-high) body='{"verdict":"revise","issues":[{"severity":"high","file":"hello.txt","line":1,"message":"fix the greeting"}],"summary":"fix"}' ;;
   revise) body='{"verdict":"revise","issues":[{"severity":"medium","file":"hello.txt","line":1,"message":"tweak the greeting"}],"summary":"small fix"}' ;;
 esac
 text=$(printf '```json\n%s\n```' "$body" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')

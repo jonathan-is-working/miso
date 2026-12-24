@@ -257,6 +257,12 @@ fn took_in(out: &PassOut) -> bool {
     out.session.is_some() && (out.status == Status::Finished || out.status == Status::Interrupted && started)
 }
 
+/// Whether the router can keep a conversation on `agent`: one of its profiles answers messages.
+fn can_hold(cfg: &Config, agent: AgentKind) -> bool {
+    let answers = |p: &Profile| p.roles.is_empty() || p.roles.contains(&fusion::Role::Main);
+    cfg.profiles.iter().any(|p| p.enabled && p.agent == agent && answers(p))
+}
+
 /// The passes after the main one, as the client sees them: the writing passes stream like a
 /// normal pass under a header, the reviewers only leave their verdict.
 struct ServeRunner<'a> {
@@ -378,8 +384,17 @@ impl Runner for ServeRunner<'_> {
                 t.seen.iter_mut().for_each(|s| *s = (*s).min(before));
                 if let Some(s) = &out.session {
                     t.sessions[kind] = Some(s.clone());
+                    let held = t.holder == Some(spec.profile.agent);
+                    // the work that stands is this agent's: the next turn goes on with it (not with
+                    // one that has no profile to answer with, which the router could not keep)
+                    if took_in(&out) && can_hold(cfg, spec.profile.agent) {
+                        t.holder = Some(spec.profile.agent);
+                        t.last_profile = Some(spec.profile.id.clone());
+                    }
                     if t.holder == Some(spec.profile.agent) {
-                        t.ctx_tokens = out.context;
+                        // a pass stopped before its first call leaves the context as it was
+                        let as_before = t.ctx_tokens.filter(|_| held && spec.resume.is_some() && out.usage.input_tokens.is_none());
+                        t.ctx_tokens = out.context.or(as_before);
                     }
                     if took_in(&out) && told {
                         t.seen[kind] = before + 1;

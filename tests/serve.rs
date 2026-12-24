@@ -2352,13 +2352,17 @@ fn an_interrupted_turn_is_not_told_again_to_the_agent_that_was_doing_it() {
 /// told at the next turn that its draft was put back and what replaced it.
 /// Tier high: a main claude, a codex judge and a codex to escalate to.
 fn other_escalation(tag: &str, envs: &[(&str, String)]) -> Fixture {
+    escalation_with(tag, envs, "[\"escalate\"]")
+}
+
+fn escalation_with(tag: &str, envs: &[(&str, String)], roles: &str) -> Fixture {
     let cfg = |fake: &Path| {
         let codex = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/codex-serve");
         format!(
             "reference = \"main-fast\"\n[cli]\nclaude = \"{}\"\ncodex = \"{}\"\nantigravity = \"/nonexistent/agy\"\n[chat]\npermissions = \"edits\"\n[routing]\ntier = \"high\"\ncatalog = \"off\"\nreview_min_lines = 1\nlearn = false\n\
-             [[profile]]\nid = \"main-fast\"\nagent = \"claude\"\nmodel = \"m\"\nclass = \"fast\"\nroles = [\"main\"]\n\
+             [[profile]]\nid = \"main-fast\"\nagent = \"claude\"\nmodel = \"m\"\nclass = \"balanced\"\nroles = [\"main\"]\n\
              [[profile]]\nid = \"judge-bal\"\nagent = \"codex\"\nmodel = \"j\"\nclass = \"balanced\"\nroles = [\"judge\", \"critic\"]\n\
-             [[profile]]\nid = \"esc-top\"\nagent = \"codex\"\nmodel = \"e\"\nclass = \"frontier\"\nroles = [\"escalate\"]\n",
+             [[profile]]\nid = \"esc-top\"\nagent = \"codex\"\nmodel = \"e\"\nclass = \"frontier\"\nroles = {roles}\n",
             fake.display(),
             codex.display()
         )
@@ -2411,4 +2415,69 @@ fn the_size_of_a_conversation_is_its_last_context_not_the_sum_of_its_calls() {
     // `codex exec` only tells the total of the turn: unknown rather than wrong
     turn_on(&mut ws, &thread, "cx", "go on");
     assert_eq!(ctx_tokens(&f, &thread), Value::Null);
+}
+
+fn stored(f: &Fixture, thread: &str) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(f.dir.join(format!("state/serve/threads/{thread}.json"))).unwrap()).unwrap()
+}
+
+#[test]
+fn the_agent_whose_escalation_stands_holds_the_conversation() {
+    let log = std::env::temp_dir().join(format!("miso-serve-prompts-holder-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let envs = [("FAKE_VERDICT", "reject".to_string()), ("FAKE_PROMPTS", log.display().to_string())];
+    let f = escalation_with("esc-holder", &envs, "[\"main\", \"escalate\"]");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    // a context of 150 tokens for the main agent, whose draft is then rejected
+    let all = commentary(&turn_on(&mut ws, &thread, "miso-high", "two calls")).join("\n");
+    assert!(all.contains("escalated to esc-top"), "{all}");
+    let t = stored(&f, &thread);
+    assert_eq!((t["holder"].as_str(), t["last_profile"].as_str()), (Some("codex"), Some("esc-top")), "{t}");
+    assert_eq!(t["ctx_tokens"], Value::Null, "not the size of the other agent's session");
+    // nothing picked by hand: the router keeps the agent that did the work, which knows it all
+    turn_on(&mut ws, &thread, "miso-high", "rename the button");
+    let p = prompts(&log);
+    assert_eq!(p[3], ("codex".to_string(), "rename the button".to_string()), "{p:?}");
+}
+
+#[test]
+fn an_escalation_by_an_agent_that_only_escalates_leaves_the_holder() {
+    let f = other_escalation("esc-only", &[("FAKE_VERDICT", "reject".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    turn_on(&mut ws, &thread, "miso-high", "two calls");
+    let t = stored(&f, &thread);
+    assert_eq!((t["holder"].as_str(), t["ctx_tokens"].as_u64()), (Some("claude"), Some(150)), "{t}");
+}
+
+#[test]
+fn a_revision_stopped_before_its_first_call_keeps_the_size_of_the_context() {
+    let hang = std::env::temp_dir().join(format!("miso-serve-hang-{}", std::process::id()));
+    let _ = std::fs::remove_file(&hang);
+    let cfg = |fake: &Path| {
+        let codex = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/codex-serve");
+        format!(
+            "reference = \"m\"\n[cli]\nclaude = \"{}\"\ncodex = \"{}\"\nantigravity = \"/nonexistent/agy\"\n[chat]\npermissions = \"edits\"\n[routing]\ntier = \"high\"\ncatalog = \"off\"\nreview_min_lines = 1\nlearn = false\n\
+             [[profile]]\nid = \"m\"\nagent = \"claude\"\nmodel = \"m\"\nclass = \"fast\"\nroles = [\"main\"]\n\
+             [[profile]]\nid = \"j\"\nagent = \"codex\"\nmodel = \"j\"\nclass = \"balanced\"\nroles = [\"judge\", \"critic\"]\n",
+            fake.display(),
+            codex.display()
+        )
+    };
+    let f = fixture_with("revise-hang", &cfg, &[("FAKE_VERDICT", "revise-high".into()), ("FAKE_HANG", hang.display().to_string())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start_on(&mut ws, &thread, "miso-high", "two calls");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !hang.exists() {
+        assert!(Instant::now() < deadline, "no revision started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    send(&mut ws, json!({"id": "int", "method": "turn/interrupt", "params": {"threadId": thread, "turnId": turn}}));
+    let n = until_completed(&mut ws);
+    assert_eq!(n.last().unwrap()["params"]["turn"]["status"], "interrupted");
+    let t = stored(&f, &thread);
+    assert_eq!((t["holder"].as_str(), t["ctx_tokens"].as_u64()), (Some("claude"), Some(150)), "{t}");
 }
