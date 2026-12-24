@@ -6,6 +6,10 @@ All notable changes to Miso are listed here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **A project's own `miso.toml` can no longer choose what runs on your machine.** Miso loads that file automatically, so a cloned repository could name the program started in place of claude, codex or agy, or the address an API key is sent to. See the README for what is taken from your own configuration instead.
+
 ### Added
 
 - **An agent that takes a conversation over knows what happened.** With `miso serve`, switching from one agent to another (quota, failure, a model picked by hand, an escalation of the review) sent it only the latest message. It now gets the turns it did not see: requests, answers, commands with their exit code and output, files changed, what a reviewer said and what was put back. A returning agent gets only what it missed, the same agent again gets nothing. The newest turns go first within `[chat] context_chars`; when something is left out or shortened, a complete record is written next to the thread and the agent is pointed at it. Well-known secret shapes are masked. The router's selector sees the last three exchanges again, and a turn that follows a change of five files or more counts as wide. Stored conversations are now readable by their owner only.

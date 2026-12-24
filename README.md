@@ -64,7 +64,7 @@ miso doctor                                         # verify CLIs, models, selec
 miso                                                # the Codex UI, routed by Miso, in any repo
 ```
 
-Configuration lookup order: `--config <file>` → `$MISO_CONFIG` (the older `$SR_CONFIG` still works) → `./miso.toml` → `~/.config/miso/config.toml`. See [`config.example.toml`](config.example.toml) for profiles, permissions, sticky routing, and selector setup (CLI subscription or Anthropic/OpenAI-compatible API).
+Configuration lookup order: `--config <file>` → `$MISO_CONFIG` (the older `$SR_CONFIG` still works) → `./miso.toml` → `~/.config/miso/config.toml`. A `./miso.toml` found in a project chooses models and routing only: `[cli]`, `[[acp]]`, `[selector]`, `[native_router]`, a profile's `extra_args` and `mode`, and looser permissions are taken from your own file instead, with a warning, since anyone can put that file in a repository. Name it with `--config` (after the sub-command) to trust it whole. See [`config.example.toml`](config.example.toml) for profiles, permissions, sticky routing, and selector setup (CLI subscription or Anthropic/OpenAI-compatible API).
 
 Permission levels (`chat.permissions`: `read`, `edits`, `auto`, `all`) are enforced by each CLI, and each CLI supports only some of them (claude: all four; codex and agy: `read`, `edits`, `all`). A level an agent lacks runs as the nearest stricter one it has. If it only has looser ones, it runs as the nearest looser one and Miso warns (`miso route`). Set `chat.strict_permissions = true` to stop routing to such an agent instead; `miso route` gives the reason. `miso doctor` prints the agent by level table (native, stricter, looser).
 

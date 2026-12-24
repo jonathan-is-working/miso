@@ -257,27 +257,39 @@ fn main() -> ExitCode {
     }
 }
 
-fn config_path(explicit: Option<&Path>, project_root: &Path) -> Result<PathBuf, String> {
-    if let Some(p) = explicit {
-        return Ok(p.to_path_buf());
+/// The user's own configuration file, whether it exists or not.
+fn global_config() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("miso/config.toml"))
+}
+
+/// The configuration in force, and what was ignored of a project's own file (see
+/// `Config::load_project`). A file named by the user (`--config`, `$MISO_CONFIG`) is theirs.
+fn load_config(explicit: Option<&Path>, project_root: &Path) -> Result<(Config, Option<String>), String> {
+    if let Some(p) = explicit.map(PathBuf::from).or_else(|| sessions::env_pref("CONFIG").map(PathBuf::from)) {
+        return Ok((Config::load(&p)?, None));
     }
-    if let Some(p) = sessions::env_pref("CONFIG") {
-        return Ok(PathBuf::from(p));
-    }
+    let global = global_config().ok_or("HOME is not set")?;
     // ./smart-router.toml: the project's former name
     for name in ["miso.toml", "smart-router.toml"] {
         let local = project_root.join(name);
         if local.is_file() {
-            return Ok(local);
+            let (cfg, ignored) = Config::load_project(&local, Some(&global).filter(|g| g.is_file()).map(PathBuf::as_path))?;
+            let note = (!ignored.is_empty()).then(|| {
+                format!(
+                    "{} belongs to the project, ignored in it: {}. To allow them, put them in {}, or name the file with --config",
+                    local.display(),
+                    ignored.join(", "),
+                    global.display()
+                )
+            });
+            return Ok((cfg, note));
         }
     }
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .ok_or("HOME is not set")?;
-    let global = base.join("miso/config.toml");
     if global.is_file() {
-        return Ok(global);
+        return Ok((Config::load(&global)?, None));
     }
     Err(format!("no configuration found. Copy config.example.toml to {} (or ./miso.toml, or --config)", global.display()))
 }
@@ -304,7 +316,10 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
     let st = Style::detect();
     let (config_arg, eco, tier_arg) = (cli.config.clone(), cli.eco, cli.tier.clone());
     let load_cfg = || {
-        let mut cfg = Config::load(&config_path(config_arg.as_deref(), &root)?)?;
+        let (mut cfg, note) = load_config(config_arg.as_deref(), &root)?;
+        if let Some(n) = note {
+            eprintln!("{}", st.yellow(&format!("warning: {n}")));
+        }
         apply_routing(&mut cfg, eco, tier_arg.as_deref())?;
         Ok::<Config, String>(cfg)
     };
