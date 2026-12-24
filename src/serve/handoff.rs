@@ -565,7 +565,8 @@ pub fn prepare(state: &Path, id: &str, kept: bool, turns: &[Value], from: usize,
         return Some(h);
     }
     match history::save_transcript(state, id, &transcript(turns)) {
-        Ok(path) => fitted(Some(&path), &mut budget),
+        // the line that names the file may be what does not fit: better without it than nothing
+        Ok(path) => fitted(Some(&path), &mut budget).or(Some(h)),
         Err(_) => Some(h),
     }
 }
@@ -723,6 +724,19 @@ mod tests {
         }
         // an agent that takes over is still told where the picture is
         assert!(build(&[with_picture("look")], 0, 5000, None).unwrap().block.contains("(attached image: /tmp/shots/x.png)"));
+    }
+
+    #[test]
+    fn a_handoff_that_just_fits_is_not_lost_for_the_line_about_its_file() {
+        let state = std::env::temp_dir().join(format!("miso-handoff-edge-{}", std::process::id()));
+        let turns = talk(1, 900);
+        // the smallest block there is: no shorter one could make room for the line
+        let bare = build(&turns, 0, 1, None).unwrap();
+        let request = "x".repeat(ARG_BYTES - bare.block.len());
+        let h = prepare(&state, "abc", true, &turns, 0, 1, &request).unwrap();
+        assert_eq!(h, bare);
+        assert!(prepare(&state, "abc", true, &turns, 0, 1, &format!("{request}x")).is_none());
+        let _ = std::fs::remove_dir_all(&state);
     }
 
     #[test]
