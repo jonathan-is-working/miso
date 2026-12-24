@@ -843,7 +843,7 @@ fn decide_auto_in(
 
 /// Signals and required class of a request, with the conversation input.
 fn fusion_ctx(table: &fusion::table::Table, prompt: &str, tier: fusion::Tier, input: &fusion::Input) -> FusionCtx {
-    let signals = fusion::signals::signals(prompt, input.changed_files);
+    let signals = fusion::signals::signals_after(prompt, input.changed_files, &input.exchanges);
     let (required, _) = fusion::policy::class_in(table, &signals, tier);
     FusionCtx { signals, required, exchanges: input.exchanges.clone() }
 }

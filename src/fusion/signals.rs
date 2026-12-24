@@ -45,7 +45,7 @@ impl fmt::Display for Scope {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Risk {
     Low,
     High,
@@ -352,6 +352,65 @@ pub fn signals(request: &str, recent_changed_files: usize) -> Signals {
     }
 }
 
+/// Words that make a short request lean on what was said before it.
+const REFERENCES: &[&str] = &[
+    "pareil",
+    "de même",
+    "idem",
+    "le reste",
+    "la suite",
+    "les autres",
+    "l'autre",
+    "aussi",
+    "également",
+    "ça",
+    "ca",
+    "cela",
+    "celui-là",
+    "celle-là",
+    "ceux-là",
+    "le même",
+    "la même",
+    "same",
+    "the rest",
+    "the others",
+    "the other",
+    "also",
+    "too",
+    "it",
+    "that",
+    "this",
+    "them",
+    "those",
+];
+
+/// A short request that only makes sense with the previous one ("go", "fix it", "pareil pour le
+/// reste"). One that names a file, or only asks a question, stands on its own.
+fn leans_on_previous(request: &str, s: &Signals) -> bool {
+    s.continuation
+        || (request.chars().count() < 120
+            && s.paths.is_empty()
+            && !matches!(s.kind, Kind::Question | Kind::Explain)
+            && has_any(&request.to_lowercase().replace('’', "'"), REFERENCES))
+}
+
+/// [`signals`], for a request that follows `before` (oldest first): a follow-up is as risky as the
+/// request it leans on. Raises the risk, never lowers it.
+pub fn signals_after(request: &str, recent_changed_files: usize, before: &[super::Exchange]) -> Signals {
+    let mut s = signals(request, recent_changed_files);
+    if !leans_on_previous(request, &s) {
+        return s;
+    }
+    for e in before.iter().rev() {
+        let past = signals(&e.user, 0);
+        s.risk = s.risk.max(past.risk);
+        if !leans_on_previous(&e.user, &past) {
+            break;
+        }
+    }
+    s
+}
+
 /// Case-sensitive whole word (the SQL keyword `DROP` must not match "drop the idea").
 fn has_word_exact(text: &str, word: &str) -> bool {
     text.split(|c: char| !is_word(c)).any(|w| w == word)
@@ -360,6 +419,27 @@ fn has_word_exact(text: &str, word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_follow_up_is_as_risky_as_what_it_leans_on() {
+        let after = |r: &str, before: &[&str]| {
+            let b: Vec<_> = before.iter().map(|u| crate::fusion::Exchange { user: u.to_string(), ..Default::default() }).collect();
+            signals_after(r, 0, &b).risk
+        };
+        const AUTH: &str = "refactor the auth middleware";
+        assert_eq!(sig(AUTH).risk, Risk::High);
+        for r in ["go", "oui", "fix it", "corrige ça", "pareil pour le reste", "fais aussi les tests"] {
+            assert_eq!(after(r, &[AUTH]), Risk::High, "{r}");
+            assert_eq!(after(r, &[AUTH, "ok"]), Risk::High, "{r}: through another follow-up");
+            assert_eq!(after(r, &[AUTH, "rename the button"]), Risk::Low, "{r}: a new subject came between");
+            assert_eq!(after(r, &[]), Risk::Low, "{r}");
+        }
+        // stands on its own: a subject, a file, a question, a long request
+        for r in ["rename the button", "merci", "fix it in src/ui.rs", "c'est quoi ça ?"] {
+            assert_eq!(after(r, &[AUTH]), Risk::Low, "{r}");
+        }
+        assert_eq!(after(&format!("write it {}", "word ".repeat(30)), &[AUTH]), Risk::Low);
+    }
 
     fn sig(r: &str) -> Signals {
         signals(r, 0)

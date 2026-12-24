@@ -585,6 +585,7 @@ pub fn run_turn(
         handoff_chars: handoff::build(&past.turns, 0, sh.cfg.chat.context_chars, None).map(|h| h.block.chars().count()),
         ..fusion::Input::default()
     };
+    let before = convo.exchanges.clone();
     let routed = exec::route_with_images(&sh.cfg, cwd, request, &pick, effort.as_deref(), holder, !images.is_empty(), convo);
     let (decision, notes) = match routed {
         Ok(r) => r,
@@ -688,8 +689,8 @@ pub fn run_turn(
     // the request is quoted in the prompt of the other passes: it says that images go with it
     let review_request =
         if images.is_empty() { request.to_string() } else { format!("{request}\n({} image(s) attached by the user)", images.len()) };
-    // the kind and the risk of what the user asked
-    let sig = fusion::signals::signals(request, 0);
+    // the kind and the risk of what the user asked, in the light of what came before
+    let sig = fusion::signals::signals_after(request, 0, &before);
     if let (Some(t), Status::Finished, false) = (fusion_tier, main.status, run.interrupt.load(std::sync::atomic::Ordering::SeqCst)) {
         match &start {
             None => say("◆ review skipped: not a git repository, nothing to read the change from"),
