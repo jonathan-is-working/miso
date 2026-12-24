@@ -5,6 +5,7 @@
 use crate::registry::AgentKind;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// What is kept of one thread.
@@ -45,9 +46,30 @@ pub fn save(state: &Path, t: &Stored) -> Result<(), String> {
     }
     let d = dir(state);
     std::fs::create_dir_all(&d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
-    let (path, tmp) = (d.join(format!("{}.json", t.id)), d.join(format!("{}.json.tmp", t.id)));
     let body = serde_json::to_string(t).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    write_private(&d.join(format!("{}.json", t.id)), &body)
+}
+
+/// Writes a file only its owner can read, whole or not at all.
+fn write_private(path: &Path, body: &str) -> Result<(), String> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let tmp = path.with_extension(format!("{}.tmp", path.extension().unwrap_or_default().to_string_lossy()));
+    let write = || -> std::io::Result<()> {
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+        // one left by a write that was cut short keeps its own mode
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        f.write_all(body.as_bytes())?;
+        std::fs::rename(&tmp, path)
+    };
+    write().map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// Closes to other users the threads written before they were private.
+pub fn make_private(state: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    for e in std::fs::read_dir(dir(state)).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())) {
+        let _ = std::fs::set_permissions(e.path(), std::fs::Permissions::from_mode(0o600));
+    }
 }
 
 pub fn load(state: &Path, id: &str) -> Option<Stored> {
@@ -165,6 +187,21 @@ mod tests {
         assert!(load(&d, "../etc").is_none());
         assert!(save(&d, &thread("a/b", "/x", 1, "x")).is_err());
         assert_eq!(user_text(&a.turns[0]).as_deref(), Some("first"));
+    }
+
+    #[test]
+    fn a_thread_is_readable_by_its_owner_only_an_old_one_too() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("miso-history-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let path = dir(&d).join("aaa.json");
+        let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        save(&d, &thread("aaa", "/x", 1, "p")).unwrap();
+        assert_eq!(mode(), 0o600);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        make_private(&d);
+        assert_eq!(mode(), 0o600);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

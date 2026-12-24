@@ -155,6 +155,7 @@ impl Server {
         let addr = listener.local_addr().map_err(|e| e.to_string())?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let _ = std::fs::create_dir_all(&state_dir);
+        history::make_private(&state_dir);
         let shared = Arc::new(Shared {
             repos: Mutex::new(Default::default()),
             guarding: Default::default(),
