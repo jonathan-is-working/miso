@@ -90,6 +90,12 @@ fn up(c: [u8; 3]) -> String {
     format!("{:02X}{:02X}{:02X}", c[0], c[1], c[2])
 }
 
+/// `s` as the text of an XML element.
+fn xml_text(s: &str) -> String {
+    let s: String = s.chars().filter(|c| !c.is_control()).collect();
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
 /// The tmTheme of a theme file (`bg`, `text`, `muted`, `accent`, `sel`, `ok`, `warn`, `due`,
 /// `concept`, `theme`, `session`), or `None` when its main colours are missing.
 pub fn miso_theme_from(json: &str) -> Option<String> {
@@ -114,8 +120,8 @@ pub fn miso_theme_from(json: &str) -> Option<String> {
         ("@ADDBG@", mix(ok, bg, t)),
         ("@DELBG@", mix(err, bg, t)),
     ];
-    let mut out =
-        MISO_THEME_TEMPLATE.replace("Miso (your theme file)", &format!("Miso ({})", v["label"].as_str().unwrap_or("your theme file")));
+    let label = xml_text(v["label"].as_str().unwrap_or("your theme file"));
+    let mut out = MISO_THEME_TEMPLATE.replace("Miso (your theme file)", &format!("Miso ({label})"));
     for (k, c) in fills {
         out = out.replace(k, &up(c));
     }
@@ -263,6 +269,10 @@ mod tests {
         let json = r##"{"label":"Kansō mist","bg":"#22262d","text":"#C5C9C7","muted":"#909398","accent":"#938AA9","sel":"#393B44","due":"#c4746e","warn":"#c4b28a","ok":"#8a9a7b","theme":"#a292a3","session":"#6A9589","concept":"#658594"}"##;
         let t = super::miso_theme_from(json).unwrap();
         assert!(t.contains("Miso (Kansō mist)") && t.contains("#22262D") && t.contains("#938AA9") && !t.contains('@'), "{t}");
+        // a label is text, never markup
+        let odd = json.replace("Kansō mist", r"A & B</string><key>x</key>\n");
+        let t = super::miso_theme_from(&odd).unwrap();
+        assert!(t.contains("Miso (A &amp; B&lt;/string&gt;&lt;key&gt;x&lt;/key&gt;)"), "{t}");
         assert!(super::miso_theme_from(r##"{"bg":"#000000"}"##).is_none());
         assert!(super::miso_theme_from("nope").is_none());
         let dir = std::env::temp_dir().join(format!("miso-themes-{}", std::process::id()));

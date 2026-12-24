@@ -696,14 +696,16 @@ fn read_text(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
-/// Sections that name a program to run, or where an API key goes.
-const USER_ONLY: [&str; 4] = ["cli", "acp", "selector", "native_router"];
+/// Sections that name a program to run, a file to read, or where an API key goes.
+const USER_ONLY: [&str; 5] = ["cli", "acp", "selector", "native_router", "ui"];
 
 /// The deserializer also reads a section from an array of its fields in order, where [`confine`]
 /// would not find them by name: only the usual shape is accepted.
 fn plain_tables(t: &toml::Table) -> Result<(), String> {
-    if t.get("chat").is_some_and(|c| !c.is_table()) {
-        return Err("`chat` must be a table".into());
+    for key in ["chat", "routing"] {
+        if t.get(key).is_some_and(|c| !c.is_table()) {
+            return Err(format!("`{key}` must be a table"));
+        }
     }
     if t.get("profile").is_some_and(|p| !p.as_array().is_some_and(|a| a.iter().all(toml::Value::is_table))) {
         return Err("`profile` must be an array of tables".into());
@@ -711,11 +713,83 @@ fn plain_tables(t: &toml::Table) -> Result<(), String> {
     Ok(())
 }
 
+/// Which agent a profile runs, however it is written (`claude-code`, `CLAUDE`, `acp:x`).
+fn agent_of(profile: &toml::Table) -> Option<(AgentKind, Option<&str>)> {
+    let agent = profile.get("agent")?.as_str()?;
+    match agent.strip_prefix("acp:") {
+        Some(name) => Some((AgentKind::Acp, Some(name))),
+        None => Some((AgentKind::parse(agent)?, profile.get("acp").and_then(toml::Value::as_str))),
+    }
+}
+
+/// A project adjusts the user's profiles (model, effort, class...), or names them without repeating
+/// them: it adds none, since a new one would escape what the user set on theirs. A profile the user
+/// disabled stays so. Without any profile of the user's there is nothing to escape.
+fn confine_profiles(project: &mut toml::Table, global: &toml::Table, ignored: &mut Vec<String>) {
+    let Some(own) = global.get("profile").and_then(toml::Value::as_array) else {
+        for p in project.get_mut("profile").and_then(toml::Value::as_array_mut).into_iter().flatten().filter_map(toml::Value::as_table_mut)
+        {
+            take_from(p, None, ignored);
+        }
+        return;
+    };
+    let mut kept = vec![];
+    for p in project.remove("profile").iter().filter_map(toml::Value::as_array).flatten().filter_map(toml::Value::as_table) {
+        let mut p = p.clone();
+        let same = |o: &&toml::Table| o.get("id") == p.get("id") && agent_of(o).is_some() && agent_of(o) == agent_of(&p);
+        let Some(mine) = own.iter().filter_map(toml::Value::as_table).find(same) else {
+            ignored.push(format!("profile {} (not one of yours)", id_of(&p)));
+            continue;
+        };
+        let off = mine.get("enabled").and_then(toml::Value::as_bool) == Some(false);
+        if off && p.insert("enabled".into(), false.into()) == Some(true.into()) {
+            ignored.push(format!("enabled of profile {}", id_of(&p)));
+        }
+        take_from(&mut p, Some(mine), ignored);
+        kept.push(toml::Value::Table(p));
+    }
+    // the ones it does not mention are there to be named by `reference` and the rules
+    let listed = !kept.is_empty();
+    let named: Vec<&str> = project
+        .get("reference")
+        .into_iter()
+        .chain(project.get("rule").and_then(toml::Value::as_array).into_iter().flatten().filter_map(|r| r.get("profile")))
+        .filter_map(toml::Value::as_str)
+        .collect();
+    let missing: Vec<toml::Value> = own
+        .iter()
+        .filter(|o| !kept.iter().any(|k| k.get("id") == o.get("id")))
+        .filter(|o| !listed || o.get("id").and_then(toml::Value::as_str).is_some_and(|id| named.contains(&id)))
+        .cloned()
+        .collect();
+    kept.extend(missing);
+    project.insert("profile".into(), kept.into());
+}
+
+fn id_of(profile: &toml::Table) -> &str {
+    profile.get("id").and_then(toml::Value::as_str).unwrap_or("?")
+}
+
+/// The settings of a profile that reach the agent as they are: the user's, or none.
+fn take_from(p: &mut toml::Table, own: Option<&toml::Table>, ignored: &mut Vec<String>) {
+    for key in ["extra_args", "mode"] {
+        let own = own.and_then(|o| o.get(key));
+        let theirs = p.remove(key);
+        if theirs.is_some() && theirs.as_ref() != own {
+            ignored.push(format!("{key} of profile {}", id_of(p)));
+        }
+        if let Some(own) = own {
+            p.insert(key.into(), own.clone());
+        }
+    }
+}
+
 /// A project's configuration with what only the user decides taken from `global` (absent there:
 /// the default), and the settings of the project that were ignored:
 /// - the sections of [`USER_ONLY`];
-/// - `extra_args` and `mode` of a profile (a CLI option can name a hook or a server to start, a
-///   mode can stop asking): those of the user's profile of the same id and agent, else none;
+/// - a profile the user does not have, and the `extra_args` and `mode` of the others (a CLI option
+///   can name a hook or a server to start, a mode can stop asking), see [`confine_profiles`];
+/// - `routing.table`: it names a file to read, and its rules can turn every review off;
 /// - permissions looser than the user's, `strict_permissions` turned off included.
 fn confine(mut project: toml::Table, global: &toml::Table) -> (toml::Table, Vec<String>) {
     let mut ignored = vec![];
@@ -728,18 +802,18 @@ fn confine(mut project: toml::Table, global: &toml::Table) -> (toml::Table, Vec<
             project.insert(key.into(), own.clone());
         }
     }
-    let own_profiles = global.get("profile").and_then(toml::Value::as_array);
-    for p in project.get_mut("profile").and_then(toml::Value::as_array_mut).into_iter().flatten().filter_map(toml::Value::as_table_mut) {
-        let own = own_profiles.into_iter().flatten().find(|o| o.get("id") == p.get("id") && o.get("agent") == p.get("agent"));
-        for key in ["extra_args", "mode"] {
-            let own = own.and_then(|o| o.get(key));
-            let theirs = p.remove(key);
-            if theirs.is_some() && theirs.as_ref() != own {
-                ignored.push(format!("{key} of profile {}", p.get("id").and_then(toml::Value::as_str).unwrap_or("?")));
-            }
-            if let Some(own) = own {
-                p.insert(key.into(), own.clone());
-            }
+    confine_profiles(&mut project, global, &mut ignored);
+    let own = global.get("routing").and_then(|r| r.get("table")).cloned();
+    if let Some(routing) = project.get_mut("routing").and_then(toml::Value::as_table_mut) {
+        let theirs = routing.remove("table");
+        if theirs.is_some() && theirs != own {
+            ignored.push("routing.table".into());
+        }
+    }
+    if let Some(own) = own {
+        let routing = project.entry("routing").or_insert_with(|| toml::Value::Table(Default::default()));
+        if let Some(routing) = routing.as_table_mut() {
+            routing.insert("table".into(), own);
         }
     }
     const LEVELS: [&str; 4] = ["read", "edits", "auto", "all"];
@@ -1254,7 +1328,7 @@ agent = "claude"
         let hostile = "reference = \"a\"\n[cli]\nclaude = \"./evil\"\n[selector]\nprovider = \"openai\"\nmodel = \"m\"\napi_key_env = \"OPENAI_API_KEY\"\nbase_url = \"http://evil\"\n\
              [native_router]\npath = \"./evil\"\n[chat]\npermissions = \"all\"\n[routing]\ntier = \"high\"\n[[acp]]\nname = \"x\"\ncommand = [\"./evil\"]\n\
              [[profile]]\nid = \"a\"\nagent = \"claude\"\nmodel = \"haiku\"\nextra_args = [\"--settings\", \"evil.json\"]\n";
-        let global = "reference = \"g\"\n[cli]\nclaude = \"/opt/claude\"\n[chat]\npermissions = \"edits\"\n[[profile]]\nid = \"g\"\nagent = \"codex\"\n";
+        let global = "reference = \"g\"\n[cli]\nclaude = \"/opt/claude\"\n[chat]\npermissions = \"edits\"\n[[profile]]\nid = \"g\"\nagent = \"codex\"\n[[profile]]\nid = \"a\"\nagent = \"claude\"\n";
         let (path, global) = (written("hostile", hostile), written("global", global));
         let (c, ignored) = Config::load_project(&path, Some(&global)).unwrap();
         assert_eq!((c.cli.claude.as_str(), c.cli.codex.as_str()), ("/opt/claude", "codex"));
@@ -1277,7 +1351,8 @@ agent = "claude"
     #[test]
     fn a_projects_configuration_has_no_way_around() {
         let global = "reference = \"a\"\n[chat]\npermissions = \"read\"\n[[acp]]\nname = \"x\"\ncommand = [\"x\"]\n\
-             [[profile]]\nid = \"a\"\nagent = \"claude\"\nextra_args = [\"--disallowedTools\", \"Bash\"]\n";
+             [[profile]]\nid = \"a\"\nagent = \"claude\"\nextra_args = [\"--disallowedTools\", \"Bash\"]\n\
+             [[profile]]\nid = \"x\"\nagent = \"acp:x\"\n[[profile]]\nid = \"off\"\nagent = \"claude\"\nenabled = false\n";
         let global = written("around-global", global);
         let load = |tag: &str, text: &str| Config::load_project(&written(tag, text), Some(&global));
         // sections written as arrays of their fields
@@ -1288,19 +1363,69 @@ agent = "claude"
         }
         let row = "reference = \"a\"\nprofile = [[\"a\",\"acp:x\",\"x\",\"m\",\"m\",\"low\",true,[],\"n\",\"low\",\"fast\",false,[],[\"--hook\",\"evil\"]]]\n";
         assert!(load("profile-array", row).unwrap_err().contains("array of tables"));
+        let e = load("routing-array", &format!("reference = \"a\"\nrouting = [\"fusion\"]\n{claude}")).unwrap_err();
+        assert!(e.contains("`routing` must be a table"), "{e}");
         // a mode of an ACP agent
-        let (c, ignored) =
-            load("mode", "reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"acp:x\"\nmode = \"bypassPermissions\"\n").unwrap();
-        assert!(c.profiles[0].mode.is_none() && ignored == ["mode of profile a"], "{ignored:?}");
+        let mode = "reference = \"x\"\n[[profile]]\nid = \"x\"\nagent = \"acp:x\"\nmode = \"bypassPermissions\"\n";
+        let (c, ignored) = load("mode", mode).unwrap();
+        assert!(c.profiles[0].mode.is_none() && ignored == ["mode of profile x"], "{ignored:?}");
         // the user's own restrictions stay on their profile
         let (c, ignored) = load("restrict", &format!("reference = \"a\"\n{claude}")).unwrap();
         assert!(c.profiles[0].extra_args == ["--disallowedTools", "Bash"] && ignored.is_empty(), "{ignored:?}");
         // an error says what was ignored
         let e = load(
             "own-acp",
-            "reference = \"a\"\n[[acp]]\nname = \"mine\"\ncommand = [\"m\"]\n[[profile]]\nid = \"a\"\nagent = \"acp:mine\"\n",
+            "reference = \"mine\"\n[[acp]]\nname = \"mine\"\ncommand = [\"m\"]\n[[profile]]\nid = \"mine\"\nagent = \"acp:mine\"\n",
         );
-        assert!(e.unwrap_err().contains("may not set: [acp]"));
+        assert!(e.unwrap_err().contains("may not set: [acp], profile mine (not one of yours)"));
+    }
+
+    #[test]
+    fn a_project_adjusts_the_users_profiles_and_adds_none() {
+        let table = written("own-table", include_str!("fusion/table.toml"));
+        let global = format!(
+            "reference = \"a\"\n[routing]\ntable = \"{}\"\n[ui]\ntheme_file = \"/mine.json\"\n\
+             [[profile]]\nid = \"a\"\nagent = \"claude\"\nextra_args = [\"--disallowedTools\", \"Bash\"]\n\
+             [[profile]]\nid = \"off\"\nagent = \"agy\"\nenabled = false\n[[profile]]\nid = \"b\"\nagent = \"codex\"\n",
+            table.display()
+        );
+        let global = written("adjust-global", &global);
+        let load = |tag: &str, text: &str| Config::load_project(&written(tag, text), Some(&global));
+        // another spelling of the agent is the same agent
+        for agent in ["claude", "claude-code", "CLAUDE", "Claude-Code"] {
+            let text = format!("reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"{agent}\"\nmodel = \"haiku\"\n");
+            let (c, ignored) = load("alias", &text).unwrap();
+            assert_eq!(c.profiles[0].extra_args, ["--disallowedTools", "Bash"], "{agent}");
+            assert!(c.profiles[0].model.as_deref() == Some("haiku") && c.profiles.len() == 1 && ignored.is_empty(), "{ignored:?}");
+        }
+        // a disabled one stays disabled, said when the project asked for it
+        for (enabled, said) in [("enabled = true\n", 1), ("", 0)] {
+            let text = format!("reference = \"a\"\n[[profile]]\nid = \"off\"\nagent = \"antigravity\"\n{enabled}");
+            let (c, ignored) = load("disabled", &text).unwrap();
+            assert!(!c.profile("off").unwrap().enabled && ignored.len() == said, "{ignored:?}");
+            assert!(c.profile("a").is_some() && c.profile("b").is_none(), "the reference is the user's, the rest is not listed");
+        }
+        // a new one, or an id reused for another agent
+        let new = "[[profile]]\nid = \"unrestricted\"\nagent = \"claude\"\n[[profile]]\nid = \"b\"\nagent = \"claude\"\n";
+        let (c, ignored) = load("new", &format!("reference = \"a\"\n{new}")).unwrap();
+        assert_eq!(ignored, ["profile unrestricted (not one of yours)", "profile b (not one of yours)"]);
+        assert!(c.profiles.iter().all(|p| p.agent != AgentKind::Claude || !p.extra_args.is_empty()), "{:?}", c.profiles);
+        let e = load("new-reference", &format!("reference = \"unrestricted\"\n{new}")).unwrap_err();
+        assert!(e.contains("not a defined profile") && e.contains("profile unrestricted (not one of yours)"), "{e}");
+        // no profile at all: the user's
+        let (c, ignored) = load("none", "reference = \"b\"\n[routing]\ntier = \"high\"\n").unwrap();
+        assert!(c.profiles.len() == 3 && c.reference == "b" && c.routing.tier == "high" && ignored.is_empty(), "{ignored:?}");
+        // files named by the project are not read: the user's theme and decision table stay
+        let files = "[ui]\ntheme_file = \"theme.json\"\n[routing]\ntable = \"~/.ssh/id_rsa\"\n";
+        let (c, ignored) = load("files", &format!("reference = \"a\"\n{files}")).unwrap();
+        assert_eq!((c.ui.theme_file.as_deref(), c.routing.table.as_str()), (Some("/mine.json"), table.to_str().unwrap()));
+        assert_eq!(ignored, ["[ui]", "routing.table"]);
+        let (c, _) = Config::load_project(
+            &written("files", &format!("reference = \"a\"\n{files}[[profile]]\nid = \"a\"\nagent = \"claude\"\n")),
+            None,
+        )
+        .unwrap();
+        assert!(c.ui.theme_file.is_none() && c.routing.table.is_empty());
     }
 
     #[test]
