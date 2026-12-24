@@ -1147,7 +1147,8 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
             for i in &images {
                 let _ = std::fs::remove_file(&i.path);
             }
-            let turn_json = lock(&tr).history_turn();
+            let mut turn_json = lock(&tr).history_turn();
+            history::keep_images(&sh.state_dir, &id, &mut turn_json);
             if let Some(t) = lock(&sh.threads).get_mut(&id) {
                 if t.preview.is_empty() {
                     t.preview = history::user_text(&turn_json).map(|p| adapters_short(&p, 160)).unwrap_or_default();

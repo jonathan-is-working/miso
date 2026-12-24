@@ -4,7 +4,7 @@
 
 use crate::registry::AgentKind;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 /// What is kept of one thread.
@@ -54,7 +54,30 @@ pub fn load(state: &Path, id: &str) -> Option<Stored> {
     if !valid_id(id) {
         return None;
     }
-    serde_json::from_str(&std::fs::read_to_string(dir(state).join(format!("{id}.json"))).ok()?).ok()
+    let mut t: Stored = serde_json::from_str(&std::fs::read_to_string(dir(state).join(format!("{id}.json"))).ok()?).ok()?;
+    // a thread written before images were kept as files
+    t.turns.iter_mut().for_each(|turn| keep_images(state, id, turn));
+    Some(t)
+}
+
+/// Moves the images of a turn's user messages into files of the thread
+/// (`<state>/attachments/<thread>/<hash>.<ext>`). The client sends a pasted image as a data URL:
+/// as a file it can be previewed and opened when the thread is reopened, and it is not carried
+/// again in every answer. An image that cannot be decoded or written stays as it is.
+pub fn keep_images(state: &Path, id: &str, turn: &mut Value) {
+    if !valid_id(id) {
+        return;
+    }
+    let folder = state.join("attachments").join(id);
+    let Some(items) = turn["items"].as_array_mut() else { return };
+    for item in items.iter_mut().filter(|i| i["type"] == "userMessage") {
+        for c in item["content"].as_array_mut().into_iter().flatten().filter(|c| c["type"] == "image") {
+            let kept = c["url"].as_str().and_then(|u| crate::adapters::image::store_data_url(u, &folder));
+            if let Some(path) = kept {
+                *c = json!({"type": "localImage", "path": path.display().to_string(), "detail": c["detail"]});
+            }
+        }
+    }
 }
 
 /// Every stored thread, the most recently updated first. Unreadable files are skipped.
@@ -142,6 +165,33 @@ mod tests {
         assert!(load(&d, "../etc").is_none());
         assert!(save(&d, &thread("a/b", "/x", 1, "x")).is_err());
         assert_eq!(user_text(&a.turns[0]).as_deref(), Some("first"));
+    }
+
+    #[test]
+    fn a_pasted_image_becomes_a_file_of_the_thread_also_for_an_old_thread() {
+        use base64::Engine;
+        use std::os::unix::fs::PermissionsExt;
+        let state = std::env::temp_dir().join(format!("miso-history-images-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&state);
+        let png = b"\x89PNG\r\n\x1a\nrest";
+        let url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png));
+        let mut t = thread("img-1", "/w", 1, "look");
+        let image = json!({"type": "image", "url": url, "detail": null});
+        let bad = json!({"type": "image", "url": "data:image/png;base64,AAAA", "detail": null});
+        let remote = json!({"type": "image", "url": "https://example.com/x.png", "detail": null});
+        t.turns[0]["items"][0]["content"] = json!([image.clone(), {"type": "text", "text": "look"}, image, bad.clone(), remote.clone()]);
+        save(&state, &t).unwrap();
+        let back = load(&state, "img-1").unwrap();
+        let content = &back.turns[0]["items"][0]["content"];
+        assert_eq!(content[0]["type"], "localImage");
+        assert_eq!(content[0], content[2], "the same picture is kept once");
+        let path = Path::new(content[0]["path"].as_str().unwrap());
+        assert!(path.starts_with(state.join("attachments/img-1")) && path.extension().unwrap() == "png");
+        assert_eq!(std::fs::read(path).unwrap(), png);
+        assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(content[1]["text"], "look");
+        assert_eq!((&content[3], &content[4]), (&bad, &remote), "what cannot be kept is left alone");
+        let _ = std::fs::remove_dir_all(&state);
     }
 
     #[test]

@@ -126,6 +126,27 @@ fn data_url(url: &str) -> Result<Vec<u8>, String> {
     base64::engine::general_purpose::STANDARD.decode(body.trim()).map_err(|e| format!("a malformed data URL ({e})"))
 }
 
+/// Writes the image of a data URL into `dir`, named after its content (the same picture is kept
+/// once), readable by the user only. None when it is no data URL, no image, or cannot be written.
+pub fn store_data_url(url: &str, dir: &Path) -> Option<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let bytes = url.starts_with("data:").then(|| data_url(url).ok()).flatten()?;
+    let mime = sniff(&bytes)?;
+    // FNV-1a and the size: a name, not a checksum
+    let key = bytes.iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3));
+    let path = dir.join(format!("{key:016x}-{}.{}", bytes.len(), ext(mime)));
+    if path.exists() {
+        return Some(path);
+    }
+    std::fs::create_dir_all(dir).ok()?;
+    let tmp = path.with_extension("tmp");
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).ok()?;
+    f.write_all(&bytes).ok()?;
+    std::fs::rename(&tmp, &path).ok()?;
+    Some(path)
+}
+
 /// The images of an `input` array (`localImage` paths, `image` data URLs), each made ready, and the
 /// reasons for the ones that cannot be: an image missing, too large, of a format nobody reads, a
 /// remote URL (never fetched by Miso).
