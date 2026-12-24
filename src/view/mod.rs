@@ -39,8 +39,6 @@ pub struct ViewArgs {
     pub width: Option<u32>,
 }
 
-pub use kitty::is_kitty;
-
 #[cfg(test)]
 pub use kind::tmp as tmp_dir;
 

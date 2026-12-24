@@ -86,7 +86,7 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 | `miso attach [--thread ID] [--list [--json]] [--exit-on-end] [<agent-id>\|main]` | Follow one agent of a served thread live, read-only (see [Following an agent](#following-an-agent)) |
 | `miso embed` | Route once, then run the selected native CLI inside an embedded terminal |
 | `miso view <path>[:N]` | Full-screen viewer for a PDF, picture (SVG, GIF, WebP, HEIC...), markdown, CSV/TSV, source file or folder, in [kitty](#kitty-integration) |
-| `miso diff [--staged] [<path>...]` | Uncommitted changes side by side with `kitten diff` |
+| `miso diff [--staged] [<path>...]` | Uncommitted changes side by side in nvim, file by file |
 | `miso kitty-setup [--dry-run]` | Write the kitty config the two above and the drop-down terminal use (with backups) |
 | `miso dash [--once] [--no-live]` | Open the interactive TUI dashboard (or print a text snapshot with `--once`) |
 | `miso --tier <standard\|high\|max\|eco>` · `miso --eco` | Start at that routing tier for this invocation, whatever `[routing]` says |
@@ -158,7 +158,7 @@ Outside kitty, PDFs and pictures print a notice naming the export command; text,
 
 **Export, for scripts and the TUI.** `miso view --export-pages doc.pdf --dir out [--first N --last M] [--width PX]` writes one PNG per page and prints one absolute path per line (cached: an unchanged PDF is not rendered again). `miso view --export logo.svg --dir out` converts a picture to PNG and prints its path.
 
-**`miso diff [--staged] [<path>...]`** copies the changed files (HEAD on the left, the working tree or, with `--staged`, the index on the right; untracked files, deletions and renames included) into a temporary folder pair and opens `kitten diff` on it. A rename keeps its old name on the left and its new one on the right, so `kitten diff` pairs them. Outside kitty, or without `kitten`, it runs `git diff --color` through git's pager.
+**`miso diff [--staged] [<path>...]`**, or `/diff` in the chat (kitty), opens the uncommitted changes in nvim (0.12 or later, its own `DiffTool`): HEAD on the left, your files on the right, the list of the files below; untracked files, deletions and renames included. `Tab` and `Shift-Tab` go to the next and the previous file, `Enter` opens the one under the cursor in the list, `]c` and `[c` go from change to change, `q` quits. The right side is the real file: edit it and `:w`. With `--staged` it is a copy of the index. Your nvim configuration is loaded and not modified. Without a recent nvim it runs `git diff` through git's pager; outside kitty, `/diff` shows the diff in the chat. `--dir <folder>` names the repository, `--list` only prints the names of the changed files.
 
 **`miso kitty-setup [--dry-run]`** writes into the kitty config folder (`$KITTY_CONFIG_DIRECTORY`, else `~/.config/kitty`), after a timestamped `.bak-` copy of any file it changes, and does nothing when run again:
 

@@ -4,6 +4,7 @@ mod attach;
 mod catalog;
 mod context;
 mod dashboard;
+mod diff;
 #[cfg(test)]
 mod eco_parity;
 mod fusion;
@@ -12,7 +13,6 @@ mod fusion_route;
 mod guard;
 mod headless;
 mod interactive;
-mod kdiff;
 mod kitty_setup;
 mod limits;
 mod private;
@@ -211,15 +211,21 @@ enum Cmd {
     Doctor,
     /// Look at a PDF, picture, markdown, CSV, source file or folder in the terminal (kitty graphics), or export PDF pages to PNG
     View(view::ViewArgs),
-    /// Side-by-side diff of the uncommitted changes in kitty (`kitten diff`); git's pager elsewhere
+    /// Side-by-side diff of the uncommitted changes in nvim (0.12 or later), which can edit them; git's pager without it
     Diff {
         /// Compare HEAD with the index instead of with the working tree
         #[arg(long)]
         staged: bool,
+        /// Folder of the repository (default: the current one)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Only print the names of the changed files
+        #[arg(long)]
+        list: bool,
         /// Only these files or folders
         paths: Vec<PathBuf>,
     },
-    /// Write the kitty configuration `miso view`, `miso diff` and the drop-down terminal use (with backups)
+    /// Write the kitty configuration `miso view` and the drop-down terminal use (with backups)
     KittySetup {
         /// Show what would be written, change nothing
         #[arg(long)]
@@ -584,7 +590,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
         }
         Some(Cmd::View(args)) => view::run(args),
         Some(Cmd::KittySetup { dry_run }) => kitty_setup::run(dry_run),
-        Some(Cmd::Diff { staged, paths }) => kdiff::run(staged, paths),
+        Some(Cmd::Diff { staged, dir, list, paths }) => diff::run(dir, staged, list, paths),
         Some(Cmd::Dash { no_live, once, all_time, width, height, view }) => {
             // works without a configuration (default CLI names, no unused profiles listed)
             let (profiles, cli_paths) = load_cfg().map(|c| (c.profiles, c.cli)).unwrap_or_default();

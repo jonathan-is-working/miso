@@ -1,9 +1,10 @@
-//! `miso diff`: the uncommitted changes of a git repository in kitty's side-by-side `kitten diff`.
+//! `miso diff`: the uncommitted changes of a git repository side by side in nvim, with the list of
+//! the files (nvim's own `DiffTool`, since 0.12); git's pager without it.
 //!
-//! `kitten diff` compares two folders, so the changed files are copied into a temporary left tree
-//! (HEAD) and right tree (the working tree, or the index with `--staged`).
+//! `DiffTool` compares two folders: a temporary left one holds the files as they are in HEAD, the
+//! right one links to those of the working tree, which can then be edited in the diff (or holds the
+//! ones of the index with `--staged`).
 
-use crate::view::is_kitty;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -28,7 +29,6 @@ impl Change {
 pub struct Trees {
     pub left: PathBuf,
     pub right: PathBuf,
-    pub changes: Vec<Change>,
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -100,21 +100,27 @@ fn write_file(root: &Path, rel: &str, data: &[u8]) -> Result<(), String> {
     std::fs::write(&p, data).map_err(|e| format!("{}: {e}", p.display()))
 }
 
-fn working_bytes(repo: &Path, rel: &str) -> Result<Vec<u8>, String> {
+/// Puts a file of the working tree into `root`: a link to it, or a note for what is not a file.
+fn link_working(repo: &Path, root: &Path, rel: &str) -> Result<(), String> {
     let p = repo.join(rel);
-    let md = std::fs::symlink_metadata(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-    if md.file_type().is_symlink() {
-        let t = std::fs::read_link(&p).map_err(|e| e.to_string())?;
-        return Ok(format!("-> {}\n", t.display()).into_bytes());
-    }
-    std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))
+    let note = match std::fs::symlink_metadata(&p) {
+        Ok(m) if m.is_file() => {
+            let at = root.join(rel);
+            std::fs::create_dir_all(at.parent().unwrap_or(root)).map_err(|e| format!("{}: {e}", at.display()))?;
+            return std::os::unix::fs::symlink(&p, &at).map_err(|e| format!("{}: {e}", at.display()));
+        }
+        // git compares where a link goes, not what is there
+        Ok(m) if m.is_symlink() => std::fs::read_link(&p).map(|t| t.display().to_string()).unwrap_or_else(|e| e.to_string()),
+        Ok(_) => "<cannot show this side: not a file>\n".to_string(),
+        Err(e) => format!("<cannot show this side: {e}>\n"),
+    };
+    write_file(root, rel, note.as_bytes())
 }
 
-/// Copy the changed files into `<out>/HEAD` and `<out>/worktree` (or `index`).
-/// A renamed file keeps its old name on the left and its new one on the right: `kitten diff` pairs
-/// the two by content and shows the rename.
-pub fn build_trees(repo: &Path, staged: bool, paths: &[PathBuf], out: &Path) -> Result<Trees, String> {
-    let changes = changes(repo, staged, paths)?;
+/// The changed files in `<out>/HEAD` and `<out>/worktree` (or `index`). The two sides of a file are
+/// paired by name: one renamed and edited has its new name on both, one only renamed is a deleted
+/// file and a new one.
+pub fn build_trees(repo: &Path, staged: bool, changes: &[Change], out: &Path) -> Result<Trees, String> {
     let (left, right) = (out.join("HEAD"), out.join(if staged { "index" } else { "worktree" }));
     std::fs::create_dir_all(&left).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&right).map_err(|e| e.to_string())?;
@@ -123,7 +129,7 @@ pub fn build_trees(repo: &Path, staged: bool, paths: &[PathBuf], out: &Path) -> 
     // a side that cannot be read (a submodule, a directory where a file was, a file git cannot
     // show) is a note in its place: one odd entry must not hide the other changes
     let note = |r: Result<Vec<u8>, String>| r.unwrap_or_else(|e| format!("<cannot show this side: {e}>\n").into_bytes());
-    for c in &changes {
+    for c in changes {
         let new = c.new_path();
         // git lists an untracked repository (or a directory) as `name/`: nothing to compare
         if new.ends_with('/') {
@@ -133,19 +139,42 @@ pub fn build_trees(repo: &Path, staged: bool, paths: &[PathBuf], out: &Path) -> 
             Change::Renamed(o, _) => o.as_str(),
             other => other.new_path(),
         };
-        if !matches!(c, Change::Added(_)) && head {
-            write_file(&left, old, &note(show(format!("HEAD:{old}"))))?;
-        }
         if !matches!(c, Change::Deleted(_)) {
-            let data = note(if staged { show(format!(":{new}")) } else { working_bytes(repo, new) });
-            write_file(&right, new, &data)?;
+            if staged {
+                write_file(&right, new, &note(show(format!(":{new}"))))?;
+            } else {
+                link_working(repo, &right, new)?;
+            }
+        }
+        if !matches!(c, Change::Added(_)) && head {
+            let was = note(show(format!("HEAD:{old}")));
+            let same = std::fs::read(right.join(new)).is_ok_and(|now| now == was);
+            write_file(&left, if same { old } else { new }, &was)?;
         }
     }
-    Ok(Trees { left, right, changes })
+    Ok(Trees { left, right })
 }
 
-fn kitten_available() -> bool {
-    Command::new("kitten").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+/// Whether the first line of `nvim --version` is of a release that has `DiffTool`.
+fn has_difftool(version: &str) -> bool {
+    let mut n = version.trim_start_matches("NVIM v").split(['.', '-']).map_while(|p| p.trim().parse::<u32>().ok());
+    (n.next().unwrap_or(0), n.next().unwrap_or(0)) >= (0, 12)
+}
+
+fn nvim_available() -> bool {
+    let out = Command::new("nvim").arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).output();
+    out.is_ok_and(|o| has_difftool(String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("")))
+}
+
+/// What nvim runs once its configuration is loaded.
+const VIEW: &str = include_str!("diff.lua");
+
+fn nvim(t: &Trees, tmp: &Path) -> Result<Command, String> {
+    write_file(tmp, "view.lua", VIEW.as_bytes())?;
+    let mut c = Command::new("nvim");
+    c.args(["-c", "lua dofile(vim.env.MISO_DIFF_VIEW)"]);
+    c.env("MISO_DIFF_VIEW", tmp.join("view.lua")).env("MISO_DIFF_LEFT", &t.left).env("MISO_DIFF_RIGHT", &t.right);
+    Ok(c)
 }
 
 /// Where the private working folder goes: the runtime dir (already 0700 and ours), else the state dir.
@@ -185,27 +214,32 @@ impl Drop for PrivateDir {
     }
 }
 
-pub fn run(staged: bool, paths: Vec<PathBuf>) -> Result<ExitCode, String> {
+/// `dir`: where to look for the repository (else the current folder). `list`: only print the names
+/// of the changed files.
+pub fn run(dir: Option<PathBuf>, staged: bool, list: bool, paths: Vec<PathBuf>) -> Result<ExitCode, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let cwd = dir.map_or(cwd.clone(), |d| cwd.join(d));
     let repo = repo_root(&cwd)?;
     // paths are given relative to where the command runs
     let paths: Vec<PathBuf> = paths.iter().map(|p| if p.is_absolute() { p.clone() } else { cwd.join(p) }).collect();
     let rel: Vec<PathBuf> = paths.iter().map(|p| p.strip_prefix(&repo).map(Path::to_path_buf).unwrap_or_else(|_| p.clone())).collect();
-    if std::io::stdout().is_terminal() && is_kitty() && kitten_available() {
-        let guard = PrivateDir::create(&private_base())?;
-        let tmp = guard.path().to_path_buf();
-        let r = build_trees(&repo, staged, &rel, &tmp).and_then(|t| {
-            if t.changes.is_empty() {
-                println!("no changes");
-                return Ok(());
-            }
-            Command::new("kitten").arg("diff").arg(&t.left).arg(&t.right).status().map_err(|e| format!("kitten diff: {e}"))?;
-            Ok(())
-        });
-        drop(guard);
-        return r.map(|_| ExitCode::SUCCESS);
+    let changed = changes(&repo, staged, &rel)?;
+    if list {
+        changed.iter().for_each(|c| println!("{}", c.new_path()));
+        return Ok(ExitCode::SUCCESS);
     }
-    // not in kitty, or no kitten: git's own coloured diff through its pager
+    if changed.is_empty() {
+        println!("no changes");
+        return Ok(ExitCode::SUCCESS);
+    }
+    if std::io::stdout().is_terminal() && std::io::stdin().is_terminal() && nvim_available() {
+        // (removed when nvim is closed, also when something fails)
+        let tmp = PrivateDir::create(&private_base())?;
+        let trees = build_trees(&repo, staged, &changed, tmp.path())?;
+        nvim(&trees, tmp.path())?.current_dir(&repo).status().map_err(|e| format!("nvim: {e}"))?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    // no recent nvim, or no terminal: git's own coloured diff through its pager
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(&repo).args(["diff", "--color=auto"]);
     cmd.arg(if staged { "--cached" } else { "HEAD" }).arg("--").args(&rel);
@@ -217,6 +251,18 @@ pub fn run(staged: bool, paths: Vec<PathBuf>) -> Result<ExitCode, String> {
 mod tests {
     use super::*;
     use crate::view::tmp_dir;
+
+    struct Built {
+        left: PathBuf,
+        right: PathBuf,
+        changes: Vec<Change>,
+    }
+
+    fn build(repo: &Path, staged: bool, paths: &[PathBuf], out: &Path) -> Result<Built, String> {
+        let changes = changes(repo, staged, paths)?;
+        let Trees { left, right } = build_trees(repo, staged, &changes, out)?;
+        Ok(Built { left, right, changes })
+    }
 
     fn g(repo: &Path, args: &[&str]) {
         let o = Command::new("git")
@@ -232,7 +278,7 @@ mod tests {
     #[test]
     fn private_dir_is_0700_unique_and_removed_on_drop() {
         use std::os::unix::fs::PermissionsExt;
-        let base = tmp_dir("kdiff-private");
+        let base = tmp_dir("diff-private");
         let (a, b) = (PrivateDir::create(&base).unwrap(), PrivateDir::create(&base).unwrap());
         assert_ne!(a.path(), b.path());
         assert_eq!(std::fs::metadata(a.path()).unwrap().permissions().mode() & 0o777, 0o700);
@@ -244,7 +290,7 @@ mod tests {
     }
 
     fn repo() -> PathBuf {
-        let d = tmp_dir("kdiff");
+        let d = tmp_dir("diff");
         g(&d, &["init", "-q"]);
         std::fs::write(d.join("keep.txt"), "one\ntwo\n").unwrap();
         std::fs::write(d.join("gone.txt"), "bye\n").unwrap();
@@ -276,8 +322,8 @@ mod tests {
         std::fs::rename(r.join("old name.txt"), r.join("new name.txt")).unwrap();
         std::fs::write(r.join("fresh.txt"), "new\n").unwrap();
         g(&r, &["add", "new name.txt", "old name.txt"]);
-        let out = tmp_dir("kdiff-out");
-        let t = build_trees(&r, false, &[], &out).unwrap();
+        let out = tmp_dir("diff-out");
+        let t = build(&r, false, &[], &out).unwrap();
         let read = |p: PathBuf| std::fs::read_to_string(p).ok();
         assert_eq!(read(t.left.join("keep.txt")).as_deref(), Some("one\ntwo\n"));
         assert_eq!(read(t.right.join("keep.txt")).as_deref(), Some("one\nTWO\n"));
@@ -285,11 +331,43 @@ mod tests {
         assert!(!t.right.join("gone.txt").exists());
         assert!(!t.left.join("fresh.txt").exists());
         assert_eq!(read(t.right.join("fresh.txt")).as_deref(), Some("new\n"));
-        // the rename keeps its old name on the left and its new name on the right
+        // the working tree itself is what the right side edits
+        std::fs::write(t.right.join("keep.txt"), "edited\n").unwrap();
+        assert_eq!(read(r.join("keep.txt")).as_deref(), Some("edited\n"));
+        // a file only renamed: its old name on the left and its new name on the right
         assert!(read(t.left.join("old name.txt")).unwrap().starts_with("a long enough line"));
         assert!(!t.left.join("new name.txt").exists() && !t.right.join("old name.txt").exists());
         assert!(t.right.join("new name.txt").exists());
         assert_eq!(t.changes.len(), 4);
+    }
+
+    #[test]
+    fn a_file_renamed_and_edited_is_compared_with_what_it_was() {
+        let r = repo();
+        std::fs::remove_file(r.join("old name.txt")).unwrap();
+        std::fs::write(r.join("new name.txt"), "a long enough line\nanother line here\nthird line, edited\n").unwrap();
+        g(&r, &["add", "-A"]);
+        let t = build(&r, false, &[], &tmp_dir("diff-renamed")).unwrap();
+        assert_eq!(t.changes, [Change::Renamed("old name.txt".into(), "new name.txt".into())]);
+        assert!(std::fs::read_to_string(t.left.join("new name.txt")).unwrap().contains("third line of text"));
+        assert!(!t.left.join("old name.txt").exists());
+    }
+
+    #[test]
+    fn a_link_shows_where_it_goes_and_not_what_is_there() {
+        let r = repo();
+        std::os::unix::fs::symlink("keep.txt", r.join("link")).unwrap();
+        let t = build(&r, false, &[], &tmp_dir("diff-link")).unwrap();
+        assert_eq!(std::fs::read_to_string(t.right.join("link")).unwrap(), "keep.txt");
+        assert!(!std::fs::symlink_metadata(t.right.join("link")).unwrap().is_symlink());
+    }
+
+    #[test]
+    fn nvim_is_used_from_the_release_that_has_the_tool() {
+        for (v, yes) in [("NVIM v0.13.0", true), ("NVIM v0.12.0-dev-1", true), ("NVIM v1.0.0", true), ("NVIM v0.11.5", false), ("", false)]
+        {
+            assert_eq!(has_difftool(v), yes, "{v}");
+        }
     }
 
     #[test]
@@ -299,11 +377,11 @@ mod tests {
         g(&r, &["add", "keep.txt"]);
         std::fs::write(r.join("keep.txt"), "unstaged\n").unwrap();
         std::fs::write(r.join("gone.txt"), "edited\n").unwrap();
-        let t = build_trees(&r, true, &[], &tmp_dir("kdiff-staged")).unwrap();
+        let t = build(&r, true, &[], &tmp_dir("diff-staged")).unwrap();
         assert_eq!(t.changes, [Change::Modified("keep.txt".into())]);
         assert_eq!(std::fs::read_to_string(t.right.join("keep.txt")).unwrap(), "staged\n");
         assert!(t.right.ends_with("index"));
-        let t = build_trees(&r, false, &[PathBuf::from("gone.txt")], &tmp_dir("kdiff-paths")).unwrap();
+        let t = build(&r, false, &[PathBuf::from("gone.txt")], &tmp_dir("diff-paths")).unwrap();
         assert_eq!(t.changes, [Change::Modified("gone.txt".into())]);
     }
 
@@ -320,17 +398,17 @@ mod tests {
         std::fs::remove_file(r.join("gone.txt")).unwrap();
         std::fs::create_dir(r.join("gone.txt")).unwrap();
         std::fs::write(r.join("gone.txt/inside"), "x").unwrap();
-        let t = build_trees(&r, false, &[], &tmp_dir("kdiff-odd")).expect("one odd entry must not fail the whole diff");
+        let t = build(&r, false, &[], &tmp_dir("diff-odd")).expect("one odd entry must not fail the whole diff");
         assert_eq!(std::fs::read_to_string(t.right.join("keep.txt")).unwrap(), "one\nTWO\n");
         assert!(t.changes.iter().any(|c| c.new_path() == "keep.txt"));
     }
 
     #[test]
     fn a_repository_without_commits_shows_everything_as_added() {
-        let d = tmp_dir("kdiff-empty");
+        let d = tmp_dir("diff-empty");
         g(&d, &["init", "-q"]);
         std::fs::write(d.join("a.txt"), "x\n").unwrap();
-        let t = build_trees(&d, false, &[], &tmp_dir("kdiff-empty-out")).unwrap();
+        let t = build(&d, false, &[], &tmp_dir("diff-empty-out")).unwrap();
         assert_eq!(t.changes, [Change::Added("a.txt".into())]);
         assert!(t.right.join("a.txt").exists());
     }
