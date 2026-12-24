@@ -401,7 +401,8 @@ pub fn signals_after(request: &str, recent_changed_files: usize, before: &[super
     if !leans_on_previous(request, &s) {
         return s;
     }
-    for e in before.iter().rev() {
+    // (a message without words, a picture alone, brings no subject of its own)
+    for e in before.iter().rev().filter(|e| !e.user.trim().is_empty()) {
         let past = signals(&e.user, 0);
         s.risk = s.risk.max(past.risk);
         if !leans_on_previous(&e.user, &past) {

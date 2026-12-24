@@ -341,6 +341,12 @@ fn user_message(item: &Value) -> String {
     parts.iter().filter_map(part).collect::<Vec<_>>().join("\n")
 }
 
+/// The words alone: the file of a picture is not one the user talks about.
+fn user_words(item: &Value) -> String {
+    let parts = item["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+    parts.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n")
+}
+
 /// The files a turn changed, each once, with what happened to it last.
 fn changed_files(turn: &Value) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = vec![];
@@ -572,7 +578,7 @@ pub fn recent_exchanges(turns: &[Value], max: usize) -> Vec<Exchange> {
         let all = items(t);
         let reply = all.iter().rev().find(|i| i["type"] == "agentMessage" && i["phase"] != "commentary");
         Exchange {
-            user: all.iter().filter(|i| i["type"] == "userMessage").map(|i| redact(&user_message(i))).collect::<Vec<_>>().join("\n"),
+            user: all.iter().filter(|i| i["type"] == "userMessage").map(|i| redact(&user_words(i))).collect::<Vec<_>>().join("\n"),
             reply: redact(reply.and_then(|i| i["text"].as_str()).unwrap_or_default()),
             files: changed_files(t).into_iter().map(|(p, _)| p).collect(),
         }
@@ -699,6 +705,24 @@ mod tests {
         let h = build(&t, 0, 5000, None).unwrap();
         assert_eq!(h.block.matches("[End of Miso context").count(), 1, "{}", h.block);
         assert!(!h.block.lines().any(|l| l.starts_with('/')), "{}", h.block);
+    }
+
+    #[test]
+    fn a_picture_does_not_hide_what_a_follow_up_leans_on() {
+        use crate::fusion::signals::{signals_after, Risk};
+        let with_picture = |words: &str| {
+            let mut content = vec![json!({"type": "localImage", "path": "/tmp/shots/x.png"})];
+            content.extend((!words.is_empty()).then(|| json!({"type": "text", "text": words})));
+            turn(vec![json!({"type": "userMessage", "content": content}), agent("ok")])
+        };
+        for second in ["fix it like this", ""] {
+            let turns = [turn(vec![user("refactor the auth middleware"), agent("done")]), with_picture(second)];
+            let before = recent_exchanges(&turns, 3);
+            assert_eq!(before[1].user, second);
+            assert_eq!(signals_after("ok", 0, &before).risk, Risk::High, "{second:?}");
+        }
+        // an agent that takes over is still told where the picture is
+        assert!(build(&[with_picture("look")], 0, 5000, None).unwrap().block.contains("(attached image: /tmp/shots/x.png)"));
     }
 
     #[test]
