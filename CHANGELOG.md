@@ -9,6 +9,9 @@ All notable changes to Miso are listed here. The format follows
 ### Security
 
 - **A project's own `miso.toml` can no longer choose what runs on your machine.** Miso loads that file automatically, so a cloned repository could name the program started in place of claude, codex or agy, or the address an API key is sent to. See the README for what is taken from your own configuration instead.
+- **A project adjusts your profiles and adds none.** A new profile, or another spelling of the agent (`claude-code`), escaped the arguments and the `enabled = false` you set on yours. `[ui]` and `routing.table` of a project are ignored too, and the label of a theme file is written as text.
+- **What `miso serve` keeps is private.** Its folders are `0700` and its files `0600` (logs, agents, subagents, images; older ones at the next start). An ephemeral conversation leaves no live log, and the images sent while an agent works are deleted at the end of the turn.
+- **More secrets are masked in a handoff, and less code.** Whole `Authorization` headers, lower-case names (`"api_key": "..."`), quoted passwords with `$` or `(`, temporary AWS keys; types, `process.env.X` and named constants are left alone.
 
 ### Added
 
@@ -79,6 +82,8 @@ All notable changes to Miso are listed here. The format follows
 
 ### Fixed
 
+- **The agent whose escalation stands keeps the conversation.** The next message went back to the one whose draft had been rejected. A revision stopped before it started no longer forgets the size of the context.
+- **An attached image no longer hides the risk of the request before it**, and a handoff at the size limit is not dropped for the line that names its file.
 - **The size of a conversation is its context, not the sum of its calls.** Every call of a turn was added up (millions of tokens for a long one), which made any conversation look too costly to leave and showed a wrong context gauge at the end of a turn. Codex's own figure is now read too; an agent that only reports totals counts as unknown.
 - **Codex rollouts of real sessions are read as they are written.** The attach reader now shows the results of code-mode calls (a list of `input_text` parts, header dropped), the command of an `exec` call instead of its script, and the role and nickname found under `source.subagent.thread_spawn`; the test fixture follows the real record shapes (sanitised, synthetic).
 - **A resumed thread keeps its continuity state.** The last profile and the context size of a served thread are stored with it, so after a restart the holder is still kept (a `kept` decision) instead of being routed as a first message.
