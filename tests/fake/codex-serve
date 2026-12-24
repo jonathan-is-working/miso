@@ -4,6 +4,7 @@
 echo "$*" >> "${FAKE_LOG:-/dev/null}"
 case "$1" in app-server) exit 1 ;; esac
 prompt=$(cat)
+[ -n "$FAKE_PROMPTS" ] && printf '%s' "$prompt" | python3 -c 'import json,sys; print(json.dumps(["codex", sys.argv[1], sys.stdin.read()]))' "$*" >> "$FAKE_PROMPTS"
 sleep "${FAKE_JUDGE_SLEEP:-0}"
 echo "judge saw: $(printf '%s' "$prompt" | head -c 40 | tr '\n' ' ')" >> "${FAKE_LOG:-/dev/null}"
 echo '{"type":"thread.started","thread_id":"fake-codex-session"}'

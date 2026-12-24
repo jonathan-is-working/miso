@@ -822,7 +822,8 @@ fn the_picked_reasoning_level_reaches_each_agent_as_its_own_flag() {
         let all = std::fs::read_to_string(&log).unwrap();
         let runs: Vec<&str> = all.lines().filter(|l| l.starts_with("ARGV")).collect();
         assert_eq!(runs.len(), before + 1, "{all}");
-        let argv = runs[before];
+        // a prompt can have line breaks: everything after the last `ARGV`
+        let argv = &all[all.rfind("ARGV ").unwrap()..];
         assert!(argv.contains(want), "{model} {effort}: wanted `{want}` in `{argv}`");
         if model.starts_with("agy") {
             assert!(!argv.contains("--effort"), "{argv}");
@@ -2207,4 +2208,179 @@ fn real_codex_reads_a_word_in_an_attached_picture() {
     let _ = std::fs::remove_dir_all(&home);
     eprintln!("codex answered: {a}");
     assert!(a.to_uppercase().contains(&word), "codex answered {a:?}, the picture says {word}");
+}
+
+// ───── an agent that takes the conversation over
+
+/// The prompts the fake agents got, as (agent, prompt).
+fn prompts(file: &Path) -> Vec<(String, String)> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    text.lines().map(|l| serde_json::from_str::<(String, String, String)>(l).unwrap()).map(|(agent, _, prompt)| (agent, prompt)).collect()
+}
+
+/// A claude (`cl`) and a codex (`cx`) at tier standard, and the file their prompts go to.
+fn two_agents(tag: &str, extra: &[(&str, String)], chat: &str) -> (Fixture, PathBuf) {
+    let log = std::env::temp_dir().join(format!("miso-serve-prompts-{tag}-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let cfg = |fake: &Path| {
+        let codex = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/codex-serve");
+        format!(
+            "reference = \"cl\"\n[cli]\nclaude = \"{}\"\ncodex = \"{}\"\nantigravity = \"/nonexistent/agy\"\n[chat]\npermissions = \"edits\"\n{chat}\n[routing]\ncatalog = \"off\"\n\
+             [[profile]]\nid = \"cl\"\nagent = \"claude\"\nmodel = \"m\"\n[[profile]]\nid = \"cx\"\nagent = \"codex\"\nmodel = \"j\"\n",
+            fake.display(),
+            codex.display()
+        )
+    };
+    let mut envs = vec![("FAKE_PROMPTS", log.display().to_string())];
+    envs.extend(extra.iter().cloned());
+    (fixture_with(tag, &cfg, &envs), log)
+}
+
+/// Starts a turn on a chosen configuration, once the previous one is really over.
+fn start_on(ws: &mut Ws, thread: &str, model: &str, text: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let params = json!({"threadId": thread, "model": model, "input": [{"type": "text", "text": text, "text_elements": []}]});
+        let (r, _) = call(ws, "turn-on", "turn/start", params);
+        if let Some(id) = r["result"]["turn"]["id"].as_str() {
+            return id.to_string();
+        }
+        assert!(Instant::now() < deadline && r.to_string().contains("already running"), "{r}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+fn turn_on(ws: &mut Ws, thread: &str, model: &str, text: &str) -> Vec<Value> {
+    start_on(ws, thread, model, text);
+    until_completed(ws)
+}
+
+const FULL: &str = "[Miso — context handoff (full_thread_summary)]";
+const DELTA: &str = "[Miso — context handoff (delta_since_target_last_seen)]";
+
+#[test]
+fn an_agent_that_takes_over_is_told_the_turns_it_missed_and_only_those() {
+    let (mut f, log) = two_agents("handoff", &[], "");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    turn_on(&mut ws, &thread, "cl", "first ask, key sk-testsecretvalue123456");
+    turn_on(&mut ws, &thread, "cx", "second ask");
+    turn_on(&mut ws, &thread, "cx", "third ask");
+    turn_on(&mut ws, &thread, "cl", "fourth ask");
+    let p = prompts(&log);
+    assert_eq!(p.iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["claude", "codex", "codex", "claude"]);
+    assert_eq!(p[0].1, "first ask, key sk-testsecretvalue123456");
+    // a newcomer: what was asked, run, written and answered, without the secret
+    let cold = &p[1].1;
+    assert!(cold.starts_with(FULL) && cold.ends_with("User request:\nsecond ask"), "{cold}");
+    for part in ["first ask, key [REDACTED]", "$ echo hi\n    hi", "hello.txt (added)", "done: first ask"] {
+        assert!(cold.contains(part), "{part} missing in {cold}");
+    }
+    // the same agent again: its session knows
+    assert_eq!(p[2].1, "third ask");
+    // back to the first one: the two turns it missed, not its own
+    let back = &p[3].1;
+    assert!(back.starts_with(DELTA) && back.contains("second ask") && back.contains("third ask") && !back.contains("first ask"), "{back}");
+    // nothing was left out: no transcript is written; and the count survives a restart
+    assert!(!f.dir.join(format!("state/serve/threads/{thread}.md")).exists());
+    restart(&mut f);
+    let mut ws = client(&f);
+    call(&mut ws, "r", "thread/resume", json!({"threadId": thread}));
+    turn_on(&mut ws, &thread, "cl", "fifth ask");
+    turn_on(&mut ws, &thread, "cx", "/review foo");
+    let p = prompts(&log);
+    assert_eq!(p[4].1, "fifth ask");
+    let slash = &p[5].1;
+    assert!(slash.starts_with(&format!("/review foo\n\n{DELTA}")), "{slash}");
+    assert!(slash.contains("fourth ask") && slash.contains("fifth ask") && !slash.contains("third ask"), "{slash}");
+    // the client's view of the conversation never shows the block
+    let (r, _) = call(&mut ws, "read", "thread/read", json!({"threadId": thread, "includeTurns": true}));
+    let users: Vec<Value> = r["result"]["thread"]["turns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|t| t["items"].as_array().unwrap().clone())
+        .filter(|i| i["type"] == "userMessage")
+        .collect();
+    assert_eq!(users.len(), 6);
+    assert!(!json!(users).to_string().contains("context handoff"));
+}
+
+#[test]
+fn what_does_not_fit_is_in_a_private_transcript_the_agent_is_pointed_at() {
+    use std::os::unix::fs::PermissionsExt;
+    let (f, log) = two_agents("handoff-file", &[], "context_chars = 600");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let long = format!("the goal, key sk-testsecretvalue123456 {}", "word ".repeat(300));
+    turn_on(&mut ws, &thread, "cl", &long);
+    turn_on(&mut ws, &thread, "cl", "a small step");
+    turn_on(&mut ws, &thread, "cx", "go on");
+    let told = prompts(&log)[2].1.clone();
+    let md = f.dir.join(format!("state/serve/threads/{thread}.md"));
+    assert!(told.contains("The first request of the conversation:\nthe goal, key"), "{told}");
+    assert!(told.contains("Turn 1 is not shown here.") && told.contains(&md.display().to_string()), "{told}");
+    let text = std::fs::read_to_string(&md).unwrap();
+    assert!(text.contains("### Turn 1\n") && text.contains("### Turn 2\n") && text.contains(&"word ".repeat(299)));
+    assert!(text.contains("[REDACTED]") && !text.contains("testsecretvalue"));
+    for file in [md, f.dir.join(format!("state/serve/threads/{thread}.json"))] {
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600, "{}", file.display());
+    }
+}
+
+#[test]
+fn an_interrupted_turn_is_not_told_again_to_the_agent_that_was_doing_it() {
+    let (f, log) = two_agents("handoff-esc", &[("FAKE_SLEEP", "3".into())], "");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start_on(&mut ws, &thread, "cl", "slow work");
+    until(&mut ws, &|m| m["method"] == "item/completed" && m["params"]["item"]["type"] == "commandExecution");
+    send(&mut ws, json!({"id": "int", "method": "turn/interrupt", "params": {"threadId": thread, "turnId": turn}}));
+    assert_eq!(until_completed(&mut ws).last().unwrap()["params"]["turn"]["status"], "interrupted");
+    turn_on(&mut ws, &thread, "cl", "carry on");
+    turn_on(&mut ws, &thread, "cx", "your turn");
+    let p = prompts(&log);
+    assert_eq!(p[1].1, "carry on");
+    assert!(p[2].1.contains("(this turn was interrupted by the user)"), "{}", p[2].1);
+}
+
+/// The draft is claude's, codex takes over after a reject: it gets the conversation, and claude is
+/// told at the next turn that its draft was put back and what replaced it.
+#[test]
+fn an_escalation_to_another_agent_hands_the_conversation_over_and_back() {
+    let log = std::env::temp_dir().join(format!("miso-serve-prompts-esc-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let cfg = |fake: &Path| {
+        let codex = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/codex-serve");
+        format!(
+            "reference = \"main-fast\"\n[cli]\nclaude = \"{}\"\ncodex = \"{}\"\nantigravity = \"/nonexistent/agy\"\n[chat]\npermissions = \"edits\"\n[routing]\ntier = \"high\"\ncatalog = \"off\"\nreview_min_lines = 1\nlearn = false\n\
+             [[profile]]\nid = \"main-fast\"\nagent = \"claude\"\nmodel = \"m\"\nclass = \"fast\"\nroles = [\"main\"]\n\
+             [[profile]]\nid = \"judge-bal\"\nagent = \"codex\"\nmodel = \"j\"\nclass = \"balanced\"\nroles = [\"judge\", \"critic\"]\n\
+             [[profile]]\nid = \"esc-top\"\nagent = \"codex\"\nmodel = \"e\"\nclass = \"frontier\"\nroles = [\"escalate\"]\n",
+            fake.display(),
+            codex.display()
+        )
+    };
+    let f = fixture_with("handoff-esc-other", &cfg, &[("FAKE_VERDICT", "reject".into()), ("FAKE_PROMPTS", log.display().to_string())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    // a single pass picked by hand, then a reviewed turn
+    turn_on(&mut ws, &thread, "main-fast", "remember the blue theme");
+    std::fs::remove_file(f.project.join("hello.txt")).unwrap();
+    let all = commentary(&turn_on(&mut ws, &thread, "miso-high", "write the greeting")).join("\n");
+    assert!(all.contains("escalated to esc-top"), "{all}");
+    turn_on(&mut ws, &thread, "main-fast", "and now");
+    turn_on(&mut ws, &thread, "esc-top", "last");
+    let p = prompts(&log);
+    assert_eq!(p.iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["claude", "claude", "codex", "codex", "claude", "codex"]);
+    assert_eq!(p[1].1, "write the greeting");
+    assert!(!p[2].1.contains("context handoff"), "a reviewer reads the change only: {}", p[2].1);
+    let taken = &p[3].1;
+    assert!(taken.starts_with(FULL) && taken.contains("remember the blue theme") && taken.contains("rejected by a reviewer"), "{taken}");
+    let back = &p[4].1;
+    assert!(back.starts_with(DELTA) && back.contains("### Turn 2") && !back.contains("### Turn 1"), "{back}");
+    assert!(back.contains("↩ rejected draft put back") && back.contains("the greeting is wrong"), "{back}");
+    // codex did that second turn itself: it only missed the third
+    let last = &p[5].1;
+    assert!(last.starts_with(DELTA) && last.contains("### Turn 3") && !last.contains("### Turn 2"), "{last}");
 }

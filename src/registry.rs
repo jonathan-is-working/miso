@@ -540,7 +540,7 @@ pub struct Rule {
 }
 
 /// The `[chat]` section. The router reads `permissions`, `strict_permissions`, `sticky` and
-/// `sticky_min_pct`; the other keys belonged to the former built-in chat and are parsed so that
+/// `sticky_min_pct`, `miso serve` reads `context_chars`; the other keys belonged to the former built-in chat and are parsed so that
 /// existing configurations keep loading, but they are ignored.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
@@ -556,7 +556,7 @@ pub struct ChatConfig {
     #[serde(default)]
     pub strict_permissions: bool,
     /// Maximum size (characters) of the conversation excerpt handed to an agent that
-    /// did not see the latest turns.
+    /// did not see the latest turns (0: nothing is handed over).
     #[serde(default = "d_context_chars")]
     pub context_chars: usize,
     /// Hidden folder (relative to the current directory) where agents are asked to write

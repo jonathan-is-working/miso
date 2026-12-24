@@ -836,7 +836,7 @@ pub fn route(
     effort: Option<&str>,
     holder: Option<Holding>,
 ) -> Result<(Decision, Vec<String>), String> {
-    route_with_images(cfg, cwd, request, pick, effort, holder, false)
+    route_with_images(cfg, cwd, request, pick, effort, holder, false, fusion::Input::default())
 }
 
 /// Whether an agent can see an attached image, natively or by opening Miso's copy (agy).
@@ -852,7 +852,8 @@ pub fn takes_images(kind: AgentKind) -> bool {
 
 /// [`route`], for a message that carries images: unless the user picked an agent, those that do
 /// not see images are left out of the choice (when another one is enabled), the one holding the
-/// thread included.
+/// thread included. `convo`: what the router may know of the conversation (its last exchanges...).
+#[allow(clippy::too_many_arguments)]
 pub fn route_with_images(
     cfg: &Config,
     cwd: &Path,
@@ -861,6 +862,7 @@ pub fn route_with_images(
     effort: Option<&str>,
     holder: Option<Holding>,
     images: bool,
+    convo: fusion::Input,
 ) -> Result<(Decision, Vec<String>), String> {
     let manual_pick = !matches!(pick, Pick::Tier(_));
     let mut narrowed;
@@ -894,7 +896,7 @@ pub fn route_with_images(
     let input = fusion::Input {
         holder_profile: holding.as_ref().and_then(|h| h.profile.clone()),
         holder_ctx: (holding.as_ref().and_then(|h| h.tokens), None),
-        ..fusion::Input::default()
+        ..convo
     };
     let prefer =
         holding.map(|h| h.agent).map(|agent| crate::Prefer { agent, keep: None, min_left: cfg.chat.sticky_min_pct / 100.0, lock: None });
@@ -940,12 +942,12 @@ mod tests {
         let pick = Pick::Tier(fusion::Tier::Standard);
         let dir = std::env::temp_dir();
         for _ in 0..3 {
-            let (d, _) = route_with_images(&cfg, &dir, "describe it", &pick, None, None, true).unwrap();
+            let (d, _) = route_with_images(&cfg, &dir, "describe it", &pick, None, None, true, fusion::Input::default()).unwrap();
             assert_eq!(d.profile.agent, AgentKind::Claude);
         }
         // the user's own pick is kept
         let manual = Pick::Profile("a".into());
-        let (d, _) = route_with_images(&cfg, &dir, "describe it", &manual, None, None, true).unwrap();
+        let (d, _) = route_with_images(&cfg, &dir, "describe it", &manual, None, None, true, fusion::Input::default()).unwrap();
         assert_eq!(d.profile.agent, AgentKind::Acp);
         assert!(sees_images(AgentKind::Antigravity) && !takes_images(AgentKind::Antigravity));
     }

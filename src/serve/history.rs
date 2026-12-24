@@ -28,6 +28,9 @@ pub struct Stored {
     pub last_profile: Option<String>,
     #[serde(default)]
     pub ctx_tokens: Option<u64>,
+    /// How many of `turns` each agent's native session knows, in the order of `sessions`.
+    #[serde(default)]
+    pub seen: Vec<usize>,
     /// Turns as the client shows them, items included.
     pub turns: Vec<Value>,
 }
@@ -62,6 +65,18 @@ fn write_private(path: &Path, body: &str) -> Result<(), String> {
         std::fs::rename(&tmp, path)
     };
     write().map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// Writes the readable record of a thread (see `handoff`) next to it.
+pub fn save_transcript(state: &Path, id: &str, text: &str) -> Result<PathBuf, String> {
+    if !valid_id(id) {
+        return Err("invalid thread id".into());
+    }
+    let d = dir(state);
+    std::fs::create_dir_all(&d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
+    let path = d.join(format!("{id}.md"));
+    write_private(&path, text)?;
+    Ok(path)
 }
 
 /// Closes to other users the threads written before they were private.
@@ -171,6 +186,7 @@ mod tests {
             holder: Some(AgentKind::Claude),
             last_profile: None,
             ctx_tokens: None,
+            seen: vec![1, 0, 0, 0],
             turns: vec![json!({"id": "t", "items": [{"type": "userMessage", "content": [{"type": "text", "text": preview}]}]})],
         }
     }
@@ -201,6 +217,9 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         make_private(&d);
         assert_eq!(mode(), 0o600);
+        // the readable record is not taken for a thread
+        save_transcript(&d, "aaa", "# x").unwrap();
+        assert_eq!(all(&d).len(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -9,6 +9,7 @@
 pub mod agents;
 pub mod codex_watch;
 pub mod exec;
+pub mod handoff;
 pub mod history;
 pub mod live;
 pub mod models;
@@ -56,6 +57,9 @@ struct Thread {
     /// Id of the configuration that answered last, and the tokens of that turn (kept on disk with the thread).
     last_profile: Option<String>,
     ctx_tokens: Option<u64>,
+    /// How many of `turns` each agent's native session knows (while a turn runs, that turn
+    /// included as soon as the agent has it).
+    seen: [usize; 4],
     running: Option<Arc<exec::Running>>,
     name: Option<String>,
     created: u64,
@@ -82,6 +86,7 @@ impl Thread {
             holder: self.holder,
             last_profile: self.last_profile.clone(),
             ctx_tokens: self.ctx_tokens,
+            seen: self.seen.to_vec(),
             turns: self.turns.clone(),
         }
     }
@@ -90,6 +95,12 @@ impl Thread {
         let mut sessions: [Option<String>; 4] = Default::default();
         for (slot, v) in sessions.iter_mut().zip(s.sessions) {
             *slot = v;
+        }
+        let mut seen = [0; 4];
+        match s.holder {
+            // kept before this was counted: the agent that answered last has the conversation
+            Some(h) if s.seen.is_empty() => seen[h as usize] = s.turns.len(),
+            _ => seen.iter_mut().zip(&s.seen).for_each(|(slot, v)| *slot = (*v).min(s.turns.len())),
         }
         Thread {
             cwd: PathBuf::from(s.cwd),
@@ -100,6 +111,7 @@ impl Thread {
             holder: s.holder,
             last_profile: s.last_profile,
             ctx_tokens: s.ctx_tokens,
+            seen,
             running: None,
             name: s.name,
             created: s.created,
@@ -653,6 +665,7 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
                 holder: None,
                 last_profile: None,
                 ctx_tokens: None,
+                seen: [0; 4],
                 running: None,
                 name: None,
                 created: now_secs(),
@@ -698,6 +711,7 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
                         holder: None,
                         last_profile: None,
                         ctx_tokens: None,
+                        seen: vec![],
                         turns: vec![],
                     });
                     let mut r = thread_response(sh, &id, &stub, false);
@@ -1237,6 +1251,7 @@ mod tests {
             holder: Some(AgentKind::Claude),
             last_profile: Some("a".into()),
             ctx_tokens: Some(40_000),
+            seen: [1, 0, 0, 0],
             running: None,
             name: None,
             created: 1,
@@ -1255,7 +1270,14 @@ mod tests {
         assert!(d.continuity.is_some_and(|c| c.outcome == crate::fusion::continuity::Outcome::Keep), "{notes:?}");
         // a thread stored before this field existed still loads
         let old = json!({"id": "x", "cwd": "/", "name": null, "model": null, "created": 1, "updated": 1, "preview": "", "sessions": [], "holder": null, "turns": []});
-        assert_eq!(serde_json::from_value::<history::Stored>(old).unwrap().last_profile, None);
+        let old: history::Stored = serde_json::from_value(old).unwrap();
+        assert_eq!((old.last_profile.as_deref(), old.seen.len()), (None, 0));
+        // its holder knows the conversation, nobody else does; a count never passes the turns
+        let turns = vec![json!({}), json!({})];
+        let was = history::Stored { holder: Some(AgentKind::Codex), turns: turns.clone(), ..old.clone() };
+        assert_eq!(Thread::from_stored(was).seen, [0, 2, 0, 0]);
+        let ahead = history::Stored { seen: vec![3, 1], turns, ..old };
+        assert_eq!(Thread::from_stored(ahead).seen, [2, 1, 0, 0]);
     }
 
     #[test]

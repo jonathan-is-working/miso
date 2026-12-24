@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Fake `claude` for the app-server tests: streams text, runs a command, writes a file.
+# FAKE_PROMPTS: a file that gets each prompt, one JSON line [agent, argv, prompt].
 # FAKE_SLEEP=n keeps the turn open n seconds (interrupt tests). Records argv in $FAKE_LOG.
 echo "$*" >> "${FAKE_LOG:-/dev/null}"
 [ "$*" = "-p /model" ] && { echo 'Usage: /model <name>. Available: sonnet, opus, haiku, fable, best, or a full model ID.'; exit 0; }
@@ -18,6 +19,7 @@ case "$*" in
     echo "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":$(printf '%s' "$prompt" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')}]},\"parent_tool_use_id\":null,\"uuid\":\"$FAKE_FIRST_UUID\"}" ;;
   *) prompt=$(cat) ;;
 esac
+[ -n "$FAKE_PROMPTS" ] && printf '%s' "$prompt" | python3 -c 'import json,sys; print(json.dumps(["claude", sys.argv[1], sys.stdin.read()]))' "$*" >> "$FAKE_PROMPTS"
 [ -n "$FAKE_PID" ] && echo $$ > "$FAKE_PID"
 sid="fake-serve-session"
 echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$sid\",\"model\":\"fake-model\"}"
