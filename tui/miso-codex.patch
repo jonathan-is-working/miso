@@ -17338,3 +17338,409 @@ index 6b17b89..da3f490 100644
 -- 
 2.56.1
 
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 19:12:40 +0100
+Subject: [PATCH] feat(tui): open /diff in nvim and drop /kdiff
+
+---
+ codex-rs/tui/src/app_event.rs                 |  2 +-
+ codex-rs/tui/src/bottom_pane/chat_composer.rs | 29 ++++++++
+ .../src/bottom_pane/chat_composer/sparkle.rs  |  2 +-
+ .../tui/src/bottom_pane/slash_commands.rs     | 10 ++-
+ codex-rs/tui/src/chatwidget/input_flow.rs     |  2 +-
+ codex-rs/tui/src/chatwidget/slash_dispatch.rs | 42 +++++------
+ codex-rs/tui/src/miso_kitty/app.rs            |  6 +-
+ codex-rs/tui/src/miso_kitty/open.rs           | 73 +++++++++++++------
+ codex-rs/tui/src/slash_command.rs             | 11 +--
+ 9 files changed, 118 insertions(+), 59 deletions(-)
+
+diff --git a/codex-rs/tui/src/app_event.rs b/codex-rs/tui/src/app_event.rs
+index 38b3794..fd397a5 100644
+--- a/codex-rs/tui/src/app_event.rs
++++ b/codex-rs/tui/src/app_event.rs
+@@ -1068,7 +1068,7 @@ pub(crate) enum AppEvent {
+         arg: String,
+         cwd: PathUri,
+     },
+-    /// Miso: `/kdiff [--staged]` (stock `/diff` when kitty remote control is unavailable).
++    /// Miso: `/diff [--staged]` in nvim (the stock reader when kitty remote control is unavailable).
+     MisoKittyDiff {
+         args: String,
+         thread_id: Option<ThreadId>,
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer.rs b/codex-rs/tui/src/bottom_pane/chat_composer.rs
+index a7f512b..cbe383e 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer.rs
++++ b/codex-rs/tui/src/bottom_pane/chat_composer.rs
+@@ -12289,6 +12289,35 @@ mod tests {
+         assert_eq!(composer.current_text(), "/diff");
+     }
+ 
++    #[test]
++    fn diff_takes_staged_and_leaves_other_words_to_the_model() {
++        for (text, command) in [("/diff --staged", true), ("/diff explain it", false)] {
++            let (tx, _rx) = unbounded_channel::<AppEvent>();
++            let mut composer = ChatComposer::new(
++                /*has_input_focus*/ true,
++                AppEventSender::new(tx),
++                /*enhanced_keys_supported*/ false,
++                "Ask Codex to do anything".to_string(),
++                /*disable_paste_burst*/ false,
++            );
++            composer.set_text_content(text.to_string(), Vec::new(), Vec::new());
++            composer.popups.active = ActivePopup::None;
++            let (result, _needs_redraw) =
++                composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
++            match result {
++                InputResult::CommandWithArgs(SlashCommand::Diff, args, _) => {
++                    assert!(command, "{text}");
++                    assert_eq!(args, "--staged");
++                }
++                InputResult::Submitted { text: sent, .. } => {
++                    assert!(!command, "{text}");
++                    assert_eq!(sent, text);
++                }
++                other => panic!("{text}: {other:?}"),
++            }
++        }
++    }
++
+     #[test]
+     fn inline_slash_command_can_be_recalled_after_recording_pending_history() {
+         let (tx, _rx) = unbounded_channel::<AppEvent>();
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer/sparkle.rs b/codex-rs/tui/src/bottom_pane/chat_composer/sparkle.rs
+index cbc4773..4c263ba 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer/sparkle.rs
++++ b/codex-rs/tui/src/bottom_pane/chat_composer/sparkle.rs
+@@ -332,7 +332,7 @@ impl ChatComposer {
+         } else {
+             self.slash_input()
+                 .command(name)
+-                .is_some_and(|command| rest.trim().is_empty() || command.supports_inline_args())
++                .is_some_and(|command| rest.trim().is_empty() || command.takes_args(rest))
+         }
+     }
+ 
+diff --git a/codex-rs/tui/src/bottom_pane/slash_commands.rs b/codex-rs/tui/src/bottom_pane/slash_commands.rs
+index 75e8fd8..7f2a8ee 100644
+--- a/codex-rs/tui/src/bottom_pane/slash_commands.rs
++++ b/codex-rs/tui/src/bottom_pane/slash_commands.rs
+@@ -35,7 +35,7 @@ impl SlashCommandItem {
+                     .iter()
+                     .any(|control| args.trim().eq_ignore_ascii_case(control));
+         }
+-        self.supports_inline_args()
++        self.takes_args(args)
+     }
+ 
+     pub(crate) fn command(&self) -> &str {
+@@ -45,6 +45,14 @@ impl SlashCommandItem {
+         }
+     }
+ 
++    /// Miso: see `SlashCommand::takes_args`.
++    pub(crate) fn takes_args(&self, args: &str) -> bool {
++        match self {
++            Self::Builtin(cmd) => cmd.takes_args(args),
++            Self::ServiceTier(_) => false,
++        }
++    }
++
+     pub(crate) fn supports_inline_args(&self) -> bool {
+         match self {
+             Self::Builtin(cmd) => cmd.supports_inline_args(),
+diff --git a/codex-rs/tui/src/chatwidget/input_flow.rs b/codex-rs/tui/src/chatwidget/input_flow.rs
+index 6d98ad0..0e4105a 100644
+--- a/codex-rs/tui/src/chatwidget/input_flow.rs
++++ b/codex-rs/tui/src/chatwidget/input_flow.rs
+@@ -292,7 +292,7 @@ impl ChatWidget {
+                             &self.current_model_service_tier_commands(),
+                         )
+                         .is_some_and(|command| {
+-                            !command.supports_inline_args()
++                            !command.takes_args(args)
+                                 || matches!(
+                                     command,
+                                     SlashCommandItem::Builtin(
+diff --git a/codex-rs/tui/src/chatwidget/slash_dispatch.rs b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
+index 40fca57..7a68885 100644
+--- a/codex-rs/tui/src/chatwidget/slash_dispatch.rs
++++ b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
+@@ -43,6 +43,21 @@ const RAW_USAGE: &str = "Usage: /raw [on|off]";
+ const USAGE_CHATGPT_LOGIN_REQUIRED: &str = "Sign in with ChatGPT to use /usage.";
+ 
+ impl ChatWidget {
++    /// `/diff [--staged]`: in nvim over the chat in kitty, else in the stock reader.
++    fn open_diff(&mut self, args: String) {
++        let thread_id = self.thread_id();
++        let cwd = self.session_cwd().clone();
++        self.app_event_tx.send(if crate::miso_kitty::enabled() {
++            AppEvent::MisoKittyDiff {
++                args,
++                thread_id,
++                cwd,
++            }
++        } else {
++            AppEvent::OpenDiff { thread_id, cwd }
++        });
++    }
++
+     pub(crate) fn show_archive_confirmation(
+         &mut self,
+         side_thread_id: Option<ThreadId>,
+@@ -590,12 +605,7 @@ impl ChatWidget {
+                 self.emit_raw_output_mode_changed(enabled);
+             }
+             SlashCommand::Tui => self.show_tui_mode_picker(),
+-            SlashCommand::Diff => {
+-                self.app_event_tx.send(AppEvent::OpenDiff {
+-                    thread_id: self.thread_id(),
+-                    cwd: self.session_cwd().clone(),
+-                });
+-            }
++            SlashCommand::Diff => self.open_diff(String::new()),
+             SlashCommand::Mention => {
+                 self.insert_str("@");
+             }
+@@ -649,13 +659,6 @@ impl ChatWidget {
+             SlashCommand::Open => {
+                 self.add_error_message("Usage: /open <path>[:page]".to_string());
+             }
+-            SlashCommand::Kdiff => {
+-                self.app_event_tx.send(AppEvent::MisoKittyDiff {
+-                    args: String::new(),
+-                    thread_id: self.thread_id(),
+-                    cwd: self.session_cwd().clone(),
+-                });
+-            }
+             SlashCommand::Ide => {
+                 self.handle_ide_command();
+             }
+@@ -776,7 +779,7 @@ impl ChatWidget {
+         if !self.ensure_side_command_allowed_outside_review(cmd) {
+             return;
+         }
+-        if !cmd.supports_inline_args() {
++        if !cmd.takes_args(&args) {
+             self.dispatch_command(cmd);
+             return;
+         }
+@@ -971,13 +974,7 @@ impl ChatWidget {
+                     cwd: self.session_cwd().clone(),
+                 });
+             }
+-            SlashCommand::Kdiff => {
+-                self.app_event_tx.send(AppEvent::MisoKittyDiff {
+-                    args: trimmed.to_string(),
+-                    thread_id: self.thread_id(),
+-                    cwd: self.session_cwd().clone(),
+-                });
+-            }
++            SlashCommand::Diff => self.open_diff(trimmed.to_string()),
+             SlashCommand::Ide => {
+                 self.handle_ide_command_args(trimmed);
+             }
+@@ -1359,7 +1356,7 @@ impl ChatWidget {
+ 
+         // Literal prompts were separated at enqueue time. Keep queued goal
+         // objectives as commands even if the model catalog has since changed.
+-        if !command.supports_inline_args() {
++        if !command.takes_args(rest) {
+             self.submit_user_message(UserMessage {
+                 text,
+                 local_images,
+@@ -1456,7 +1453,6 @@ impl ChatWidget {
+             | SlashCommand::Usage
+             | SlashCommand::RefreshModels
+             | SlashCommand::Open
+-            | SlashCommand::Kdiff
+             | SlashCommand::DebugConfig
+             | SlashCommand::Ps
+             | SlashCommand::Stop
+diff --git a/codex-rs/tui/src/miso_kitty/app.rs b/codex-rs/tui/src/miso_kitty/app.rs
+index c132e54..10fe214 100644
+--- a/codex-rs/tui/src/miso_kitty/app.rs
++++ b/codex-rs/tui/src/miso_kitty/app.rs
+@@ -35,9 +35,9 @@ pub(crate) fn spawn_open(arg: String, cwd: PathBuf, tx: AppEventSender) {
+     });
+ }
+ 
+-const DIFF_FALLBACK_NOTICE: &str = "kitty overlay unavailable, showing /diff";
++const DIFF_FALLBACK_NOTICE: &str = "kitty overlay unavailable, showing the stock /diff";
+ 
+-/// `/kdiff`: the overlay when remote control works, the stock `/diff` otherwise.
++/// `/diff` in kitty: nvim in an overlay when remote control works, the stock reader otherwise.
+ pub(crate) fn spawn_diff(
+     args: String,
+     thread_id: Option<ThreadId>,
+@@ -52,7 +52,7 @@ pub(crate) fn spawn_diff(
+             capture: &capture,
+             export_dir: open::export_dir(),
+         };
+-        match open::kdiff(&args, &env) {
++        match open::diff(&args, &env) {
+             Some(event) => tx.send(AppEvent::MisoKittyEvent(event)),
+             None => {
+                 tx.send(AppEvent::MisoKittyEvent(open::Event::Notice(
+diff --git a/codex-rs/tui/src/miso_kitty/open.rs b/codex-rs/tui/src/miso_kitty/open.rs
+index 5763dd2..baefecb 100644
+--- a/codex-rs/tui/src/miso_kitty/open.rs
++++ b/codex-rs/tui/src/miso_kitty/open.rs
+@@ -1,4 +1,4 @@
+-//! `/open <path>[:page]` and `/kdiff`: view a file or the working-tree diff without leaving
++//! `/open <path>[:page]` and `/diff`: view a file or the working-tree diff without leaving
+ //! the terminal. With kitty remote control the work runs in an overlay (`miso view`, `miso
+ //! diff`); without it files are exported to PNG (`miso view --export-pages` / `--export`) and
+ //! shown as image cells, text files go to a read-only pager.
+@@ -148,8 +148,10 @@ pub(crate) fn attach_argv(thread_id: &str, row_id: &str) -> Vec<String> {
+     ]
+ }
+ 
+-pub(crate) fn kdiff_argv(args: &str) -> Vec<String> {
+-    let mut argv = vec![miso_bin(), "diff".to_string()];
++/// `miso diff` in the folder of the thread; `extra` comes before the arguments of the user.
++pub(crate) fn diff_argv(cwd: &str, extra: &[&str], args: &str) -> Vec<String> {
++    let mut argv = vec![miso_bin(), "diff".into(), "--dir".into(), cwd.into()];
++    argv.extend(extra.iter().map(|a| (*a).to_string()));
+     argv.extend(args.split_whitespace().map(str::to_string));
+     argv
+ }
+@@ -282,11 +284,19 @@ fn read_text(req: &OpenRequest) -> Vec<Event> {
+     }
+ }
+ 
+-/// `/kdiff [--staged]`: an overlay with `miso diff`, or `None` for the stock `/diff`.
+-pub(crate) fn kdiff(args: &str, env: &Env<'_>) -> Option<Event> {
++/// `/diff [--staged]`: an overlay with `miso diff`, or `None` for the stock reader (no overlay, no
++/// repository). Without changes there is nothing to open.
++pub(crate) fn diff(args: &str, env: &Env<'_>) -> Option<Event> {
+     let cwd = env.cwd.display().to_string();
+-    (env.launch)(Placement::Overlay, &cwd, &kdiff_argv(args))
+-        .map(|()| Event::Notice("Opened the side-by-side diff in an overlay.".to_string()))
++    if (env.capture)(&diff_argv(&cwd, &["--list"], args))?
++        .trim()
++        .is_empty()
++    {
++        return Some(Event::Notice("No uncommitted changes.".to_string()));
++    }
++    (env.launch)(Placement::Overlay, &cwd, &diff_argv(&cwd, &[], args)).map(|()| {
++        Event::Notice("Opened the diff: Tab for the next file, q to come back.".to_string())
++    })
+ }
+ 
+ /// Tab completion for the argument of `/open`: entries of the directory part of `prefix`,
+@@ -487,28 +497,43 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn kdiff_needs_the_overlay() {
++    fn diff_needs_changes_and_the_overlay() {
+         let dir = fixture();
+-        let capture = |_: &[String]| None;
+-        let yes = |_: Placement, _: &str, cmd: &[String]| {
+-            assert_eq!(cmd[1..], ["diff".to_string(), "--staged".to_string()]);
++        let at = dir.path().display().to_string();
++        let yes = |_: Placement, cwd: &str, cmd: &[String]| {
++            assert_eq!(cwd, at);
++            assert_eq!(cmd[1..], ["diff", "--dir", at.as_str(), "--staged"]);
+             Some(())
+         };
+         let no = |_: Placement, _: &str, _: &[String]| None;
+-        let env = Env {
+-            cwd: dir.path(),
+-            launch: &yes,
+-            capture: &capture,
+-            export_dir: PathBuf::new(),
+-        };
+-        assert!(kdiff("--staged", &env).is_some());
+-        let env = Env {
+-            cwd: dir.path(),
+-            launch: &no,
+-            capture: &capture,
+-            export_dir: PathBuf::new(),
++        let run = |listed: Option<&str>,
++                   launch: &dyn Fn(Placement, &str, &[String]) -> Option<()>| {
++            let capture = |cmd: &[String]| {
++                assert_eq!(
++                    cmd[1..],
++                    ["diff", "--dir", at.as_str(), "--list", "--staged"]
++                );
++                listed.map(str::to_string)
++            };
++            let env = Env {
++                cwd: dir.path(),
++                launch,
++                capture: &capture,
++                export_dir: PathBuf::new(),
++            };
++            match diff("--staged", &env) {
++                Some(Event::Notice(text)) => Some(text),
++                Some(_) => panic!("expected a notice"),
++                None => None,
++            }
+         };
+-        assert!(kdiff("--staged", &env).is_none());
++        assert!(run(Some("a.txt\n"), &yes).is_some_and(|t| t.contains("Tab")));
++        assert_eq!(
++            run(Some("\n"), &no).as_deref(),
++            Some("No uncommitted changes.")
++        );
++        assert_eq!(run(Some("a.txt\n"), &no), None);
++        assert_eq!(run(None, &yes), None);
+     }
+ 
+     #[test]
+diff --git a/codex-rs/tui/src/slash_command.rs b/codex-rs/tui/src/slash_command.rs
+index cebe017..d411479 100644
+--- a/codex-rs/tui/src/slash_command.rs
++++ b/codex-rs/tui/src/slash_command.rs
+@@ -68,8 +68,6 @@ pub enum SlashCommand {
+     RefreshModels,
+     /// Miso: view a file (PDF, image, text) without leaving the terminal.
+     Open,
+-    /// Miso: side-by-side diff in a kitty overlay.
+-    Kdiff,
+     DebugConfig,
+     Title,
+     Statusline,
+@@ -136,7 +134,6 @@ impl SlashCommand {
+             SlashCommand::Usage => "show the quota left on Claude, Codex and Agy",
+             SlashCommand::RefreshModels => "re-read the models every CLI offers",
+             SlashCommand::Open => "view a file here: PDF pages, images, text (path[:page])",
+-            SlashCommand::Kdiff => "side-by-side git diff in an overlay (kitty)",
+             SlashCommand::DebugConfig => "show config layers and requirement sources for debugging",
+             SlashCommand::Title => "configure which items appear in the terminal title",
+             SlashCommand::Statusline => "configure which items appear in the status line",
+@@ -210,7 +207,6 @@ impl SlashCommand {
+                 | SlashCommand::Usage
+                 | SlashCommand::RefreshModels
+                 | SlashCommand::Open
+-                | SlashCommand::Kdiff
+                 | SlashCommand::Pets
+                 | SlashCommand::Side
+                 | SlashCommand::Btw
+@@ -219,6 +215,12 @@ impl SlashCommand {
+         )
+     }
+ 
++    /// Miso: whether `args` are for this command. `/diff` only knows `--staged`: other words after
++    /// it stay a message to the model, as in stock Codex.
++    pub fn takes_args(self, args: &str) -> bool {
++        self.supports_inline_args() || (self == SlashCommand::Diff && args.trim() == "--staged")
++    }
++
+     /// Whether this command remains available inside an active side conversation.
+     pub fn available_in_side_conversation(self) -> bool {
+         matches!(
+@@ -326,7 +328,6 @@ impl SlashCommand {
+             | SlashCommand::Usage
+             | SlashCommand::RefreshModels
+             | SlashCommand::Open
+-            | SlashCommand::Kdiff
+             | SlashCommand::DebugConfig
+             | SlashCommand::Ps
+             | SlashCommand::Stop
+-- 
+2.56.1
+
