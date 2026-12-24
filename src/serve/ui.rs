@@ -41,6 +41,8 @@ const TOKEN_ENV: &str = "MISO_UI_TOKEN";
 pub fn client_command(bin: &str, addr: std::net::SocketAddr, home: &Path, token: &str, cwd: &Path, extra: &[String]) -> Command {
     let mut c = Command::new(bin);
     c.arg("--remote").arg(format!("ws://{addr}")).args(["--remote-auth-token-env", TOKEN_ENV]);
+    // the client's updater would announce Codex releases and update the user's own `codex`, not Miso
+    c.args(["-c", "check_for_update_on_startup=false"]);
     if !extra.iter().any(|a| a == "--cd" || a == "-C" || a.starts_with("--cd=")) {
         c.arg("--cd").arg(cwd);
     }
@@ -400,7 +402,21 @@ mod tests {
         let c =
             client_command("codex", "127.0.0.1:4242".parse().unwrap(), Path::new("/h"), "tok", Path::new("/w"), &["-m".into(), "x".into()]);
         let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().to_string()).collect();
-        assert_eq!(args, ["--remote", "ws://127.0.0.1:4242", "--remote-auth-token-env", "MISO_UI_TOKEN", "--cd", "/w", "-m", "x"]);
+        assert_eq!(
+            args,
+            [
+                "--remote",
+                "ws://127.0.0.1:4242",
+                "--remote-auth-token-env",
+                "MISO_UI_TOKEN",
+                "-c",
+                "check_for_update_on_startup=false",
+                "--cd",
+                "/w",
+                "-m",
+                "x"
+            ]
+        );
         let tok = c.get_envs().find(|(k, _)| *k == "MISO_UI_TOKEN").and_then(|(_, v)| v).unwrap();
         assert_eq!(tok, "tok");
         let home = c.get_envs().find(|(k, _)| *k == "CODEX_HOME").and_then(|(_, v)| v).unwrap();
