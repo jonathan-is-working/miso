@@ -585,7 +585,7 @@ impl CliRunner<'_> {
             r.unchecked = true;
             return r;
         }
-        let launch = adapters::Launch { exe: &exe, profile: &profile, prompt: &spec.prompt, resume: spec.resume.as_deref() };
+        let launch = adapters::Launch { exe: &exe, profile: &profile, prompt: &spec.prompt, images: &[], resume: spec.resume.as_deref() };
         let show = if spec.read_only { Show::Silent } else { self.show };
         let out =
             supervisor::execute(adapter.as_ref(), &launch, self.cwd, self.verbose, &self.interrupted, &mut |_| {}, &mut || {}, acp, show);

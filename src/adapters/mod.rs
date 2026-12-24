@@ -8,6 +8,7 @@ pub mod claude;
 pub mod codex;
 pub mod codex_app;
 pub mod codex_rollout;
+pub mod image;
 #[cfg(test)]
 mod replay;
 
@@ -128,6 +129,8 @@ pub struct Launch<'a> {
     pub exe: &'a str,
     pub profile: &'a Profile,
     pub prompt: &'a str,
+    /// Images attached to the prompt, read and checked already (empty for most launches).
+    pub images: &'a [image::Image],
     /// Native session id to resume, if this is a continuation.
     pub resume: Option<&'a str>,
 }
@@ -185,6 +188,10 @@ pub trait Adapter {
     /// One message as the agent reads it on a live stdin (without the newline), with its own id.
     fn input_line(&self, text: &str, _id: &str) -> String {
         text.to_string()
+    }
+    /// The same with images, for an agent that takes them natively on its stdin.
+    fn input_line_with_images(&self, text: &str, id: &str, _images: &[image::Image]) -> String {
+        self.input_line(text, id)
     }
 }
 
@@ -391,7 +398,7 @@ mod interactive_tests {
 
     fn args(kind: AgentKind, prompt: &str, resume: Option<&str>) -> Vec<String> {
         let p = prof(kind, &["--extra"]);
-        for_agent(kind).interactive_args(&Launch { exe: "x", profile: &p, prompt, resume }, "uuid-1")
+        for_agent(kind).interactive_args(&Launch { exe: "x", profile: &p, prompt, images: &[], resume }, "uuid-1")
     }
 
     /// The main pass keeps the native router: nothing Miso adds takes the subagents away from
@@ -414,7 +421,7 @@ mod interactive_tests {
                 let p = prof(kind, &[]);
                 let mut p = p;
                 p.extra_args = headless_permission_args(kind, level);
-                let c = for_agent(kind).command(&Launch { exe: "x", profile: &p, prompt: "p", resume: Some("r") });
+                let c = for_agent(kind).command(&Launch { exe: "x", profile: &p, prompt: "p", images: &[], resume: Some("r") });
                 for a in c.get_args().map(|a| a.to_string_lossy().to_string()) {
                     assert!(!banned.iter().any(|b| a == *b || a.starts_with(&format!("{b}="))), "{kind:?}/{level}: {a}");
                 }

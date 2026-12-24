@@ -136,6 +136,18 @@ fn agy_entries(models: &[&ModelInfo]) -> Vec<Value> {
     out
 }
 
+/// Whether the entry takes images: a tier (the routing leaves out an agent that cannot see them),
+/// a native model or a profile of an agent that reads them.
+fn sees_images(cfg: &Config, id: &str) -> bool {
+    if id.starts_with("miso-") {
+        return true;
+    }
+    if let Some((agent, _)) = id.split_once(':') {
+        return AgentKind::parse(agent).is_some_and(super::exec::sees_images);
+    }
+    cfg.profiles.iter().find(|p| p.id == id).is_some_and(|p| super::exec::sees_images(p.agent))
+}
+
 pub fn entries(cfg: &Config, default: &str, cat: Option<&Catalog>) -> Value {
     let one = |e: &str| vec![e.to_string()];
     let mut data = vec![
@@ -169,6 +181,10 @@ pub fn entries(cfg: &Config, default: &str, cat: Option<&Catalog>) -> Value {
     }
     for v in data.iter_mut() {
         v["isDefault"] = json!(v["id"] == default);
+        // the client refuses an image for a model that says it takes text only
+        if sees_images(cfg, v["id"].as_str().unwrap_or("")) {
+            v["inputModalities"] = json!(["text", "image"]);
+        }
     }
     json!({"data": data, "nextCursor": null})
 }

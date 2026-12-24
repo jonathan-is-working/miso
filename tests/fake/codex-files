@@ -3,6 +3,7 @@
 # does: one `file_change` item with `changes:[{path,kind}]` and no diff, after the files were written.
 case "$1" in app-server) exit 1 ;; esac  # codex exec only: the app-server falls back
 prompt=$(cat)
+[ -n "$FAKE_LOG" ] && echo "argv: $*" >> "$FAKE_LOG"
 cd "$FAKE_TARGET" || exit 1
 case "$prompt" in *"shell rename"*)  # moves a file and edits it: more than half alike
   echo '{"type":"thread.started","thread_id":"fake-codex-files"}'

@@ -1014,14 +1014,9 @@ fn command_exec(sh: &Shared, p: &Value) -> Rpc {
     }))
 }
 
-/// The text of a `turn/start` input: text items, then the paths of attached images.
+/// The text of a `turn/start` input: its text items (images travel natively, see `adapters::image`).
 fn input_text(input: &[Value]) -> String {
-    let mut text: Vec<String> = input.iter().filter(|i| i["type"] == "text").filter_map(|i| i["text"].as_str().map(String::from)).collect();
-    let images: Vec<&str> = input.iter().filter_map(|i| i["path"].as_str().filter(|_| i["type"] == "localImage")).collect();
-    if !images.is_empty() {
-        text.push(format!("Attached images (read these files): {}", images.join(", ")));
-    }
-    text.join("\n")
+    crate::adapters::image::text_of(input)
 }
 
 /// A short title from a message: first line, cut at a word, 36 characters at most.
@@ -1052,9 +1047,13 @@ fn steer_turn(sh: &Arc<Shared>, p: &Value) -> Rpc {
     let expected = p["expectedTurnId"].as_str().ok_or((INVALID_PARAMS, "expectedTurnId is required".to_string()))?;
     let input = p["input"].as_array().cloned().unwrap_or_default();
     let text = input_text(&input);
-    if text.trim().is_empty() {
-        return Err((INVALID_PARAMS, "input must not be empty".into()));
+    let (images, bad) = crate::adapters::image::collect(&input, &sh.state_dir.join("images"));
+    if text.trim().is_empty() && images.is_empty() {
+        let why = bad.first().cloned().unwrap_or_else(|| "input must not be empty".into());
+        return Err((INVALID_PARAMS, why));
     }
+    // an image that could not be read is told to the agent, which cannot ask the user
+    let text = if bad.is_empty() { text } else { format!("{text}\n(Not attached: {})", bad.join("; ")) };
     let run = {
         let threads = lock(&sh.threads);
         let t = threads.get(&id).ok_or((INVALID_PARAMS, format!("unknown thread {id}")))?;
@@ -1065,7 +1064,7 @@ fn steer_turn(sh: &Arc<Shared>, p: &Value) -> Rpc {
         return Err((INVALID_PARAMS, format!("expected active turn id `{expected}` but found `{actual}`")));
     }
     let input = exec::SteerInput { client_id: p["clientUserMessageId"].as_str().map(String::from), items: input };
-    match run.steer(input, &text) {
+    match run.steer(input, &text, &images) {
         Ok(()) => {
             debug_log(sh, &format!("turn/steer delivered to the running agent ({} chars)", text.chars().count()));
             Ok(json!({"turnId": actual}))
@@ -1089,6 +1088,8 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
     }
     let input = p["input"].as_array().cloned().unwrap_or_default();
     let request = input_text(&input);
+    // each image is read now, while the file the client named still exists
+    let (images, bad_images) = crate::adapters::image::collect(&input, &sh.state_dir.join("images"));
     let turn_id = new_id(sh);
     let run = Arc::new(exec::Running::default());
     let (cwd, title_helper) = {
@@ -1125,6 +1126,9 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
         let _active = active;
         let send = |v: Vec<Value>| v.into_iter().for_each(|n| drop(tx.send(n)));
         send(tr.begin(client_id.as_deref(), &input));
+        for why in &bad_images {
+            send(vec![tr.say(&format!("✗ image not attached: {why}"), "commentary")].into_iter().flatten().collect());
+        }
         if title_helper {
             // answered locally: no agent is called for a title
             let title = json!({"title": title_of(&request)}).to_string();
@@ -1132,7 +1136,17 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
             send(tr.finish("completed", None));
         } else {
             let tr = Mutex::new(tr);
-            turn::run_turn(&sh, &id, &tr, &request, &cwd, &run, &send);
+            if request.trim().is_empty() && images.is_empty() {
+                // nothing the agent could read is left: say so rather than send it an empty message
+                let (n, why) = (bad_images.len(), bad_images.first().cloned().unwrap_or_default());
+                send(lock(&tr).finish("failed", Some(&format!("no image could be attached ({n}): {why}"))));
+            } else {
+                let asked = if request.trim().is_empty() { "Look at the attached image(s).".to_string() } else { request.clone() };
+                turn::run_turn(&sh, &id, &tr, &asked, &images, &cwd, &run, &send);
+            }
+            for i in &images {
+                let _ = std::fs::remove_file(&i.path);
+            }
             let turn_json = lock(&tr).history_turn();
             if let Some(t) = lock(&sh.threads).get_mut(&id) {
                 if t.preview.is_empty() {
@@ -1398,9 +1412,10 @@ mod tests {
     }
 
     #[test]
-    fn input_text_joins_text_and_names_images() {
+    fn input_text_is_the_words_only() {
         let i = vec![json!({"type": "text", "text": "look"}), json!({"type": "localImage", "path": "/a.png"})];
-        assert_eq!(input_text(&i), "look\nAttached images (read these files): /a.png");
+        // images travel natively: the text is only the words
+        assert_eq!(input_text(&i), "look");
     }
 
     /// Every entry the picker lists must route, with each reasoning level its sub-menu offers.

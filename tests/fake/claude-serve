@@ -12,6 +12,8 @@ case "$*" in
     IFS= read -r first
     prompt=$(printf '%s' "$first" | python3 -c 'import json,sys; c=json.load(sys.stdin)["message"]["content"]; print(c if isinstance(c,str) else "".join(b.get("text","") for b in c),end="")')
     export FAKE_FIRST_UUID=$(printf '%s' "$first" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("uuid",""),end="")')
+    export FAKE_FIRST_LINE="$first"
+    case "$first" in *'"type":"image"'*) exec python3 "$(dirname "$0")/claude-live.py" "$prompt" ;; esac
     case "$prompt" in *"live:"*) exec python3 "$(dirname "$0")/claude-live.py" "$prompt" ;; esac
     echo "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":$(printf '%s' "$prompt" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')}]},\"parent_tool_use_id\":null,\"uuid\":\"$FAKE_FIRST_UUID\"}" ;;
   *) prompt=$(cat) ;;

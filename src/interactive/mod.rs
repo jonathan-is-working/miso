@@ -315,7 +315,7 @@ fn start_task(env: &Env, p: &PromptState, size: (u16, u16)) -> Result<AgentView,
     let exe_name = env.cfg.cli.for_agent(decision.profile.agent);
     let exe = registry::resolve_exe(exe_name).ok_or_else(|| format!("executable \"{exe_name}\" not found"))?;
     let new_session = uuid_v4();
-    let launch = adapters::Launch { exe: exe_name, profile: &decision.profile, prompt: &prompt, resume: None };
+    let launch = adapters::Launch { exe: exe_name, profile: &decision.profile, prompt: &prompt, images: &[], resume: None };
     let args = adapter.interactive_args(&launch, &new_session);
 
     let mut store = Store::open(&sessions::default_dir())?;

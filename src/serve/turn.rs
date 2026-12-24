@@ -35,10 +35,12 @@ pub struct PassOut {
 }
 
 /// Runs one agent to its end; `on_event` sees every event first-hand (the translator).
+#[allow(clippy::too_many_arguments)]
 pub fn run_pass(
     cfg: &Config,
     profile: &Profile,
     prompt: &str,
+    images: &[adapters::image::Image],
     resume: Option<&str>,
     cwd: &Path,
     run: &exec::Running,
@@ -47,7 +49,7 @@ pub fn run_pass(
     let started = std::time::Instant::now();
     let exe = cfg.exe_for(profile);
     let adapter = adapters::for_profile(cfg, profile);
-    let launch = adapters::Launch { exe: &exe, profile, prompt, resume };
+    let launch = adapters::Launch { exe: &exe, profile, prompt, images, resume };
     let (mut text, mut deltas, mut usage) = (None::<String>, String::new(), Usage::default());
     let (mut session, mut model, mut blockers) = (None, None, vec![]);
     let mut tools: Vec<(String, Value)> = vec![];
@@ -270,7 +272,7 @@ impl Runner for ServeRunner<'_> {
             profile.agent,
             profile.model.as_deref(),
         );
-        let out = run_pass(cfg, &profile, &spec.prompt, spec.resume.as_deref(), self.cwd, self.run, &mut |ev| {
+        let out = run_pass(cfg, &profile, &spec.prompt, &[], spec.resume.as_deref(), self.cwd, self.run, &mut |ev| {
             rec.on_event(ev);
             if let Some(w) = watch.as_mut() {
                 for extra in w.on_event(ev) {
@@ -473,7 +475,17 @@ fn report_unanswered(tr: &Mutex<Translator>, run: &exec::Running, send: &Out<'_>
     }
 }
 
-pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &str, cwd: &Path, run: &Arc<exec::Running>, send: &Out<'_>) {
+#[allow(clippy::too_many_arguments)]
+pub fn run_turn(
+    sh: &Arc<Shared>,
+    id: &str,
+    tr: &Mutex<Translator>,
+    request: &str,
+    images: &[adapters::image::Image],
+    cwd: &Path,
+    run: &Arc<exec::Running>,
+    send: &Out<'_>,
+) {
     let say = |text: &str| send(lock(tr).say(text, "commentary"));
     let finish = |status: &str, err: Option<&str>| send(lock(tr).finish(status, err));
     let (model, effort, holder) = {
@@ -490,7 +502,7 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
     let model = model.or_else(|| super::saved_default(sh, "model"));
     let effort = effort.or_else(|| super::saved_default(sh, "model_reasoning_effort"));
     let pick = exec::pick_of_model(&sh.cfg, model.as_deref()).unwrap_or_else(|| exec::Pick::Tier(Tier::from_config(&sh.cfg.routing)));
-    let (decision, notes) = match exec::route(&sh.cfg, cwd, request, &pick, effort.as_deref(), holder) {
+    let (decision, notes) = match exec::route_with_images(&sh.cfg, cwd, request, &pick, effort.as_deref(), holder, !images.is_empty()) {
         Ok(r) => r,
         Err(e) => {
             say(&format!("✗ routing failed: {e}"));
@@ -512,6 +524,21 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
         finish("failed", Some("ACP agents are not supported by miso serve yet"));
         return;
     }
+    // images: a native input for the agents that take one; the others get the file's path, and
+    // the user is told plainly that they may not be able to read it
+    let had_images = !images.is_empty();
+    let main_prompt = if !images.is_empty() && !exec::sees_images(kind) {
+        say(&format!(
+            "⚠ {} has no image input: the {} attached image(s) are named in the message, and the agent may not be allowed to open them",
+            decision.profile.label(),
+            images.len()
+        ));
+        let paths: Vec<String> = images.iter().map(|i| i.path.display().to_string()).collect();
+        format!("{request}\nAttached images (read these files): {}", paths.join(", "))
+    } else {
+        request.to_string()
+    };
+    let images = if exec::sees_images(kind) { images } else { &[] };
     let level = sh.cfg.chat.permissions.clone();
     if let Some(w) = adapters::profile_permission_warning(&sh.cfg, &decision.profile, &level) {
         let first = lock(&sh.threads).get_mut(id).map(|t| !std::mem::replace(&mut t.warned[kind as usize], true)).unwrap_or(false);
@@ -551,7 +578,7 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
     lock(&sh.usage).agent = Some((kind, decision.profile.model.clone()));
     let mut seen_text = false;
     let mut rec = super::live::Recorder::start(&sh.state_dir, id, "main", "main", kind, decision.profile.model.as_deref());
-    let main = run_pass(&sh.cfg, &profile, request, resume.as_deref(), cwd, run, &mut |ev| {
+    let main = run_pass(&sh.cfg, &profile, &main_prompt, images, resume.as_deref(), cwd, run, &mut |ev| {
         rec.on_event(ev);
         seen_text |= matches!(ev, Event::Text(_) | Event::TextDelta(_));
         match ev {
@@ -582,11 +609,17 @@ pub fn run_turn(sh: &Arc<Shared>, id: &str, tr: &Mutex<Translator>, request: &st
     let task_id = record_main(&project, &decision, tier.unwrap_or(Tier::from_config(&sh.cfg.routing)), request, &main);
     let mut status = turn_status(main.status);
     let mut err = main.error.clone();
+    // the reviewers read the request as words: they are told an image went with it
+    let review_request = if !had_images {
+        request.to_string()
+    } else {
+        format!("{request}\n(The user attached image(s) to this request; they were seen by the main agent, not by you.)")
+    };
     if let (Some(t), Status::Finished, false) = (fusion_tier, main.status, run.interrupt.load(std::sync::atomic::Ordering::SeqCst)) {
         match &start {
             None => say("◆ review skipped: not a git repository, nothing to read the change from"),
             Some(start) => {
-                let r = review(sh, id, tr, request, cwd, run, send, &decision, t, start, &main, task_id.as_deref(), &project);
+                let r = review(sh, id, tr, &review_request, cwd, run, send, &decision, t, start, &main, task_id.as_deref(), &project);
                 if r.interrupted {
                     status = "interrupted";
                     err = None;

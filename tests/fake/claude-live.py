@@ -39,6 +39,17 @@ def text_of(line):
     return c if isinstance(c, str) else "".join(b.get("text", "") for b in c)
 
 
+def images_of(line):
+    """The native image blocks of a stdin line, as `media_type:bytes`."""
+    import base64
+    c = json.loads(line)["message"]["content"]
+    out = []
+    for b in c if isinstance(c, list) else []:
+        if b.get("type") == "image" and b["source"].get("type") == "base64":
+            out.append("%s:%d" % (b["source"]["media_type"], len(base64.b64decode(b["source"]["data"]))))
+    return out
+
+
 def echo(t, uuid=None):
     # a message starting with "/" is a command: claude echoes it as a command tag, the uuid unchanged
     shown = "<command-message>%s</command-message>" % t[1:].split()[0] if t.startswith("/") and uuid else t
@@ -68,6 +79,9 @@ def boundary():
             return
         t = text_of(line)
         log("stdin: " + t)
+        for im in images_of(line):
+            log("stdin-image: " + im)
+            t = t + " [" + im + "]"
         seen.append(t)
         if t.startswith("/help"):
             continue  # a built-in command is answered by the result, never echoed
@@ -77,10 +91,17 @@ def boundary():
 if os.environ.get("FAKE_PID"):
     open(os.environ["FAKE_PID"], "w").write(str(os.getpid()))
 log("stdin: " + prompt)
+first_images = images_of(os.environ["FAKE_FIRST_LINE"]) if os.environ.get("FAKE_FIRST_LINE") else []
+for im in first_images:
+    log("stdin-image: " + im)
 out({"type": "system", "subtype": "init", "session_id": sid, "model": "fake-model"})
 echo(prompt, os.environ.get("FAKE_FIRST_UUID") or None)
 nap = float(os.environ.get("FAKE_TOOL_SLEEP", "1.5"))
-if "live:tool" in prompt:
+if first_images and "live:" not in prompt:
+    msg = "saw images: " + " ".join(first_images) + " | text: " + prompt
+    assistant([{"type": "text", "text": msg}])
+    result(msg)
+elif "live:tool" in prompt:
     open("live.txt", "w").write("written by the main pass\n")  # a change for a review to read
     assistant([{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "sleep"}}])
     time.sleep(nap)

@@ -1673,7 +1673,7 @@ fn launch(
             permissions: level,
         }
     });
-    let launch = adapters::Launch { exe: &exe, profile: &profile, prompt, resume: resume.as_deref() };
+    let launch = adapters::Launch { exe: &exe, profile: &profile, prompt, images: &[], resume: resume.as_deref() };
     let kind = if resume.is_some() { "continue" } else { "run" };
     let started_at = sessions::now();
     let mut on_session = |id: &str| {
@@ -1843,8 +1843,13 @@ fn acp_report(st: &Style, cfg: &Config, cwd: &Path, models: bool) {
                     roles: vec![],
                     extra_args: vec![],
                 };
-                let cmd =
-                    adapters::for_profile(cfg, &p).command(&adapters::Launch { exe: &a.command[0], profile: &p, prompt: "", resume: None });
+                let cmd = adapters::for_profile(cfg, &p).command(&adapters::Launch {
+                    exe: &a.command[0],
+                    profile: &p,
+                    prompt: "",
+                    images: &[],
+                    resume: None,
+                });
                 let (cwd, name) = (cwd.to_path_buf(), a.name.clone());
                 std::thread::spawn(move || acp_client::probe(cmd, &cwd, &name, std::time::Duration::from_secs(20)))
             });

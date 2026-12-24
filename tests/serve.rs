@@ -830,9 +830,11 @@ fn the_picked_reasoning_level_reaches_each_agent_as_its_own_flag() {
     }
 }
 
-/// A pasted image reaches the client as a `localImage` input: each agent is told where the file is.
+/// A pasted image reaches the client as a `localImage` input: claude gets it as a native block,
+/// codex as `-i`, and an agent without image input (agy, picked by hand) the path of Miso's copy
+/// with a plain warning in the conversation.
 #[test]
-fn a_pasted_image_reaches_each_agent_as_a_file_path() {
+fn a_pasted_image_reaches_each_agent_in_the_way_it_takes_one() {
     let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/argv");
     let log = std::env::temp_dir().join(format!("miso-serve-image-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
@@ -845,26 +847,39 @@ fn a_pasted_image_reaches_each_agent_as_a_file_path() {
              [[profile]]\nid = \"ag\"\nagent = \"antigravity\"\nmodel = \"gemini-helium-medium\"\n"
         )
     };
-    let f = fixture_with("image", &cfg, &[("FAKE_LOG", log.display().to_string())]);
+    let f = fixture_with("image-modes", &cfg, &[("FAKE_LOG", log.display().to_string())]);
     let mut ws = client(&f);
     let thread = handshake(&mut ws, &f.project);
+    let mut warned = vec![];
     for (i, model) in ["claude:haiku", "codex:gpt-6-luna", "agy:gemini-helium-medium"].iter().enumerate() {
-        let image = format!("/tmp/miso-paste-{i}.png");
+        let image = png_file(&f.dir, &format!("paste-{i}.png"));
         call(
             &mut ws,
             &format!("t{i}"),
             "turn/start",
             json!({"threadId": thread, "model": model, "input": [
                 {"type": "text", "text": "what is this", "text_elements": []},
-                {"type": "localImage", "path": image}
+                {"type": "localImage", "path": image.display().to_string()}
             ]}),
         );
-        until_completed(&mut ws);
+        let notes = until_completed(&mut ws);
+        warned.push(commentary(&notes).iter().any(|c| c.contains("has no image input")));
         let all = std::fs::read_to_string(&log).unwrap();
         // the prompt has line breaks: everything after the last `ARGV`
         let argv = &all[all.rfind("ARGV").unwrap()..];
-        assert!(argv.contains(&image) && argv.contains("what is this"), "{model}: `{argv}`");
+        assert!(argv.contains("what is this"), "{model}: `{argv}`");
+        match i {
+            0 => assert!(argv.contains("\"type\":\"image\"") && !argv.contains("Attached images"), "{model}: `{argv}`"),
+            1 => assert!(
+                argv.contains(" -i ") && argv.contains("/state/serve/images/") && !argv.contains("Attached images"),
+                "{model}: `{argv}`"
+            ),
+            _ => {
+                assert!(argv.contains("Attached images (read these files): ") && argv.contains("/state/serve/images/"), "{model}: `{argv}`")
+            }
+        }
     }
+    assert_eq!(warned, [false, false, true]);
 }
 
 /// `Enter` in the client's picker saves the model and level as defaults (`config/batchWrite`):
@@ -1918,4 +1933,279 @@ fn a_subagent_is_a_thread_the_client_can_list_and_open_even_after_a_restart() {
     let mut ws = client(&f);
     handshake(&mut ws, &f.project);
     check(&mut ws, "restart");
+}
+
+// ---- images ----
+
+/// A 1x1 PNG.
+const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+fn png_file(dir: &Path, name: &str) -> PathBuf {
+    use base64::Engine;
+    let p = dir.join(name);
+    std::fs::write(&p, base64::engine::general_purpose::STANDARD.decode(PNG_B64).unwrap()).unwrap();
+    p
+}
+
+fn png_len() -> usize {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.decode(PNG_B64).unwrap().len()
+}
+
+fn start_input(ws: &mut Ws, thread: &str, input: Value) -> (Value, String) {
+    let (r, _) = call(ws, "turn", "turn/start", json!({"threadId": thread, "input": input}));
+    let id = r["result"]["turn"]["id"].as_str().unwrap_or("").to_string();
+    (r, id)
+}
+
+fn final_text(notes: &[Value]) -> String {
+    completed_items(notes).iter().rev().find(|i| i["type"] == "agentMessage").and_then(|i| i["text"].as_str()).unwrap_or("").to_string()
+}
+
+#[test]
+fn a_pasted_image_reaches_claude_as_a_native_block_not_as_a_path() {
+    let (f, _pid, log) = live_fixture("img-claude", &[]);
+    let pasted = png_file(&f.dir, "codex-clipboard-1.png");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start_input(
+        &mut ws,
+        &thread,
+        json!([{"type": "text", "text": "what word is drawn?", "text_elements": []}, {"type": "localImage", "path": pasted.display().to_string()}]),
+    );
+    let notes = until_completed(&mut ws);
+    let answer = final_text(&notes);
+    assert!(answer.contains(&format!("image/png:{}", png_len())), "{answer}");
+    assert!(answer.contains("what word is drawn?") && !answer.contains("Attached images"), "{answer}");
+    assert!(std::fs::read_to_string(&log).unwrap().contains("stdin-image: image/png"));
+    // the image is still in the conversation: the user's message keeps its image item
+    let users: Vec<Value> = completed_items(&notes).into_iter().filter(|i| i["type"] == "userMessage").collect();
+    assert!(users[0]["content"].as_array().unwrap().iter().any(|c| c["type"] == "localImage"), "{users:?}");
+    // nothing of Miso's copies is left behind
+    let own = f.dir.join("state").join("serve").join("images");
+    assert!(!own.exists() || std::fs::read_dir(&own).unwrap().next().is_none());
+}
+
+#[test]
+fn an_image_with_no_text_and_several_images_are_sent() {
+    let (f, _pid, _) = live_fixture("img-claude-many", &[]);
+    let a = png_file(&f.dir, "a.png");
+    let b = png_file(&f.dir, "b.png");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start_input(
+        &mut ws,
+        &thread,
+        json!([{"type": "localImage", "path": a.display().to_string()}, {"type": "localImage", "path": b.display().to_string()}]),
+    );
+    let answer = final_text(&until_completed(&mut ws));
+    assert_eq!(answer.matches("image/png").count(), 2, "{answer}");
+}
+
+#[test]
+fn an_image_given_as_a_data_url_is_sent_too() {
+    let (f, _pid, _) = live_fixture("img-claude-url", &[]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start_input(
+        &mut ws,
+        &thread,
+        json!([{"type": "text", "text": "this one", "text_elements": []}, {"type": "image", "image_url": format!("data:image/png;base64,{PNG_B64}")}]),
+    );
+    let answer = final_text(&until_completed(&mut ws));
+    assert!(answer.contains(&format!("image/png:{}", png_len())), "{answer}");
+}
+
+#[test]
+fn an_image_deleted_before_the_turn_is_reported_and_the_words_still_go() {
+    let (f, _pid, _) = live_fixture("img-gone", &[]);
+    let gone = f.dir.join("gone.png");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start_input(
+        &mut ws,
+        &thread,
+        json!([{"type": "text", "text": "look at this", "text_elements": []}, {"type": "localImage", "path": gone.display().to_string()}]),
+    );
+    let notes = until_completed(&mut ws);
+    assert!(commentary(&notes).iter().any(|c| c.contains("image not attached") && c.contains("gone.png")), "{:?}", commentary(&notes));
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
+}
+
+#[test]
+fn only_a_deleted_image_fails_the_turn_with_the_reason() {
+    let (f, _pid, _) = live_fixture("img-gone-only", &[]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start_input(&mut ws, &thread, json!([{"type": "localImage", "path": f.dir.join("gone.png").display().to_string()}]));
+    let notes = until_completed(&mut ws);
+    let done = notes.last().unwrap();
+    assert_eq!(done["params"]["turn"]["status"], "failed");
+    assert!(done["params"]["turn"]["error"]["message"].as_str().unwrap_or("").contains("gone.png"), "{done}");
+}
+
+#[test]
+fn an_image_sent_while_claude_works_is_a_native_block_of_the_message() {
+    let (f, _pid, log) = live_fixture("img-steer", &[("FAKE_TOOL_SLEEP", "1.5".into())]);
+    let pasted = png_file(&f.dir, "s.png");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:tool go");
+    let mut notes = until(&mut ws, &is_command_start);
+    let (r, more) = call(
+        &mut ws,
+        "steer-img",
+        "turn/steer",
+        json!({"threadId": thread, "expectedTurnId": turn, "clientUserMessageId": "i1",
+               "input": [{"type": "text", "text": "this picture", "text_elements": []}, {"type": "localImage", "path": pasted.display().to_string()}]}),
+    );
+    assert!(r["result"].is_object(), "{r}");
+    notes.extend(more);
+    notes.extend(until_completed(&mut ws));
+    assert!(std::fs::read_to_string(&log).unwrap().contains(&format!("stdin-image: image/png:{}", png_len())));
+    assert!(final_text(&notes).contains("this picture"));
+    assert!(user_texts(&completed_items(&notes)).iter().any(|u| u.0 == "i1"));
+}
+
+#[test]
+fn an_image_reaches_the_codex_app_server_as_a_local_image_item_of_miso_own_copy() {
+    let (f, _pid, log) = codex_live_fixture("img-codex", &[("FAKE_TOOL_SLEEP", "1.5".into())]);
+    let pasted = png_file(&f.dir, "codex-clipboard-2.png");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let (_, turn) = start_input(
+        &mut ws,
+        &thread,
+        json!([{"type": "text", "text": "live:tool go", "text_elements": []}, {"type": "localImage", "path": pasted.display().to_string()}]),
+    );
+    let mut notes = until(&mut ws, &is_command_start);
+    // the client's file may be deleted at once: the copy is what the server reads
+    std::fs::remove_file(&pasted).unwrap();
+    let (r, more) = call(
+        &mut ws,
+        "steer-img",
+        "turn/steer",
+        json!({"threadId": thread, "expectedTurnId": turn, "clientUserMessageId": "ci1",
+               "input": [{"type": "text", "text": "and this", "text_elements": []}, {"type": "image", "image_url": format!("data:image/png;base64,{PNG_B64}")}]}),
+    );
+    assert!(r["result"].is_object(), "{r}");
+    notes.extend(more);
+    notes.extend(until_completed(&mut ws));
+    let seen = std::fs::read_to_string(&log).unwrap();
+    let images: Vec<&str> = seen.lines().filter(|l| l.starts_with("image: ")).collect();
+    assert_eq!(images.len(), 2, "{seen}");
+    assert!(
+        images
+            .iter()
+            .all(|l| l.contains("exists=True") && l.contains(&format!("bytes={}", png_len())) && l.contains("/state/serve/images/")),
+        "{images:?}"
+    );
+    assert!(!seen.contains("Attached images"), "{seen}");
+}
+
+#[test]
+fn the_codex_exec_fallback_takes_the_images_with_i_and_keeps_the_prompt_on_stdin() {
+    let f0 = single_agent_fixture("img-exec", "codex", "codex-files");
+    let log = f0.dir.join("argv.log");
+    let mut f = f0;
+    f.envs.push(("FAKE_LOG".into(), log.display().to_string()));
+    restart(&mut f);
+    let a = png_file(&f.dir, "a.png");
+    let b = png_file(&f.dir, "b.png");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.dir);
+    start_input(
+        &mut ws,
+        &thread,
+        json!([{"type": "text", "text": "do it with the shell", "text_elements": []},
+               {"type": "localImage", "path": a.display().to_string()}, {"type": "localImage", "path": b.display().to_string()}]),
+    );
+    until_completed(&mut ws);
+    let argv = std::fs::read_to_string(&log).unwrap();
+    let line = argv.lines().find(|l| l.starts_with("argv: exec")).unwrap_or_else(|| panic!("{argv}"));
+    assert_eq!(line.matches(" -i ").count(), 2, "{line}");
+    // the last `-i` is followed by a flag, so it cannot swallow the `-` of the prompt
+    let after_last = line.rsplit(" -i ").next().unwrap();
+    assert!(after_last.split(' ').nth(1).is_some_and(|w| w.starts_with("--")), "{line}");
+    assert!(line.ends_with(" -"), "{line}");
+}
+
+#[test]
+fn the_model_list_says_which_models_take_images() {
+    let (f, _, _) = live_fixture("img-models", &[]);
+    let mut ws = client(&f);
+    handshake(&mut ws, &f.project);
+    let (r, _) = call(&mut ws, "ml", "model/list", json!({}));
+    let data = r["result"]["data"].as_array().unwrap();
+    let mods = |id: &str| data.iter().find(|m| m["id"] == id).unwrap_or_else(|| panic!("{id} not listed"))["inputModalities"].clone();
+    for tier in ["miso-standard", "miso-high", "miso-max", "miso-eco", "fake"] {
+        assert_eq!(mods(tier), json!(["text", "image"]), "{tier}");
+    }
+}
+
+#[test]
+fn a_reviewed_turn_gives_the_image_to_the_main_agent_and_tells_the_reviewers_about_it() {
+    let log = std::env::temp_dir().join(format!("miso-img-fusion-log-{}", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let f = fusion_fixture_env("img-fusion", "accept", "0", Some(&log), &[]);
+    let pasted = png_file(&f.dir, "f.png");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start_input(
+        &mut ws,
+        &thread,
+        json!([{"type": "text", "text": "live:tool go", "text_elements": []}, {"type": "localImage", "path": pasted.display().to_string()}]),
+    );
+    let notes = until_completed(&mut ws);
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
+    let seen = std::fs::read_to_string(&log).unwrap();
+    assert!(seen.contains("stdin-image: image/png"), "{seen}");
+}
+
+/// With the real agents: a picture of a word is attached and the agent is asked to read it.
+/// `MISO_REAL_IMAGE` is the picture, `MISO_REAL_WORD` the word. One turn each, cheapest model, low effort.
+fn real_image_turn(tag: &str, profile: &str, codex_home: Option<&Path>) -> String {
+    let image = std::env::var("MISO_REAL_IMAGE").expect("MISO_REAL_IMAGE");
+    let cfg = |_: &Path| {
+        format!("reference = \"h\"\n[chat]\npermissions = \"edits\"\n[routing]\ncatalog = \"off\"\n[[profile]]\nid = \"h\"\n{profile}\neffort = \"low\"\n")
+    };
+    let envs: Vec<(&str, String)> = codex_home.map(|h| ("CODEX_HOME", h.display().to_string())).into_iter().collect();
+    let f = fixture_with(tag, &cfg, &envs);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start_input(
+        &mut ws,
+        &thread,
+        json!([{"type": "text", "text": "The attached picture shows one word. Reply with only that word.", "text_elements": []},
+               {"type": "localImage", "path": image}]),
+    );
+    let notes = until_completed(&mut ws);
+    let _ = std::fs::write(std::env::temp_dir().join(format!("miso-{tag}-notes.json")), serde_json::to_string_pretty(&notes).unwrap());
+    assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed", "{}", notes.last().unwrap());
+    final_text(&notes)
+}
+
+#[test]
+#[ignore = "uses one real claude turn"]
+fn real_claude_reads_a_word_in_an_attached_picture() {
+    let word = std::env::var("MISO_REAL_WORD").unwrap();
+    let a = real_image_turn("real-img-claude", "agent = \"claude\"\nmodel = \"haiku\"", None);
+    eprintln!("claude answered: {a}");
+    assert!(a.to_uppercase().contains(&word), "claude answered {a:?}, the picture says {word}");
+}
+
+#[test]
+#[ignore = "uses one real codex turn"]
+fn real_codex_reads_a_word_in_an_attached_picture() {
+    let word = std::env::var("MISO_REAL_WORD").unwrap();
+    // a temporary home holding only a copy of the login: the user's configuration is never written
+    let home = std::env::temp_dir().join(format!("miso-real-codex-home-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let user = std::env::var("CODEX_HOME").unwrap_or_else(|_| format!("{}/.codex", std::env::var("HOME").unwrap()));
+    std::fs::copy(format!("{user}/auth.json"), home.join("auth.json")).unwrap();
+    let a = real_image_turn("real-img-codex", "agent = \"codex\"\nmodel = \"gpt-6-luna\"", Some(&home));
+    let _ = std::fs::remove_dir_all(&home);
+    eprintln!("codex answered: {a}");
+    assert!(a.to_uppercase().contains(&word), "codex answered {a:?}, the picture says {word}");
 }

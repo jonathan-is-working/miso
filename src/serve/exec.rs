@@ -127,7 +127,7 @@ impl Running {
 
     /// Sends the message to the agent now, if it takes messages while it works. The message is
     /// shown (as a userMessage item) when the agent echoes it back.
-    pub fn steer(&self, input: SteerInput, text: &str) -> Result<(), NotLive> {
+    pub fn steer(&self, input: SteerInput, text: &str, images: &[adapters::image::Image]) -> Result<(), NotLive> {
         if self.review.load(Ordering::SeqCst) {
             return Err(NotLive::Review);
         }
@@ -140,7 +140,7 @@ impl Running {
         if let Some(rpc) = rpc {
             // the server answers: a message it refuses (the turn is ending) is the client's to queue
             self.live().pending.push_back(entry);
-            return match rpc(text, &id) {
+            return match rpc(text, &id, images) {
                 Ok(()) => Ok(()),
                 // sent, no answer yet: it may still be taken in, so it stays pending (its echo shows it)
                 Err(adapters::codex_app::SteerErr::Unknown) => {
@@ -157,7 +157,7 @@ impl Running {
             };
         }
         let Some(tx) = tx else { return Err(NotLive::Agent) };
-        let line = adapters::for_agent(kind.unwrap_or(AgentKind::Claude)).input_line(text, &id);
+        let line = adapters::for_agent(kind.unwrap_or(AgentKind::Claude)).input_line_with_images(text, &id, images);
         let mut l = self.live();
         if tx.send(line).is_err() {
             return Err(NotLive::Agent);
@@ -322,6 +322,7 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
             exe: launch.exe,
             cwd,
             prompt: launch.prompt,
+            images: launch.images,
             model: launch.profile.model.as_deref(),
             effort: launch.profile.effort.as_deref(),
             resume: launch.resume,
@@ -390,7 +391,7 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
             // the stdin stays open: a writer thread sends the lines and closes it when the last sender goes
             let (wtx, wrx) = mpsc::channel::<String>();
             let prompt_id = message_id();
-            let _ = wtx.send(adapter.input_line(launch.prompt, &prompt_id));
+            let _ = wtx.send(adapter.input_line_with_images(launch.prompt, &prompt_id, launch.images));
             {
                 let mut l = run.live();
                 *l = Live { tx: Some(wtx), sent: 1, kind: Some(launch.profile.agent), prompt_id, ..Live::default() };
@@ -826,6 +827,7 @@ pub struct Holding {
 
 /// Routes `request`: an explicit profile is a manual choice, otherwise the tier decides. The
 /// agent holding the thread is preferred while it has quota (its native session has the memory).
+#[cfg(test)]
 pub fn route(
     cfg: &Config,
     cwd: &Path,
@@ -834,6 +836,37 @@ pub fn route(
     effort: Option<&str>,
     holder: Option<Holding>,
 ) -> Result<(Decision, Vec<String>), String> {
+    route_with_images(cfg, cwd, request, pick, effort, holder, false)
+}
+
+/// Whether an agent reads images natively: agy has no verified way to take them.
+pub fn sees_images(kind: AgentKind) -> bool {
+    matches!(kind, AgentKind::Claude | AgentKind::Codex)
+}
+
+/// [`route`], for a message that carries images: unless the user picked an agent, those that do
+/// not see images are left out of the choice (when another one is enabled), the one holding the
+/// thread included.
+pub fn route_with_images(
+    cfg: &Config,
+    cwd: &Path,
+    request: &str,
+    pick: &Pick,
+    effort: Option<&str>,
+    holder: Option<Holding>,
+    images: bool,
+) -> Result<(Decision, Vec<String>), String> {
+    let manual_pick = !matches!(pick, Pick::Tier(_));
+    let mut narrowed;
+    let (cfg, holder) = if images && !manual_pick && cfg.profiles.iter().any(|p| p.enabled && sees_images(p.agent)) {
+        narrowed = cfg.clone();
+        for p in narrowed.profiles.iter_mut().filter(|p| !sees_images(p.agent)) {
+            p.enabled = false;
+        }
+        (&narrowed, holder.filter(|h| sees_images(h.agent)))
+    } else {
+        (cfg, holder)
+    };
     let (manual, tier) = match pick {
         Pick::Profile(id) => (ManualChoice { profile: Some(id.clone()), ..Default::default() }, fusion::Tier::from_config(&cfg.routing)),
         Pick::Tier(t) => (ManualChoice::default(), *t),
@@ -893,12 +926,30 @@ mod tests {
     }
 
     #[test]
+    fn a_message_with_an_image_is_not_routed_to_an_agent_that_cannot_see_it() {
+        let cfg = Config::parse(
+            "reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"antigravity\"\nmodel = \"m\"\neffort = \"low\"\nclass = \"frontier\"\n[[profile]]\nid = \"b\"\nagent = \"claude\"\nmodel = \"m\"\neffort = \"low\"\nclass = \"fast\"\n",
+        )
+        .unwrap();
+        let pick = Pick::Tier(fusion::Tier::Standard);
+        let dir = std::env::temp_dir();
+        for _ in 0..3 {
+            let (d, _) = route_with_images(&cfg, &dir, "describe it", &pick, None, None, true).unwrap();
+            assert_eq!(d.profile.agent, AgentKind::Claude);
+        }
+        // the user's own pick of agy is kept
+        let manual = Pick::Profile("a".into());
+        let (d, _) = route_with_images(&cfg, &dir, "describe it", &manual, None, None, true).unwrap();
+        assert_eq!(d.profile.agent, AgentKind::Antigravity);
+    }
+
+    #[test]
     fn a_steer_waits_for_its_echo_and_the_stdin_closes_only_when_all_are_answered() {
         let r = Running::default();
         let rx = live(&r);
         assert!(r.echoed("the prompt", None).is_none(), "the first echo that is no steer is the prompt");
-        r.steer(input("a"), "one").unwrap();
-        r.steer(input("b"), "two").unwrap();
+        r.steer(input("a"), "one", &[]).unwrap();
+        r.steer(input("b"), "two", &[]).unwrap();
         assert_eq!(rx.try_iter().count(), 2);
         assert!(!r.close_if_answered(), "two messages are not answered yet");
         assert_eq!(r.echoed("one", None).unwrap().client_id.as_deref(), Some("a"));
@@ -906,7 +957,7 @@ mod tests {
         assert_eq!(r.echoed("two", None).unwrap().client_id.as_deref(), Some("b"));
         assert!(r.close_if_answered());
         // closed: nothing reaches the agent any more
-        assert_eq!(r.steer(input("c"), "late"), Err(NotLive::Agent));
+        assert_eq!(r.steer(input("c"), "late", &[]), Err(NotLive::Agent));
     }
 
     #[test]
@@ -914,7 +965,7 @@ mod tests {
         let r = Running::default();
         let _rx = live(&r);
         assert!(r.echoed("the prompt", None).is_none());
-        r.steer(input("a"), "go left").unwrap();
+        r.steer(input("a"), "go left", &[]).unwrap();
         assert!(r.echoed("<skill loaded>", None).is_none(), "no steer matches it");
         assert!(!r.close_if_answered(), "the steer is still unanswered");
         assert_eq!(r.echoed("go left", None).unwrap().client_id.as_deref(), Some("a"));
@@ -1005,9 +1056,9 @@ mod tests {
     fn an_echo_is_found_by_its_id_whatever_became_of_the_text_and_in_any_order() {
         let r = Running::default();
         let rx = live(&r);
-        r.steer(input("a"), "/review the diff").unwrap();
-        r.steer(input("b"), "second").unwrap();
-        r.steer(input("c"), "/deploy now").unwrap();
+        r.steer(input("a"), "/review the diff", &[]).unwrap();
+        r.steer(input("b"), "second", &[]).unwrap();
+        r.steer(input("c"), "/deploy now", &[]).unwrap();
         let ids: Vec<String> = rx.try_iter().map(|l| id_of_line(&l)).collect();
         // claude echoes the plain message first, then the commands, one of them as a command tag
         assert_eq!(r.echoed("second", Some(&ids[1])).unwrap().client_id.as_deref(), Some("b"));
@@ -1022,7 +1073,7 @@ mod tests {
     #[test]
     fn a_refused_steer_removes_itself_and_not_another() {
         let r = std::sync::Arc::new(Running::default());
-        let f: adapters::codex_app::SteerFn = std::sync::Arc::new(|t: &str, _id: &str| {
+        let f: adapters::codex_app::SteerFn = std::sync::Arc::new(|t: &str, _id: &str, _i: &[adapters::image::Image]| {
             if t == "big" {
                 std::thread::sleep(Duration::from_millis(200));
                 Err(adapters::codex_app::SteerErr::Refused("too large".into()))
@@ -1032,9 +1083,9 @@ mod tests {
         });
         r.live().rpc = Some(f);
         let r2 = r.clone();
-        let h = std::thread::spawn(move || r2.steer(input("big"), "big"));
+        let h = std::thread::spawn(move || r2.steer(input("big"), "big", &[]));
         std::thread::sleep(Duration::from_millis(50));
-        r.steer(input("ok"), "ok").unwrap();
+        r.steer(input("ok"), "ok", &[]).unwrap();
         assert!(h.join().unwrap().is_err());
         let left = r.unanswered();
         assert_eq!(left.len(), 1);
@@ -1044,8 +1095,9 @@ mod tests {
     #[test]
     fn a_steer_with_no_answer_is_reported_as_unknown_when_the_agent_stops() {
         let r = Running::default();
-        r.live().rpc = Some(std::sync::Arc::new(|_: &str, _: &str| Err(adapters::codex_app::SteerErr::Unknown)));
-        r.steer(input("slow"), "x").unwrap();
+        r.live().rpc =
+            Some(std::sync::Arc::new(|_: &str, _: &str, _: &[adapters::image::Image]| Err(adapters::codex_app::SteerErr::Unknown)));
+        r.steer(input("slow"), "x", &[]).unwrap();
         assert!(r.unanswered()[0].unknown);
     }
 
@@ -1053,8 +1105,8 @@ mod tests {
     fn a_built_in_command_is_answered_by_the_result_not_lost() {
         let r = Running::default();
         let _rx = live(&r);
-        r.steer(input("h"), "/help me").unwrap();
-        r.steer(input("t"), "plain").unwrap();
+        r.steer(input("h"), "/help me", &[]).unwrap();
+        r.steer(input("t"), "plain", &[]).unwrap();
         let done = r.settle_commands();
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].client_id.as_deref(), Some("h"));
@@ -1065,9 +1117,9 @@ mod tests {
     #[test]
     fn a_codex_echo_is_found_among_all_the_pending_steers() {
         let r = Running::default();
-        r.live().rpc = Some(std::sync::Arc::new(|_: &str, _: &str| Ok(())));
+        r.live().rpc = Some(std::sync::Arc::new(|_: &str, _: &str, _: &[adapters::image::Image]| Ok(())));
         for (c, t) in [("a", "one"), ("b", "two"), ("c", "three")] {
-            r.steer(input(c), t).unwrap();
+            r.steer(input(c), t, &[]).unwrap();
         }
         assert_eq!(r.echoed("three", None).unwrap().client_id.as_deref(), Some("c"));
         assert_eq!(r.echoed("one", None).unwrap().client_id.as_deref(), Some("a"));
@@ -1158,9 +1210,9 @@ mod tests {
     fn a_review_takes_no_message_and_unanswered_ones_are_handed_back() {
         let r = Running::default();
         let _rx = live(&r);
-        r.steer(input("a"), "one").unwrap();
+        r.steer(input("a"), "one", &[]).unwrap();
         r.set_review(true);
-        assert_eq!(r.steer(input("b"), "two"), Err(NotLive::Review));
+        assert_eq!(r.steer(input("b"), "two", &[]), Err(NotLive::Review));
         assert_eq!(r.unanswered().len(), 1);
     }
 

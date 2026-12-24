@@ -67,6 +67,13 @@ def finish(status="completed", text=None):
     turn = None
 
 
+def log_images(p):
+    for i in p.get("input", []):
+        if i.get("type") == "localImage":
+            ok = os.path.isfile(i["path"])
+            log("image: %s exists=%s bytes=%d" % (i["path"], ok, os.path.getsize(i["path"]) if ok else -1))
+
+
 def handle(m):
     global turn
     method, id_, p = m.get("method"), m.get("id"), m.get("params", {})
@@ -85,6 +92,7 @@ def handle(m):
             open(os.environ["FAKE_PID"], "w").write(str(os.getpid()))
         prompt = "".join(i.get("text", "") for i in p["input"])
         log("turn/start effort=%s prompt=%s" % (p.get("effort"), prompt))
+        log_images(p)
         if "live:stale" in prompt:  # the last call of the resumed thread's previous turn, before this turn's id is known
             old_total = {"inputTokens": 1000, "outputTokens": 1000, "cachedInputTokens": 0, "reasoningOutputTokens": 0, "totalTokens": 2000}
             old_last = {"inputTokens": 100, "outputTokens": 100, "cachedInputTokens": 0, "reasoningOutputTokens": 0, "totalTokens": 200}
@@ -103,6 +111,7 @@ def handle(m):
         elif "live:plain" in prompt:
             turn["until"] = time.time()
     elif method == "turn/steer":
+        log_images(p)
         if turn is None:
             out({"id": id_, "error": {"code": -32600, "message": "no active turn to steer"}})
         elif p.get("expectedTurnId") != TURN:

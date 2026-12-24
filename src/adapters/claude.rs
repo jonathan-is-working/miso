@@ -55,6 +55,15 @@ impl Adapter for Claude {
             .to_string()
     }
 
+    fn input_line_with_images(&self, text: &str, id: &str, images: &[super::image::Image]) -> String {
+        // native content blocks: the images first, then the words about them
+        let mut content: Vec<serde_json::Value> = images.iter().map(|i| i.claude_block()).collect();
+        if !text.trim().is_empty() || images.is_empty() {
+            content.push(serde_json::json!({"type": "text", "text": text}));
+        }
+        serde_json::json!({"type": "user", "uuid": id, "message": {"role": "user", "content": content}}).to_string()
+    }
+
     fn prompt_on_stdin(&self) -> bool {
         true
     }
@@ -335,7 +344,7 @@ mod tests {
             extra_args: vec![],
         };
         let args = |p: &crate::registry::Profile| {
-            let l = Launch { exe: "claude", profile: p, prompt: "x", resume: None };
+            let l = Launch { exe: "claude", profile: p, prompt: "x", images: &[], resume: None };
             (Claude.live_input(&l), Claude.command(&l).get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>())
         };
         let (live, argv) = args(&p);
@@ -347,6 +356,23 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&Claude.input_line("hi", "i1")).unwrap()["message"]["content"][0]["text"],
             "hi"
         );
+    }
+
+    #[test]
+    fn an_image_goes_to_claude_as_a_native_block_before_the_text() {
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        let img = crate::adapters::image::Image { mime: "image/png", bytes: std::sync::Arc::new(png), path: "/own/x.png".into() };
+        let v: serde_json::Value =
+            serde_json::from_str(&Claude.input_line_with_images("what word?", "u1", std::slice::from_ref(&img))).unwrap();
+        let c = &v["message"]["content"];
+        assert_eq!(c[0]["type"], "image");
+        assert_eq!(c[0]["source"]["type"], "base64");
+        assert_eq!(c[0]["source"]["media_type"], "image/png");
+        assert_eq!(c[1]["text"], "what word?");
+        assert_eq!(v["uuid"], "u1");
+        // an image with no text: no empty text block (the API refuses it)
+        let v: serde_json::Value = serde_json::from_str(&Claude.input_line_with_images("", "u2", &[img])).unwrap();
+        assert_eq!(v["message"]["content"].as_array().unwrap().len(), 1);
     }
 
     #[test]
@@ -435,7 +461,7 @@ mod tests {
             roles: vec![],
             extra_args: vec!["--permission-mode".into(), "acceptEdits".into()],
         };
-        let c = Claude.command(&Launch { exe: "claude", profile: &p, prompt: "-rm -rf", resume: Some("s1") });
+        let c = Claude.command(&Launch { exe: "claude", profile: &p, prompt: "-rm -rf", images: &[], resume: Some("s1") });
         let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().to_string()).collect();
         assert_eq!(
             args,

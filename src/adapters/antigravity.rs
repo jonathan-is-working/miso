@@ -230,7 +230,7 @@ mod tests {
             roles: vec![],
             extra_args: vec![],
         };
-        let c = Antigravity.command(&Launch { exe: "agy", profile: &p, prompt: "--help me", resume: Some("c1") });
+        let c = Antigravity.command(&Launch { exe: "agy", profile: &p, prompt: "--help me", images: &[], resume: Some("c1") });
         let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().to_string()).collect();
         assert_eq!(args, ["--print=--help me", "--output-format", "stream-json", "--conversation=c1"]);
     }

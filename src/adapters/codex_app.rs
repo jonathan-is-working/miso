@@ -92,6 +92,7 @@ pub struct Params<'a> {
     pub exe: &'a str,
     pub cwd: &'a std::path::Path,
     pub prompt: &'a str,
+    pub images: &'a [super::image::Image],
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub resume: Option<&'a str>,
@@ -118,7 +119,7 @@ pub enum StartErr {
 
 /// Sends a message (text, then its own id, echoed as the `clientId` of the user message item) to
 /// the running turn (`turn/steer`) and waits for the server's answer.
-pub type SteerFn = Arc<dyn Fn(&str, &str) -> Result<(), SteerErr> + Send + Sync>;
+pub type SteerFn = Arc<dyn Fn(&str, &str, &[super::image::Image]) -> Result<(), SteerErr> + Send + Sync>;
 
 /// `-c key=value` pairs of the arguments.
 pub fn config_pairs(extra: &[String]) -> Vec<String> {
@@ -139,6 +140,17 @@ pub fn config_pairs(extra: &[String]) -> Vec<String> {
 /// The value of `key` in the `-c` pairs, unquoted: the last one wins, as in codex.
 fn pair<'a>(pairs: &'a [String], key: &str) -> Option<&'a str> {
     pairs.iter().rev().find_map(|p| p.strip_prefix(key)?.strip_prefix('=')).map(|v| v.trim_matches('"'))
+}
+
+/// The `input` of a turn or a steer: the words (when there are any), then the images as native
+/// `localImage` items naming Miso's own copy of each.
+fn input_items(text: &str, images: &[super::image::Image]) -> Value {
+    let mut items = vec![];
+    if !text.trim().is_empty() || images.is_empty() {
+        items.push(json!({"type": "text", "text": text, "text_elements": []}));
+    }
+    items.extend(images.iter().map(|i| i.local_item()));
+    Value::Array(items)
 }
 
 /// The server's shared state: what the steer needs, and who waits for an answer.
@@ -170,7 +182,7 @@ impl Link {
         Some(lock(&self.ids).clone()).filter(|(t, u)| !t.is_empty() && !u.is_empty())
     }
 
-    fn steer(&self, text: &str, client_id: &str) -> Result<(), SteerErr> {
+    fn steer(&self, text: &str, client_id: &str, images: &[super::image::Image]) -> Result<(), SteerErr> {
         let (thread, turn) = self.ids().ok_or_else(|| SteerErr::Refused("the turn has not started".into()))?;
         if lock(&self.stdin).is_none() {
             return Err(SteerErr::Refused("the turn is ending".into()));
@@ -180,7 +192,7 @@ impl Link {
         lock(&self.waiters).insert(id, tx);
         self.write(&json!({"jsonrpc": "2.0", "id": id, "method": "turn/steer", "params": {
             "threadId": thread, "expectedTurnId": turn, "clientUserMessageId": client_id,
-            "input": [{"type": "text", "text": text, "text_elements": []}]}}));
+            "input": input_items(text, images)}}));
         let r = match rx.recv_timeout(steer_wait()) {
             Ok(r) => r.map_err(SteerErr::Refused),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(SteerErr::Unknown),
@@ -226,6 +238,7 @@ pub fn start(
         sandbox: pair(&pairs, "sandbox_mode").map(String::from),
         approval: pair(&pairs, "approval_policy").map(String::from),
         prompt: p.prompt.to_string(),
+        images: p.images.to_vec(),
         model: p.model.map(String::from),
         // the one that wins in the arguments, as for `exec`; none sent when there is none
         effort: pair(&pairs, "model_reasoning_effort").map(String::from),
@@ -247,7 +260,7 @@ pub fn start(
     match outcome {
         Some(Ok(())) => {
             let l = link.clone();
-            Ok((child, Arc::new(move |t: &str, id: &str| l.steer(t, id))))
+            Ok((child, Arc::new(move |t: &str, id: &str, im: &[super::image::Image]| l.steer(t, id, im))))
         }
         other => {
             let stopped = interrupted.load(Ordering::SeqCst);
@@ -269,6 +282,7 @@ struct Setup {
     sandbox: Option<String>,
     approval: Option<String>,
     prompt: String,
+    images: Vec<super::image::Image>,
     model: Option<String>,
     effort: Option<String>,
     resume: Option<String>,
@@ -353,7 +367,7 @@ fn drive(link: Arc<Link>, stdout: std::process::ChildStdout, out: Box<dyn Fn(Str
                         out(json!({"sr": "model", "model": mo}).to_string());
                     }
                     lock(&link.ids).0 = thread.clone();
-                    let mut p = json!({"threadId": thread, "input": [{"type": "text", "text": s.prompt, "text_elements": []}]});
+                    let mut p = json!({"threadId": thread, "input": input_items(&s.prompt, &s.images)});
                     if let Some(e) = &s.effort {
                         p["effort"] = json!(e);
                     }
@@ -553,6 +567,17 @@ mod tests {
         assert_eq!(pair(&pairs, "sandbox_mode"), Some("workspace-write"));
         assert_eq!(pair(&pairs, "approval_policy"), Some("never"));
         assert_eq!(pair(&pairs, "model"), None);
+    }
+
+    #[test]
+    fn images_go_to_the_app_server_as_local_image_items() {
+        let img = super::super::image::Image { mime: "image/png", bytes: Arc::new(vec![]), path: "/own/a.png".into() };
+        let v = input_items("what word?", std::slice::from_ref(&img));
+        assert_eq!(v[0]["text"], "what word?");
+        assert_eq!(v[1], json!({"type": "localImage", "path": "/own/a.png"}));
+        // no words: only the image, no empty text item
+        assert_eq!(input_items("", &[img]).as_array().unwrap().len(), 1);
+        assert_eq!(input_items("hi", &[]).as_array().unwrap().len(), 1);
     }
 
     #[test]
