@@ -37,8 +37,9 @@ impl Adapter for Claude {
         if let Some(id) = l.resume {
             c.args(["--resume", id]);
         }
-        if self.live_input(l) {
+        if self.live_input(l) || !l.images.is_empty() {
             // realtime input: each stdin line is a user message, echoed back once the turn took it in
+            // (images only go through this format)
             c.args(["--input-format", "stream-json"]);
         }
         c.args(&l.profile.extra_args);
@@ -47,6 +48,16 @@ impl Adapter for Claude {
 
     fn live_input(&self, l: &Launch) -> bool {
         l.profile.extra_args.iter().any(|a| a == super::CLAUDE_LIVE_FLAG)
+    }
+
+    fn stdin_text(&self, l: &Launch) -> String {
+        if l.images.is_empty() {
+            l.prompt.to_string()
+        } else {
+            // one message, nothing to match its echo with: no id of its own
+            let line = self.input_line_with_images(l.prompt, "", l.images);
+            format!("{}\n", line.replacen(r#","uuid":"""#, "", 1))
+        }
     }
 
     fn input_line(&self, text: &str, id: &str) -> String {
@@ -325,9 +336,8 @@ mod tests {
         assert!(a.parse_line(sub).is_empty());
     }
 
-    #[test]
-    fn stdin_stays_open_only_for_the_launch_that_asks_for_it() {
-        let mut p = crate::registry::Profile {
+    fn plain() -> crate::registry::Profile {
+        crate::registry::Profile {
             id: "x".into(),
             agent: AgentKind::Claude,
             acp: None,
@@ -342,7 +352,12 @@ mod tests {
             class_defaulted: false,
             roles: vec![],
             extra_args: vec![],
-        };
+        }
+    }
+
+    #[test]
+    fn stdin_stays_open_only_for_the_launch_that_asks_for_it() {
+        let mut p = plain();
         let args = |p: &crate::registry::Profile| {
             let l = Launch { exe: "claude", profile: p, prompt: "x", images: &[], resume: None };
             (Claude.live_input(&l), Claude.command(&l).get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>())
@@ -371,6 +386,15 @@ mod tests {
         assert_eq!(c[1]["text"], "what word?");
         assert_eq!(v["uuid"], "u1");
         // an image with no text: no empty text block (the API refuses it)
+        // a pass that is not live (a reviewer) reads the same message, then the end of its stdin
+        let p = plain();
+        let once = |images| Launch { exe: "claude", profile: &p, prompt: "what word?", images, resume: None };
+        let l = once(std::slice::from_ref(&img));
+        let v: serde_json::Value = serde_json::from_str(&Claude.stdin_text(&l)).unwrap();
+        assert!(v["uuid"].is_null() && v["message"]["content"][0]["type"] == "image", "{v}");
+        assert!(Claude.command(&l).get_args().any(|a| a == "stream-json") && !Claude.live_input(&l));
+        assert_eq!(Claude.stdin_text(&once(&[])), "what word?");
+        assert!(!Claude.command(&once(&[])).get_args().any(|a| a == "--input-format"));
         let v: serde_json::Value = serde_json::from_str(&Claude.input_line_with_images("", "u2", &[img])).unwrap();
         assert_eq!(v["message"]["content"].as_array().unwrap().len(), 1);
     }

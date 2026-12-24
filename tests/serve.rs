@@ -2144,10 +2144,10 @@ fn the_model_list_says_which_models_take_images() {
 }
 
 #[test]
-fn a_reviewed_turn_gives_the_image_to_the_main_agent_and_tells_the_reviewers_about_it() {
+fn a_reviewed_turn_gives_the_image_to_the_reviewers_and_to_the_agent_that_escalates() {
     let log = std::env::temp_dir().join(format!("miso-img-fusion-log-{}", std::process::id()));
     let _ = std::fs::remove_file(&log);
-    let f = fusion_fixture_env("img-fusion", "accept", "0", Some(&log), &[]);
+    let f = other_escalation("img-fusion", &[("FAKE_VERDICT", "reject".into()), ("FAKE_LOG", log.display().to_string())]);
     let pasted = png_file(&f.dir, "f.png");
     let mut ws = client(&f);
     let thread = handshake(&mut ws, &f.project);
@@ -2160,6 +2160,10 @@ fn a_reviewed_turn_gives_the_image_to_the_main_agent_and_tells_the_reviewers_abo
     assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
     let seen = std::fs::read_to_string(&log).unwrap();
     assert!(seen.contains("stdin-image: image/png"), "{seen}");
+    // both start a session of their own: the judge and the agent that escalates
+    for model in ["-m j", "-m e"] {
+        assert!(seen.lines().any(|l| l.starts_with("exec -i ") && l.contains(model)), "{model}: {seen}");
+    }
 }
 
 /// With the real agents: a picture of a word is attached and the agent is asked to read it.
@@ -2346,10 +2350,8 @@ fn an_interrupted_turn_is_not_told_again_to_the_agent_that_was_doing_it() {
 
 /// The draft is claude's, codex takes over after a reject: it gets the conversation, and claude is
 /// told at the next turn that its draft was put back and what replaced it.
-#[test]
-fn an_escalation_to_another_agent_hands_the_conversation_over_and_back() {
-    let log = std::env::temp_dir().join(format!("miso-serve-prompts-esc-{}.jsonl", std::process::id()));
-    let _ = std::fs::remove_file(&log);
+/// Tier high: a main claude, a codex judge and a codex to escalate to.
+fn other_escalation(tag: &str, envs: &[(&str, String)]) -> Fixture {
     let cfg = |fake: &Path| {
         let codex = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/codex-serve");
         format!(
@@ -2361,7 +2363,14 @@ fn an_escalation_to_another_agent_hands_the_conversation_over_and_back() {
             codex.display()
         )
     };
-    let f = fixture_with("handoff-esc-other", &cfg, &[("FAKE_VERDICT", "reject".into()), ("FAKE_PROMPTS", log.display().to_string())]);
+    fixture_with(tag, &cfg, envs)
+}
+
+#[test]
+fn an_escalation_to_another_agent_hands_the_conversation_over_and_back() {
+    let log = std::env::temp_dir().join(format!("miso-serve-prompts-esc-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let f = other_escalation("handoff-esc-other", &[("FAKE_VERDICT", "reject".into()), ("FAKE_PROMPTS", log.display().to_string())]);
     let mut ws = client(&f);
     let thread = handshake(&mut ws, &f.project);
     // a single pass picked by hand, then a reviewed turn

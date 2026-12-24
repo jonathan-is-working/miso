@@ -473,7 +473,7 @@ pub fn plan_review(
     cfg: &Config,
     cwd: &Path,
     tier: Tier,
-    prompt: &str,
+    sig: &signals::Signals,
     decision: &Decision,
     start: &str,
     end: &str,
@@ -482,9 +482,8 @@ pub fn plan_review(
     let (diff, stat) = snapshot::diff(cwd, start, end)?;
     let files = snapshot::files_between(cwd, start, end)?;
     let changed = ChangeStats { files: files.len(), lines: count_lines(&diff) };
-    let sig = signals::signals(prompt, 0);
     let main = &decision.profile;
-    let hit = policy::pattern_in(&cfg.table, tier, &sig, main.class, changed, decision.review_worth, cfg.routing.review_min_lines, None);
+    let hit = policy::pattern_in(&cfg.table, tier, sig, main.class, changed, decision.review_worth, cfg.routing.review_min_lines, None);
     let (mut pattern, mut reason, rule) = (hit.pattern, format!("{} [rule {}]", hit.reason, hit.rule), hit.rule);
     // the judge nearly always accepted this kind of turn: no review
     if let (true, Some(why)) = (pattern != Pattern::Single, learned.and_then(|l| l.skip_review(&sig.kind.to_string(), main.class))) {
@@ -1147,10 +1146,10 @@ mod tests {
             class_rule: None,
             continuity: None,
         };
-        let p = plan_review(&cfg, &dir, Tier::High, "change the colour", &d, &start, &end, None).unwrap();
+        let p = plan_review(&cfg, &dir, Tier::High, &signals::signals("change the colour", 0), &d, &start, &end, None).unwrap();
         assert_eq!(p.pattern, Pattern::Single);
         assert!(p.stat.contains("a.txt"));
-        let m = plan_review(&cfg, &dir, Tier::Max, "change the colour", &d, &start, &end, None).unwrap();
+        let m = plan_review(&cfg, &dir, Tier::Max, &signals::signals("change the colour", 0), &d, &start, &end, None).unwrap();
         assert_ne!(m.pattern, Pattern::Single, "max reviews any written line");
         assert!(m.diff.contains("+two"));
         let _ = std::fs::remove_dir_all(&dir);

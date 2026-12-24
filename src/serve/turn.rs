@@ -273,6 +273,8 @@ struct ServeRunner<'a> {
     main_paths: std::collections::HashSet<String>,
     /// The conversation before this turn, for an agent that takes over without knowing it.
     past: &'a Past,
+    /// The images of the request, for the passes that start a session of their own.
+    images: &'a [adapters::image::Image],
     /// Numbers the passes of the turn (the ids of their rows under the prompt bar).
     pass_seq: std::sync::atomic::AtomicUsize,
 }
@@ -325,12 +327,13 @@ impl Runner for ServeRunner<'_> {
             profile.model.as_deref(),
         );
         // an agent that takes over in a session of its own knows nothing of the conversation
+        let (prompt, images) = exec::with_images(profile.agent, &spec.prompt, if spec.resume.is_some() { &[] } else { self.images });
         let (prompt, told) = if spec.read_only || spec.resume.is_some() {
-            (spec.prompt.clone(), true)
+            (prompt, true)
         } else {
-            self.past.tell(self.sh, self.thread, profile.agent, 0, &spec.prompt)
+            self.past.tell(self.sh, self.thread, profile.agent, 0, &prompt)
         };
-        let out = run_pass(cfg, &profile, &prompt, &[], spec.resume.as_deref(), self.cwd, self.run, &mut |ev| {
+        let out = run_pass(cfg, &profile, &prompt, images, spec.resume.as_deref(), self.cwd, self.run, &mut |ev| {
             rec.on_event(ev);
             if let Some(w) = watch.as_mut() {
                 for extra in w.on_event(ev) {
@@ -375,12 +378,12 @@ impl Runner for ServeRunner<'_> {
                 t.seen.iter_mut().for_each(|s| *s = (*s).min(before));
                 if let Some(s) = &out.session {
                     t.sessions[kind] = Some(s.clone());
-                    if took_in(&out) && told {
-                        t.seen[kind] = before + 1;
-                    } else if spec.resume.is_none() {
                     if t.holder == Some(spec.profile.agent) {
                         t.ctx_tokens = out.context;
                     }
+                    if took_in(&out) && told {
+                        t.seen[kind] = before + 1;
+                    } else if spec.resume.is_none() {
                         t.seen[kind] = 0;
                     }
                 }
@@ -606,15 +609,7 @@ pub fn run_turn(
         return;
     }
     // images: part of the input for the agents that take them, the path of Miso's copy for agy
-    let had_images = !images.is_empty();
-    let native = exec::takes_images(kind);
-    let main_prompt = if had_images && !native {
-        let paths: Vec<String> = images.iter().map(|i| i.path.display().to_string()).collect();
-        format!("{request}\nAttached images (read these files): {}", paths.join(", "))
-    } else {
-        request.to_string()
-    };
-    let images = if native { images } else { &[] };
+    let (main_prompt, main_images) = exec::with_images(kind, request, images);
     // the turns another agent answered since this one's last (all of them when it is new here)
     let (main_prompt, told) = past.tell(sh, id, kind, past.seen[kind as usize], &main_prompt);
     let level = sh.cfg.chat.permissions.clone();
@@ -656,7 +651,7 @@ pub fn run_turn(
     lock(&sh.usage).agent = Some((kind, decision.profile.model.clone()));
     let mut seen_text = false;
     let mut rec = super::live::Recorder::start(&sh.state_dir, id, "main", "main", kind, decision.profile.model.as_deref());
-    let main = run_pass(&sh.cfg, &profile, &main_prompt, images, resume.as_deref(), cwd, run, &mut |ev| {
+    let main = run_pass(&sh.cfg, &profile, &main_prompt, main_images, resume.as_deref(), cwd, run, &mut |ev| {
         rec.on_event(ev);
         seen_text |= matches!(ev, Event::Text(_) | Event::TextDelta(_));
         match ev {
@@ -677,31 +672,46 @@ pub fn run_turn(
     }
     report_unanswered(tr, run, send);
     if let Some(t) = lock(&sh.threads).get_mut(id) {
-        // a turn stopped before its first call leaves the context as it was
-        let as_before = t.ctx_tokens.filter(|_| t.holder == Some(kind) && main.usage.input_tokens.is_none());
-        t.ctx_tokens = main.context.or(as_before);
         if let Some(s) = &main.session {
             t.sessions[kind as usize] = Some(s.clone());
         }
         t.seen[kind as usize] = if took_in(&main) && told { past.turns.len() + 1 } else { past.seen[kind as usize] };
+        // a turn stopped before its first call leaves the context as it was
+        let as_before = t.ctx_tokens.filter(|_| t.holder == Some(kind) && main.usage.input_tokens.is_none());
+        t.ctx_tokens = main.context.or(as_before);
         t.holder = Some(kind);
         t.last_profile = Some(decision.profile.id.clone());
     }
     let task_id = record_main(&project, &decision, tier.unwrap_or(Tier::from_config(&sh.cfg.routing)), request, &main);
     let mut status = turn_status(main.status);
     let mut err = main.error.clone();
-    // the reviewers read the request as words: they are told an image went with it
-    let review_request = if !had_images {
-        request.to_string()
-    } else {
-        format!("{request}\n(The user attached image(s) to this request; they were seen by the main agent, not by you.)")
-    };
+    // the request is quoted in the prompt of the other passes: it says that images go with it
+    let review_request =
+        if images.is_empty() { request.to_string() } else { format!("{request}\n({} image(s) attached by the user)", images.len()) };
+    // the kind and the risk of what the user asked
+    let sig = fusion::signals::signals(request, 0);
     if let (Some(t), Status::Finished, false) = (fusion_tier, main.status, run.interrupt.load(std::sync::atomic::Ordering::SeqCst)) {
         match &start {
             None => say("◆ review skipped: not a git repository, nothing to read the change from"),
             Some(start) => {
-                let r =
-                    review(sh, id, tr, &review_request, cwd, run, send, &decision, t, start, &main, task_id.as_deref(), &project, &past);
+                let r = review(
+                    sh,
+                    id,
+                    tr,
+                    &review_request,
+                    &sig,
+                    images,
+                    cwd,
+                    run,
+                    send,
+                    &decision,
+                    t,
+                    start,
+                    &main,
+                    task_id.as_deref(),
+                    &project,
+                    &past,
+                );
                 if r.interrupted {
                     status = "interrupted";
                     err = None;
@@ -723,6 +733,8 @@ fn review(
     thread: &str,
     tr: &Mutex<Translator>,
     request: &str,
+    sig: &fusion::signals::Signals,
+    images: &[adapters::image::Image],
     cwd: &Path,
     run: &Arc<exec::Running>,
     send: &Out<'_>,
@@ -744,7 +756,7 @@ fn review(
         }
     };
     let learned = if cfg.routing.learn { crate::load_learned() } else { None };
-    let plan = match headless::plan_review(cfg, cwd, tier, request, decision, start, &end, learned.as_ref()) {
+    let plan = match headless::plan_review(cfg, cwd, tier, sig, decision, start, &end, learned.as_ref()) {
         Ok(p) => p,
         Err(e) => {
             say(&format!("◆ review skipped: {}", adapters::short(&e, 200)));
@@ -777,7 +789,7 @@ fn review(
             t.chain_id = Some(cid);
         });
     }
-    let kind = fusion::signals::signals(request, 0).kind.to_string();
+    let kind = sig.kind.to_string();
     let runner = ServeRunner {
         sh,
         thread,
@@ -790,6 +802,7 @@ fn review(
         draft_end: &end,
         main_paths: guard::written_paths(&main.tools, &snapshot::root(cwd).unwrap_or_else(|| cwd.to_path_buf()), cwd).into_iter().collect(),
         past,
+        images,
         pass_seq: std::sync::atomic::AtomicUsize::new(0),
     };
     let ctx = headless::Ctx {

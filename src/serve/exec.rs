@@ -404,7 +404,7 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
                 }
             });
         } else {
-            let p = launch.prompt.to_string();
+            let p = adapter.stdin_text(launch);
             std::thread::spawn(move || {
                 let _ = stdin.write_all(p.as_bytes());
             });
@@ -848,6 +848,15 @@ pub fn sees_images(kind: AgentKind) -> bool {
 /// given the path of the copy, which its `read_file` tool opens as a picture.
 pub fn takes_images(kind: AgentKind) -> bool {
     matches!(kind, AgentKind::Claude | AgentKind::Codex)
+}
+
+/// How `kind` is given images: as part of its input, or as paths added to its prompt.
+pub fn with_images<'a>(kind: AgentKind, prompt: &str, images: &'a [adapters::image::Image]) -> (String, &'a [adapters::image::Image]) {
+    if images.is_empty() || takes_images(kind) {
+        return (prompt.to_string(), images);
+    }
+    let paths: Vec<String> = images.iter().map(|i| i.path.display().to_string()).collect();
+    (format!("{prompt}\nAttached images (read these files): {}", paths.join(", ")), &[])
 }
 
 /// [`route`], for a message that carries images: unless the user picked an agent, those that do

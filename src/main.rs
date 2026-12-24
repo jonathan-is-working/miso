@@ -1557,7 +1557,7 @@ fn review_run(
         Err(e) => return skipped(format!("no snapshot of the result ({e})")),
     };
     let learned = if cfg.routing.learn { load_learned() } else { None };
-    let plan = match headless::plan_review(cfg, cwd, tier, prompt, decision, start, &end, learned.as_ref()) {
+    let plan = match headless::plan_review(cfg, cwd, tier, &fusion::signals::signals(prompt, 0), decision, start, &end, learned.as_ref()) {
         Ok(p) => p,
         Err(e) => return skipped(adapters::short(&e, 200)),
     };
