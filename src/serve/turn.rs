@@ -524,21 +524,16 @@ pub fn run_turn(
         finish("failed", Some("ACP agents are not supported by miso serve yet"));
         return;
     }
-    // images: a native input for the agents that take one; the others get the file's path, and
-    // the user is told plainly that they may not be able to read it
+    // images: part of the input for the agents that take them, the path of Miso's copy for agy
     let had_images = !images.is_empty();
-    let main_prompt = if !images.is_empty() && !exec::sees_images(kind) {
-        say(&format!(
-            "⚠ {} has no image input: the {} attached image(s) are named in the message, and the agent may not be allowed to open them",
-            decision.profile.label(),
-            images.len()
-        ));
+    let native = exec::takes_images(kind);
+    let main_prompt = if had_images && !native {
         let paths: Vec<String> = images.iter().map(|i| i.path.display().to_string()).collect();
         format!("{request}\nAttached images (read these files): {}", paths.join(", "))
     } else {
         request.to_string()
     };
-    let images = if exec::sees_images(kind) { images } else { &[] };
+    let images = if native { images } else { &[] };
     let level = sh.cfg.chat.permissions.clone();
     if let Some(w) = adapters::profile_permission_warning(&sh.cfg, &decision.profile, &level) {
         let first = lock(&sh.threads).get_mut(id).map(|t| !std::mem::replace(&mut t.warned[kind as usize], true)).unwrap_or(false);

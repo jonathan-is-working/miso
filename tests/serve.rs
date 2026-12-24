@@ -831,8 +831,7 @@ fn the_picked_reasoning_level_reaches_each_agent_as_its_own_flag() {
 }
 
 /// A pasted image reaches the client as a `localImage` input: claude gets it as a native block,
-/// codex as `-i`, and an agent without image input (agy, picked by hand) the path of Miso's copy
-/// with a plain warning in the conversation.
+/// codex as `-i`, and agy the path of Miso's copy, which its `read_file` tool opens as a picture.
 #[test]
 fn a_pasted_image_reaches_each_agent_in_the_way_it_takes_one() {
     let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/argv");
@@ -850,7 +849,9 @@ fn a_pasted_image_reaches_each_agent_in_the_way_it_takes_one() {
     let f = fixture_with("image-modes", &cfg, &[("FAKE_LOG", log.display().to_string())]);
     let mut ws = client(&f);
     let thread = handshake(&mut ws, &f.project);
-    let mut warned = vec![];
+    let (r, _) = call(&mut ws, "ml", "model/list", json!({}));
+    let ag = r["result"]["data"].as_array().unwrap().iter().find(|m| m["id"] == "ag").expect("agy profile listed").clone();
+    assert_eq!(ag["inputModalities"], json!(["text", "image"]));
     for (i, model) in ["claude:haiku", "codex:gpt-6-luna", "agy:gemini-helium-medium"].iter().enumerate() {
         let image = png_file(&f.dir, &format!("paste-{i}.png"));
         call(
@@ -862,8 +863,7 @@ fn a_pasted_image_reaches_each_agent_in_the_way_it_takes_one() {
                 {"type": "localImage", "path": image.display().to_string()}
             ]}),
         );
-        let notes = until_completed(&mut ws);
-        warned.push(commentary(&notes).iter().any(|c| c.contains("has no image input")));
+        until_completed(&mut ws);
         let all = std::fs::read_to_string(&log).unwrap();
         // the prompt has line breaks: everything after the last `ARGV`
         let argv = &all[all.rfind("ARGV").unwrap()..];
@@ -879,7 +879,6 @@ fn a_pasted_image_reaches_each_agent_in_the_way_it_takes_one() {
             }
         }
     }
-    assert_eq!(warned, [false, false, true]);
 }
 
 /// `Enter` in the client's picker saves the model and level as defaults (`config/batchWrite`):

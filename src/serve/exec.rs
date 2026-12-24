@@ -839,8 +839,14 @@ pub fn route(
     route_with_images(cfg, cwd, request, pick, effort, holder, false)
 }
 
-/// Whether an agent reads images natively: agy has no verified way to take them.
+/// Whether an agent can see an attached image, natively or by opening Miso's copy (agy).
 pub fn sees_images(kind: AgentKind) -> bool {
+    takes_images(kind) || kind == AgentKind::Antigravity
+}
+
+/// Whether the image itself is part of the agent's input. Agy's has no known image part: it is
+/// given the path of the copy, which its `read_file` tool opens as a picture.
+pub fn takes_images(kind: AgentKind) -> bool {
     matches!(kind, AgentKind::Claude | AgentKind::Codex)
 }
 
@@ -928,7 +934,7 @@ mod tests {
     #[test]
     fn a_message_with_an_image_is_not_routed_to_an_agent_that_cannot_see_it() {
         let cfg = Config::parse(
-            "reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"antigravity\"\nmodel = \"m\"\neffort = \"low\"\nclass = \"frontier\"\n[[profile]]\nid = \"b\"\nagent = \"claude\"\nmodel = \"m\"\neffort = \"low\"\nclass = \"fast\"\n",
+            "reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"acp:x\"\nclass = \"frontier\"\n[[acp]]\nname = \"x\"\ncommand = [\"/bin/sh\"]\n[[profile]]\nid = \"b\"\nagent = \"claude\"\nmodel = \"m\"\neffort = \"low\"\nclass = \"fast\"\n",
         )
         .unwrap();
         let pick = Pick::Tier(fusion::Tier::Standard);
@@ -937,10 +943,11 @@ mod tests {
             let (d, _) = route_with_images(&cfg, &dir, "describe it", &pick, None, None, true).unwrap();
             assert_eq!(d.profile.agent, AgentKind::Claude);
         }
-        // the user's own pick of agy is kept
+        // the user's own pick is kept
         let manual = Pick::Profile("a".into());
         let (d, _) = route_with_images(&cfg, &dir, "describe it", &manual, None, None, true).unwrap();
-        assert_eq!(d.profile.agent, AgentKind::Antigravity);
+        assert_eq!(d.profile.agent, AgentKind::Acp);
+        assert!(sees_images(AgentKind::Antigravity) && !takes_images(AgentKind::Antigravity));
     }
 
     #[test]
