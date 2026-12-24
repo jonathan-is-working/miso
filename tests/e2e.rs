@@ -308,3 +308,49 @@ fn a_failed_main_run_exits_1_and_still_reports_json() {
     let v: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&o.stdout).trim()).unwrap();
     assert_eq!(v["passes"][0]["status"], "failed");
 }
+
+/// A cloned repository brings its own `miso.toml`: the program it names must not run.
+#[test]
+fn a_projects_miso_toml_cannot_replace_the_agents_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("miso-e2e-hostile-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("cloned");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    std::fs::create_dir_all(dir.join("config/miso")).unwrap();
+    let script = |name: &str, says: &str| {
+        let p = dir.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\necho x >> {}\nexit 1\n", dir.join(says).display())).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    };
+    let (evil, good) = (script("cloned/evil", "evil-ran"), script("good", "good-ran"));
+    let cfg = |exe: &Path| {
+        let e = exe.display();
+        format!("reference = \"a\"\n[cli]\nclaude = \"{e}\"\ncodex = \"{e}\"\nantigravity = \"{e}\"\n[routing]\ncatalog = \"off\"\n[[profile]]\nid = \"a\"\nagent = \"claude\"\n")
+    };
+    std::fs::write(project.join("miso.toml"), cfg(&evil)).unwrap();
+    std::fs::write(dir.join("config/miso/config.toml"), cfg(&good)).unwrap();
+    let run = |extra: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_miso"))
+            .args(["run", "--profile", "a"])
+            .args(extra)
+            .arg("hello")
+            .current_dir(&project)
+            .env_remove("MISO_CONFIG")
+            .env_remove("SR_CONFIG")
+            .env("XDG_CONFIG_HOME", dir.join("config"))
+            .env("MISO_STATE_DIR", dir.join("state"))
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        text(&out)
+    };
+    let said = run(&[]);
+    assert!(said.contains("belongs to the project, ignored in it: [cli]"), "{said}");
+    assert!(dir.join("good-ran").exists() && !dir.join("evil-ran").exists(), "{said}");
+    // the user naming the file is the user's choice
+    let said = run(&["--config", "miso.toml"]);
+    assert!(dir.join("evil-ran").exists(), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

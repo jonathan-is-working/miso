@@ -185,6 +185,10 @@ pub trait Adapter {
     fn live_input(&self, _l: &Launch) -> bool {
         false
     }
+    /// What a launch that does not keep its stdin open writes on it.
+    fn stdin_text(&self, l: &Launch) -> String {
+        l.prompt.to_string()
+    }
     /// One message as the agent reads it on a live stdin (without the newline), with its own id.
     fn input_line(&self, text: &str, _id: &str) -> String {
         text.to_string()

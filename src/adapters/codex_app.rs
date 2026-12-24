@@ -432,6 +432,8 @@ fn drive(link: Arc<Link>, stdout: std::process::ChildStdout, out: Box<dyn Fn(Str
                 // the totals cover the whole thread: this turn starts where its first call began
                 usage_base.get_or_insert((total.0.saturating_sub(last.0), total.1.saturating_sub(last.1)));
                 usage_now = Some(total);
+                // the last call alone is what the context holds
+                out(json!({"sr": "context", "used": last.0 + last.1, "window": u["modelContextWindow"]}).to_string());
             }
             "item/started" | "item/completed" | "error" | "warning" => out(buf.trim_end().to_string()),
             "turn/completed" => {
@@ -459,6 +461,7 @@ pub fn parse(v: &Value) -> Vec<Event> {
         Some("usage") => {
             return vec![Event::Usage { input_tokens: v["input"].as_u64(), output_tokens: v["output"].as_u64(), cost_usd: None }]
         }
+        Some("context") => return vec![Event::Context { used: v["used"].as_u64().filter(|n| *n > 0), window: v["window"].as_u64() }],
         Some("error") => {
             return vec![Event::Result { ok: false, detail: Some(short(v["message"].as_str().unwrap_or("error"), 300)), final_text: None }]
         }
@@ -649,6 +652,10 @@ mod tests {
         assert_eq!(
             events(r#"{"sr":"usage","input":10,"output":2}"#),
             vec![Event::Usage { input_tokens: Some(10), output_tokens: Some(2), cost_usd: None }]
+        );
+        assert_eq!(
+            events(r#"{"sr":"context","used":120,"window":272000}"#),
+            vec![Event::Context { used: Some(120), window: Some(272_000) }]
         );
     }
 

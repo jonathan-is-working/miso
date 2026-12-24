@@ -120,7 +120,9 @@ strict_permissions = false
 # that one has less than sticky_min_pct % of quota left, cannot take the message, or is forced.
 sticky = true
 sticky_min_pct = 20
-# The other keys of this section (context_chars, work_dir, codex_app_server, state_file,
+# Characters of conversation handed to an agent that did not see the latest turns (0: nothing).
+context_chars = 24000
+# The other keys of this section (work_dir, codex_app_server, state_file,
 # add_dirs, network, picker, worktree, notify) belonged to the former built-in chat. They are
 # still accepted, so that an existing configuration loads, but they are ignored.
 

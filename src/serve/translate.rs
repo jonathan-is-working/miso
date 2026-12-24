@@ -87,6 +87,8 @@ pub struct Translator {
     before: HashMap<String, Option<String>>,
     total: [u64; 2],
     last: [u64; 2],
+    /// `last` is a measured context (see `Event::Context`), not the totals of the turn.
+    context_known: bool,
     window: Option<u64>,
     /// Every item of the turn, completed (the `turn/completed` summary).
     done: Vec<Value>,
@@ -150,6 +152,7 @@ impl Translator {
             before: HashMap::new(),
             total: [0, 0],
             last: [0, 0],
+            context_known: false,
             window: None,
             done: vec![],
             last_text: None,
@@ -415,7 +418,10 @@ impl Translator {
                 let (i, o) = (input_tokens.unwrap_or(0), output_tokens.unwrap_or(0));
                 self.total[0] += i;
                 self.total[1] += o;
-                self.last = [i, o];
+                // a usage adds up every call of the turn: only a stand-in for the context
+                if !self.context_known {
+                    self.last = [i, o];
+                }
                 vec![self.usage_note()]
             }
             Event::Context { used, window } => {
@@ -423,7 +429,8 @@ impl Translator {
                     self.window = window;
                 }
                 if let Some(u) = used {
-                    self.last[0] = u;
+                    self.last = [u, 0];
+                    self.context_known = true;
                 }
                 vec![self.usage_note()]
             }
@@ -1281,6 +1288,10 @@ mod tests {
         assert_eq!(u["last"]["totalTokens"], 21);
         let n = t.event(Event::Context { used: Some(50), window: Some(200_000) });
         assert_eq!(n[0]["params"]["tokenUsage"]["modelContextWindow"], 200_000);
+        // the totals of the turn do not replace a measured context
+        let n = t.event(Event::Usage { input_tokens: Some(900), output_tokens: Some(9), cost_usd: None });
+        let u = &n[0]["params"]["tokenUsage"];
+        assert_eq!((u["last"]["totalTokens"].as_u64(), u["total"]["totalTokens"].as_u64()), (Some(50), Some(945)));
     }
 
     #[test]

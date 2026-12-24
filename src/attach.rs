@@ -1038,6 +1038,7 @@ mod tests {
             holder: None,
             last_profile: None,
             ctx_tokens: None,
+            seen: vec![],
             turns: vec![],
         };
         crate::serve::history::save(&d, &s).unwrap();
