@@ -556,9 +556,9 @@ impl Chat {
             items = complete::best(&q, &all, |i| i.label.as_str(), 50).into_iter().cloned().collect();
         } else if let Some(q) = arg_of("theme") {
             kind = PopKind::Arg;
-            let sb = th::second_brain().map(|i| th::THEMES[i].label).unwrap_or("—");
+            let sb = th::second_brain().map(|i| th::themes()[i].label.as_ref()).unwrap_or("—");
             let mut all = vec![PopItem { insert: "follow".into(), label: "follow".into(), detail: format!("follow second-brain ({sb})") }];
-            all.extend(th::THEMES.iter().map(|t| PopItem { insert: t.name.into(), label: t.name.into(), detail: t.label.into() }));
+            all.extend(th::themes().iter().map(|t| PopItem { insert: t.name.to_string(), label: t.name.to_string(), detail: t.label.to_string() }));
             items = complete::best(&q, &all, |i| i.label.as_str(), 50).into_iter().cloned().collect();
         } else if let Some(q) = arg_of("vim") {
             kind = PopKind::Arg;

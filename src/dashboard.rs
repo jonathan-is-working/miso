@@ -558,7 +558,7 @@ pub struct Pager {
 }
 
 pub struct ThemePicker {
-    /// 0 = follow second-brain, i+1 = THEMES[i]
+    /// 0 = follow second-brain, i+1 = themes()[i]
     pub sel: usize,
     original: usize,
     original_follow: bool,
@@ -644,7 +644,7 @@ struct Settings {
 
 fn apply_theme_setting(follow: bool, name: Option<&str>) {
     let i = if follow { th::second_brain() } else { name.and_then(th::by_name) };
-    th::set(i.or_else(|| th::by_name("kanso-zen")).unwrap_or(0));
+    th::set(i.or_else(|| th::by_name("github-dark")).unwrap_or(0));
 }
 
 impl App {
@@ -699,7 +699,7 @@ impl App {
         let Some(p) = &self.settings else { return };
         // keep the other settings (e.g. `miso`'s vim mode)
         let mut st: Settings = std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        st.theme = Some(if self.follow_sb { "follow".into() } else { th::current().name.into() });
+        st.theme = Some(if self.follow_sb { "follow".into() } else { th::current().name.to_string() });
         if let Ok(s) = serde_json::to_string_pretty(&st) {
             let _ = std::fs::write(p, s);
         }
@@ -1046,7 +1046,7 @@ impl App {
             return;
         }
         if let Some(tp) = &mut self.theme_picker {
-            let n = th::THEMES.len() + 1;
+            let n = th::themes().len() + 1;
             match k.code {
                 KeyCode::Char('j') | KeyCode::Down | KeyCode::Tab => {
                     tp.sel = (tp.sel + 1) % n;
@@ -1611,18 +1611,19 @@ fn draw_pager(f: &mut Frame, p: &Pager) {
 
 fn draw_theme_picker(f: &mut Frame, app: &App) {
     let Some(tp) = &app.theme_picker else { return };
-    let sb = th::second_brain().map(|i| th::THEMES[i].label).unwrap_or("—");
+    let sb = th::second_brain().map(|i| th::themes()[i].label.as_ref()).unwrap_or("—");
     let mut items = vec![ListItem::new(Line::from(vec![
         Span::styled(format!(" {}", "follow second-brain"), Style::new().fg(th::text())),
         Span::styled(format!("  ({sb})"), Style::new().fg(th::faint())),
     ]))];
-    for t in th::THEMES {
+    for t in th::themes() {
         items.push(ListItem::new(Line::from(vec![
-            Span::styled(" ■ ", Style::new().fg(th::hex(t.accent)).bg(th::hex(t.bg))),
+            Span::styled(" ■ ", Style::new().fg(th::hex(&t.accent)).bg(th::hex(&t.bg))),
             Span::styled(format!(" {}", t.label), Style::new().fg(th::text())),
         ])));
     }
-    let area = centered(f.area(), 50, items.len() as u16 + 2);
+    let max_h = f.area().height.saturating_sub(2);
+    let area = centered(f.area(), 56, (items.len() as u16 + 2).min(max_h));
     f.render_widget(Clear, area);
     let mut st = ListState::default().with_selected(Some(tp.sel));
     f.render_stateful_widget(
@@ -2462,8 +2463,8 @@ mod tests {
         assert!(a.theme_picker.is_some());
         keys(&mut a, "jj\x1b");
         assert_eq!(th::index(), before, "Esc restores the previous theme");
-        keys(&mut a, ":theme morta\n");
-        assert_eq!(th::current().name, "morta");
+        keys(&mut a, ":theme rose-pine\n");
+        assert_eq!(th::current().name, "rose-pine");
         assert!(!a.follow_sb);
         keys(&mut a, ":theme nope\n");
         assert!(msg(&a).starts_with("E185"));

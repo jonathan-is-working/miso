@@ -137,14 +137,14 @@ pub(super) fn skills_lines(skills: &[Skill], w: usize) -> Vec<Line<'static>> {
 
 /// Rows of the `/theme` picker: each theme drawn in its own colours, then a live sample.
 pub(super) fn theme_picker_lines(tp: &ThemePick, height: usize, width: usize) -> Vec<Line<'static>> {
-    let n = th::THEMES.len() + 1;
+    let n = th::themes().len() + 1;
     let list_h = height.saturating_sub(4).max(3).min(n);
     let first = tp.sel.saturating_sub(list_h - 1).min(n - list_h);
     let mut l = vec![Line::from(vec![
         Span::styled("  Theme", bold()),
         Span::styled("  · ↑↓ j/k preview on the whole terminal · Enter keep · Esc cancel", dim()),
     ])];
-    let sb = th::second_brain().map(|i| th::THEMES[i].label).unwrap_or("—");
+    let sb = th::second_brain().map(|i| th::themes()[i].label.as_ref()).unwrap_or("—");
     for row in first..first + list_h {
         let selected = row == tp.sel;
         let mark = if selected { "› " } else { "  " };
@@ -158,13 +158,13 @@ pub(super) fn theme_picker_lines(tp: &ThemePick, height: usize, width: usize) ->
             spans.push(Span::styled(format!("{:<26}", "follow second-brain"), name_st));
             spans.push(Span::styled(format!("  currently {sb}"), dim()));
         } else {
-            let t = &th::THEMES[row - 1];
+            let t = &th::themes()[row - 1];
             spans.push(Span::styled(format!("{:<26}", t.label), name_st));
             // swatch in the theme's own colours: text sample, then accent / ok / warn / error / agents
-            let bg = th::hex(t.bg);
+            let bg = th::hex(&t.bg);
             spans.push(Span::raw("  "));
-            spans.push(Span::styled(" Aa ", Style::default().fg(th::hex(t.text)).bg(bg)));
-            for c in [t.accent, t.ok, t.warn, t.due, t.session, t.concept] {
+            spans.push(Span::styled(" Aa ", Style::default().fg(th::hex(&t.text)).bg(bg)));
+            for c in [&t.accent, &t.ok, &t.warn, &t.due, &t.session, &t.concept] {
                 spans.push(Span::styled("██", Style::default().fg(th::hex(c)).bg(bg)));
             }
             spans.push(Span::styled(" ", Style::default().bg(bg)));

@@ -677,9 +677,9 @@ impl Chat {
     /// Picker keys: moving previews the theme on the whole terminal, Enter keeps it, Esc restores.
     pub(super) fn theme_key(&mut self, k: &KeyEvent) {
         let Some(tp) = &mut self.theme_pick else { return };
-        let n = th::THEMES.len() + 1;
+        let n = th::themes().len() + 1;
         let preview = |sel: usize| {
-            let i = if sel == 0 { th::second_brain().or_else(|| th::by_name("kanso-zen")).unwrap_or(0) } else { sel - 1 };
+            let i = if sel == 0 { th::second_brain().or_else(|| th::by_name("github-dark")).unwrap_or(0) } else { sel - 1 };
             th::set(i);
             apply_colors();
         };
@@ -703,12 +703,12 @@ impl Chat {
             KeyCode::Enter => {
                 let follow = tp.sel == 0;
                 preview(tp.sel);
-                crate::dashboard::save_theme_setting(if follow { "follow" } else { th::current().name });
+                crate::dashboard::save_theme_setting(if follow { "follow" } else { th::current().name.as_ref() });
                 self.theme_pick = None;
                 let t = th::current();
                 self.info(vec![Line::from(vec![
                     Span::styled("  theme ", dim()),
-                    Span::styled(t.label, bold()),
+                    Span::styled(t.label.as_ref(), bold()),
                     Span::styled(if follow { "  (following second-brain)" } else { "" }, dim()),
                     Span::styled("  · also used by miso dash; lines already shown keep their colours", dim()),
                 ])]);

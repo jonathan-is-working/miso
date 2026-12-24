@@ -462,7 +462,7 @@ impl Chat {
             "theme" if arg.is_empty() => self.open_theme_picker(),
             "theme" => {
                 if arg == "follow" {
-                    th::set(th::second_brain().or_else(|| th::by_name("kanso-zen")).unwrap_or(0));
+                    th::set(th::second_brain().or_else(|| th::by_name("github-dark")).unwrap_or(0));
                     crate::dashboard::save_theme_setting("follow");
                 } else if let Some(i) = th::by_name(arg) {
                     th::set(i);
@@ -475,7 +475,7 @@ impl Chat {
                 let t = th::current();
                 self.info(vec![Line::from(vec![
                     Span::styled("  theme ", dim()),
-                    Span::styled(t.label, bold()),
+                    Span::styled(t.label.as_ref(), bold()),
                     Span::styled("  ● accent", Style::default().fg(th::accent())),
                     Span::styled("  ● ok", Style::default().fg(th::ok())),
                     Span::styled("  ● warning", Style::default().fg(th::warn())),
