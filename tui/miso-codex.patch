@@ -1,7 +1,7 @@
-From e408532f0ad664d663abbc0648643b6fc2454fd4 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:24:20 +0100
-Subject: [PATCH 01/40] feat(tui): add Miso branding and a family model picker
+Subject: [PATCH] feat(tui): add Miso branding and a family model picker
 
 ---
  NOTICE                                      |   2 +
@@ -320,10 +320,10 @@ index bcda59d..3cea20a 100644
 2.56.1
 
 
-From 348596f724ed00129dc7a098b1e96aa9d4211a32 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 09:51:25 +0100
-Subject: [PATCH 02/40] feat(tui): add /usage listing the quota left on every
+Subject: [PATCH] feat(tui): add /usage listing the quota left on every
  provider
 
 ---
@@ -726,11 +726,11 @@ index 5abfb9a..1bc087e 100644
 2.56.1
 
 
-From e4a07f725f382e92d8f2b7ad7ca0b6da8210b654 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:28:19 +0100
-Subject: [PATCH 03/40] feat(tui): show viewed-image thumbnails inline when the
- app server shares local files
+Subject: [PATCH] feat(tui): show viewed-image thumbnails inline when the app
+ server shares local files
 
 ---
  codex-rs/tui/src/app.rs                    |  2 +-
@@ -820,11 +820,11 @@ index b108aeb..b11c6d8 100644
 2.56.1
 
 
-From 6a1cf4b13d790829293f884dcc94c476b794cb01 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH 04/40] feat(tui): show the routed model, ~/ path and branch in
- the status line
+Subject: [PATCH] feat(tui): show the routed model, ~/ path and branch in the
+ status line
 
 ---
  codex-rs/tui/src/app/exit_summary.rs          |  29 +++-
@@ -1301,10 +1301,10 @@ index 0000000..a67443c
 2.56.1
 
 
-From 91f71a9db3218b457233dbe6dafb3481ff36f07c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH 05/40] feat(tui): draw hex colour literals as colour chips
+Subject: [PATCH] feat(tui): draw hex colour literals as colour chips
 
 ---
  codex-rs/tui/src/hex_chips.rs       | 206 ++++++++++++++++++++++++++++
@@ -1558,10 +1558,10 @@ index 86ed758..5a70801 100644
 2.56.1
 
 
-From 031ca9105abc44a54e18cbeefd023689a42584db Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:00:51 +0100
-Subject: [PATCH 06/40] feat(tui): open file diffs in full, foldable
+Subject: [PATCH] feat(tui): open file diffs in full, foldable
 
 ---
  codex-rs/tui/src/transcript_view/disclosure.rs | 3 +++
@@ -1613,11 +1613,11 @@ index b11c6d8..383fd16 100644
 2.56.1
 
 
-From 6fdbd75612376a76542f747acfb96c16d941dd0c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 07/40] feat(tui): show working subagents and review passes
- under the prompt bar
+Subject: [PATCH] feat(tui): show working subagents and review passes under the
+ prompt bar
 
 ---
  codex-rs/tui/src/bottom_pane/mod.rs     |  11 +
@@ -2011,11 +2011,11 @@ index 0000000..8f5b97a
 2.56.1
 
 
-From 8f27abdc4f1db54e108a5c0646de9585bd181f19 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 08/40] feat(tui): add /refresh-models to re-read the models of
- every CLI
+Subject: [PATCH] feat(tui): add /refresh-models to re-read the models of every
+ CLI
 
 ---
  codex-rs/tui/src/app/event_dispatch.rs        |   6 +
@@ -2268,11 +2268,11 @@ index 1bc087e..3a85637 100644
 2.56.1
 
 
-From 7277b88f73ab5d63296c585134312e2047f274b2 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 09/40] feat(tui): show the vim mode as a badge at the left of
- the status line
+Subject: [PATCH] feat(tui): show the vim mode as a badge at the left of the
+ status line
 
 ---
  .../chat_composer/passive_hints.rs            |   8 +-
@@ -2536,11 +2536,11 @@ index 0000000..9977b24
 2.56.1
 
 
-From 5dca87dc8ef72ef6dbea81ceb103898446aa9909 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:25:56 +0100
-Subject: [PATCH 10/40] feat(tui): default to GitHub Dark or Light when the
- themes are installed
+Subject: [PATCH] feat(tui): default to GitHub Dark or Light when the themes
+ are installed
 
 ---
  codex-rs/tui/src/render/highlight.rs | 8 ++++++++
@@ -2569,10 +2569,10 @@ index 463cee7..0885dc2 100644
 2.56.1
 
 
-From af55b00c4cad236d9c61b5a84c562f4e902d305b Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:25:56 +0100
-Subject: [PATCH 11/40] feat(tui): colour the vim badge from the active theme
+Subject: [PATCH] feat(tui): colour the vim badge from the active theme
 
 ---
  codex-rs/tui/src/miso_vim.rs | 36 ++++++++++++++++++++++++++++++++++++
@@ -2639,11 +2639,10 @@ index 9977b24..80e8b71 100644
 2.56.1
 
 
-From 86d1108a0f07b9746b1d2147f95d8b4b21644ee9 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:37:47 +0100
-Subject: [PATCH 12/40] feat(tui): pin a file diff's header while its body
- scrolls
+Subject: [PATCH] feat(tui): pin a file diff's header while its body scrolls
 
 ---
  codex-rs/tui/src/transcript_view.rs           |  2 +
@@ -2780,10 +2779,10 @@ index 0000000..95cc423
 2.56.1
 
 
-From 21b95d7efe6cb50422981423f9eb94bcbfb3ba50 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:50:38 +0100
-Subject: [PATCH 13/40] test(tui): refresh snapshots for the Miso branding and
+Subject: [PATCH] test(tui): refresh snapshots for the Miso branding and
  pickers
 
 ---
@@ -6809,11 +6808,11 @@ index c57faf1..5ff5965 100644
 2.56.1
 
 
-From 20ef0e1b41e7053288d05f752dbfdb34683f9fae Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:39:02 +0100
-Subject: [PATCH 14/40] fix(tui): start the searchable model list on the
- current model
+Subject: [PATCH] fix(tui): start the searchable model list on the current
+ model
 
 ---
  .../.owned_transcript_tests.rs.pending-snap   |  1 -
@@ -6987,11 +6986,11 @@ index ed44aa9..0000000
 2.56.1
 
 
-From 53a083102ded4756038d3b3144377d4219bdc5c7 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:39:02 +0100
-Subject: [PATCH 15/40] test(tui): adapt the picker, patch approval and
- snapshot tests to Miso
+Subject: [PATCH] test(tui): adapt the picker, patch approval and snapshot
+ tests to Miso
 
 ---
  .../tui/src/app/tests/fresh_sparkle_tests.rs  |  5 ++--
@@ -7615,11 +7614,10 @@ index 30b74bd..c54d4e8 100644
 2.56.1
 
 
-From 537bbfce8986146b5d3a249183b34e02b867bf26 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:42:58 +0100
-Subject: [PATCH 16/40] test(tui): update the inline snapshots for the Miso
- branding
+Subject: [PATCH] test(tui): update the inline snapshots for the Miso branding
 
 ---
  codex-rs/tui/src/app/owned_transcript_tests.rs           | 4 ++--
@@ -7722,11 +7720,11 @@ index d633f0f..5e87cb9 100644
 2.56.1
 
 
-From 244bfb4e70cd781a0fdace7c60784276008d92a1 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:49 +0100
-Subject: [PATCH 17/40] feat(tui): link existing file paths with line numbers
- through OSC 8
+Subject: [PATCH] feat(tui): link existing file paths with line numbers through
+ OSC 8
 
 ---
  codex-rs/tui/src/chatwidget/constructor.rs   |   1 +
@@ -9022,11 +9020,10 @@ index d87ff78..b09ae8f 100644
 2.56.1
 
 
-From 001a5b6cd83eab93998e411c588c6a40bbe81601 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:54 +0100
-Subject: [PATCH 18/40] feat(tui): notify through kitty OSC 99 with a Show
- action
+Subject: [PATCH] feat(tui): notify through kitty OSC 99 with a Show action
 
 ---
  codex-rs/config/src/types.rs                 |  3 +
@@ -9285,11 +9282,11 @@ index 577d328..479a4ad 100644
 2.56.1
 
 
-From de0b652fc1f6b9fff02c731fca6ff3a16aa21f11 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:54 +0100
-Subject: [PATCH 19/40] feat(tui): add /open, /kdiff and a focusable agents
- panel for kitty overlays
+Subject: [PATCH] feat(tui): add /open, /kdiff and a focusable agents panel for
+ kitty overlays
 
 ---
  codex-rs/tui/src/app/event_dispatch.rs        |  34 ++++++
@@ -9746,10 +9743,10 @@ index 3a85637..cebe017 100644
 2.56.1
 
 
-From 10e3b43f6079d5334120548350d73e0d0489b2dd Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:48:14 +0100
-Subject: [PATCH 20/40] feat(tui): add OSC 133 prompt marks and curly failure
+Subject: [PATCH] feat(tui): add OSC 133 prompt marks and curly failure
  underlines
 
 ---
@@ -10256,10 +10253,10 @@ index 8d6f4b6..6db84e0 100644
 2.56.1
 
 
-From 45ac38c4f736828acc6d3763eacf2c4d61154db8 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:03:45 +0100
-Subject: [PATCH 21/40] feat(tui): draw headings with kitty text sizing when
+Subject: [PATCH] feat(tui): draw headings with kitty text sizing when
  supported
 
 ---
@@ -10809,10 +10806,10 @@ index d8c4bb9..caf6017 100644
 2.56.1
 
 
-From 872f576e3b399a0b51db1c5ed647c758be745d5a Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:03:45 +0100
-Subject: [PATCH 22/40] feat(tui): complete paths with Tab in /open
+Subject: [PATCH] feat(tui): complete paths with Tab in /open
 
 ---
  codex-rs/tui/src/bottom_pane/chat_composer.rs | 10 +++++++
@@ -10918,10 +10915,10 @@ index d7bd412..e0160c9 100644
 2.56.1
 
 
-From 0044157855b25ee6fcb52c336f2e982d03fda129 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:32:59 +0100
-Subject: [PATCH 23/40] fix(tui): show /open paths relative to the thread cwd
+Subject: [PATCH] fix(tui): show /open paths relative to the thread cwd
 
 ---
  codex-rs/tui/src/insert_history.rs  | 14 ++++++++++++++
@@ -11018,10 +11015,10 @@ index e0160c9..cee24c7 100644
 2.56.1
 
 
-From 95aa662866085cf57d7669efb79e6097e40a6050 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:34:03 +0100
-Subject: [PATCH 24/40] style(tui): format the kitty modules
+Subject: [PATCH] style(tui): format the kitty modules
 
 ---
  codex-rs/tui/src/miso_kitty/app.rs       |  17 ++-
@@ -11962,11 +11959,11 @@ index b47f165..3cfaf41 100644
 2.56.1
 
 
-From 8b0c2e3b2d2dfa1243ca04c0c8e064d1a63c6dc4 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:58:15 +0100
-Subject: [PATCH 25/40] feat(tui): link paths in notice, diff header and tool
- rows, even when wrapped
+Subject: [PATCH] feat(tui): link paths in notice, diff header and tool rows,
+ even when wrapped
 
 ---
  codex-rs/tui/src/exec_cell/render.rs     | 14 ++--
@@ -12154,11 +12151,10 @@ index 0b08779..4128c50 100644
 2.56.1
 
 
-From 4ddb754ce0d4e43f59e08e57abdc16cc3d52e9d1 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:59:45 +0100
-Subject: [PATCH 26/40] feat(tui): underline review lead words in agent
- messages
+Subject: [PATCH] feat(tui): underline review lead words in agent messages
 
 ---
  codex-rs/tui/src/markdown_render.rs      |  4 ++
@@ -12270,11 +12266,11 @@ index d14e73b..484f311 100644
 2.56.1
 
 
-From be2877f4dda8aa252909b989dea14f4366ec80b4 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:01:21 +0100
-Subject: [PATCH 27/40] feat(tui): show the current hunk's line next to the
- pinned diff header
+Subject: [PATCH] feat(tui): show the current hunk's line next to the pinned
+ diff header
 
 ---
  .../tui/src/transcript_view/sticky_diff.rs    | 63 +++++++++++++++++++
@@ -12370,11 +12366,11 @@ index 95cc423..16bba68 100644
 2.56.1
 
 
-From 8e296e0d98b2caaeb1c3a67e94d649414a5c3e35 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:03:35 +0100
-Subject: [PATCH 28/40] fix(tui): keep typed keys and the kitty remote probe
- off the startup path
+Subject: [PATCH] fix(tui): keep typed keys and the kitty remote probe off the
+ startup path
 
 ---
  codex-rs/tui/src/miso_kitty/remote.rs | 35 ++++++++++++++----
@@ -12557,11 +12553,11 @@ index bd0abdf..aece30f 100644
 2.56.1
 
 
-From 9b20c7851944090647a6290003303c72cb0ab4fc Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:05:10 +0100
-Subject: [PATCH 29/40] feat(tui): colour the agents panel and the route from
- the active theme
+Subject: [PATCH] feat(tui): colour the agents panel and the route from the
+ active theme
 
 ---
  .../chat_composer/status_surface.rs           | 10 ++++-
@@ -12688,11 +12684,10 @@ index 80e8b71..5c7a3ce 100644
 2.56.1
 
 
-From 050e1babb379490cbc662836e145ad544af25b64 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:15:54 +0100
-Subject: [PATCH 30/40] style(tui): drop an unneeded mut in the kitty remote
- probe
+Subject: [PATCH] style(tui): drop an unneeded mut in the kitty remote probe
 
 ---
  codex-rs/tui/src/miso_kitty/remote.rs | 2 +-
@@ -12715,11 +12710,10 @@ index f1e28c1..75bc92f 100644
 2.56.1
 
 
-From b72a01e2ea0236d4bc5de6590d58ca78274fa2c0 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:28:34 +0100
-Subject: [PATCH 31/40] feat(tui): link the file headers and hunks of the /diff
- view
+Subject: [PATCH] feat(tui): link the file headers and hunks of the /diff view
 
 ---
  codex-rs/tui/src/app/event_dispatch.rs        |   8 +-
@@ -13071,11 +13065,11 @@ index 7721f58..65eefe2 100644
 2.56.1
 
 
-From 47fe0d979da489badf5079b4d663ca0de8353570 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:36:50 +0100
-Subject: [PATCH 32/40] test(tui): let the two cloud navigation tests share
- their inline snapshots
+Subject: [PATCH] test(tui): let the two cloud navigation tests share their
+ inline snapshots
 
 ---
  .../tests/.new_session_tests.rs.pending-snap  | 45 ++++++++++++++++++
@@ -13815,11 +13809,11 @@ index 0000000..8a5131e
 2.56.1
 
 
-From 7a5b7b6f897a86d63df83dd52ccd0511ddd73963 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:44:13 +0100
-Subject: [PATCH 33/40] feat(tui): caption a viewed image with its name, path
- and size, linked to miso view
+Subject: [PATCH] feat(tui): caption a viewed image with its name, path and
+ size, linked to miso view
 
 ---
  codex-rs/tui/src/app/event_dispatch.rs        |   4 +-
@@ -14338,11 +14332,11 @@ index d7280f6..514f477 100644
 2.56.1
 
 
-From e98d362e89eb5598a0ae90db0cbbaf1d3974b42a Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:46:23 +0100
-Subject: [PATCH 34/40] test(tui): keep the kitty features off in unit tests
- whatever terminal they run in
+Subject: [PATCH] test(tui): keep the kitty features off in unit tests whatever
+ terminal they run in
 
 ---
  codex-rs/tui/src/miso_kitty/mod.rs | 5 +++++
@@ -14368,10 +14362,10 @@ index 17cbf69..acc8f19 100644
 2.56.1
 
 
-From 4cf4aa7b80310c8c3cd3c92621632aeb48138c9b Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 17:37:14 +0100
-Subject: [PATCH 35/40] feat(tui): say so when /kdiff falls back to /diff
+Subject: [PATCH] feat(tui): say so when /kdiff falls back to /diff
 
 ---
  codex-rs/tui/src/miso_kitty/app.rs | 18 +++++++++++++++++-
@@ -14421,11 +14415,11 @@ index 66b766d..c132e54 100644
 2.56.1
 
 
-From bc15777b5a13c64d50ad8551fed7ffa02b00515b Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:07:06 +0100
-Subject: [PATCH 36/40] feat(tui): add collapsed, grouped and detailed levels
- for tool activity
+Subject: [PATCH] feat(tui): add collapsed, grouped and detailed levels for
+ tool activity
 
 ---
  codex-rs/tui/src/transcript_view.rs           |   2 +
@@ -14825,11 +14819,11 @@ index 3596bd7..ae99db1 100644
 2.56.1
 
 
-From c00bdf0f7d1561b39ba0d41066888a470520be01 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:07:06 +0100
-Subject: [PATCH 37/40] feat(tui): cycle the activity level with ctrl+o and
- move copy to alt+c
+Subject: [PATCH] feat(tui): cycle the activity level with ctrl+o and move copy
+ to alt+c
 
 ---
  codex-rs/config/src/tui_keymap.rs             |  2 +
@@ -15908,11 +15902,10 @@ index 4a6d5cc..aa6ccf7 100644
 2.56.1
 
 
-From 4dd46e414a94f59b2a40132f08d34747f06770a7 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:30:03 +0100
-Subject: [PATCH 38/40] test(tui): press alt+c where the copy tests pressed
- ctrl+o
+Subject: [PATCH] test(tui): press alt+c where the copy tests pressed ctrl+o
 
 ---
  codex-rs/tui/src/app/tests/local_command_scroll_tests.rs | 2 +-
@@ -15949,11 +15942,11 @@ index 815bcd1..0fd956c 100644
 2.56.1
 
 
-From 6098cf063a47a156eb8093a4c4d01a8026072d21 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:43:45 +0100
-Subject: [PATCH 39/40] test(tui): refresh the warning and patch approval
- snapshots for the copy key and hunk line
+Subject: [PATCH] test(tui): refresh the warning and patch approval snapshots
+ for the copy key and hunk line
 
 ---
  ...warning_notice_tests__elevated_launch_warning_center.snap | 2 +-
@@ -16069,11 +16062,10 @@ index 1ea79eb..aacc6d7 100644
 2.56.1
 
 
-From 6ca32d6e6703163b25d7f54f6d8a2f8d7af85008 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:09:53 +0100
-Subject: [PATCH 40/40] feat(tui): open an agent's live log with a click on its
- row
+Subject: [PATCH] feat(tui): open an agent's live log with a click on its row
 
 ---
  codex-rs/tui/src/bottom_pane/mod.rs |  30 +++++
@@ -16383,6 +16375,966 @@ index 47afa78..d94cabf 100644
 +        assert_eq!(a.click(3, 11), None);
 +    }
  }
+-- 
+2.56.1
+
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:45:43 +0100
+Subject: [PATCH] feat(tui): preview attached images under the user's message
+
+---
+ codex-rs/tui/src/app/history_ui.rs            |  16 +-
+ codex-rs/tui/src/history_cell/messages.rs     |   6 +
+ .../tui/src/history_cell/miso_user_images.rs  |  54 +++++
+ codex-rs/tui/src/history_cell/mod.rs          |   6 +
+ codex-rs/tui/src/transcript_image.rs          |   5 +
+ .../tui/src/transcript_view/image_requests.rs |   5 +
+ codex-rs/tui/src/transcript_view/layout.rs    |   5 +
+ .../tui/src/transcript_view/layout_tests.rs   | 213 ++++++++++++++++++
+ .../src/transcript_view/miso_attachments.rs   | 208 +++++++++++++++++
+ ...ests__user_images__user_image_only_12.snap |   8 +
+ ...ests__user_images__user_image_only_24.snap |   7 +
+ ...ests__user_images__user_image_only_60.snap |   7 +
+ ...ests__user_images__user_image_preview.snap |   9 +
+ ...ts__user_images__user_images_in_order.snap |  18 ++
+ codex-rs/tui/src/transcript_view/text.rs      |  40 ++--
+ .../tui/src/transcript_view/text_images.rs    |   2 +
+ 16 files changed, 591 insertions(+), 18 deletions(-)
+ create mode 100644 codex-rs/tui/src/history_cell/miso_user_images.rs
+ create mode 100644 codex-rs/tui/src/transcript_view/miso_attachments.rs
+ create mode 100644 codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_12.snap
+ create mode 100644 codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_24.snap
+ create mode 100644 codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_60.snap
+ create mode 100644 codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_preview.snap
+ create mode 100644 codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_images_in_order.snap
+
+diff --git a/codex-rs/tui/src/app/history_ui.rs b/codex-rs/tui/src/app/history_ui.rs
+index 03c4fa2..d634ce9 100644
+--- a/codex-rs/tui/src/app/history_ui.rs
++++ b/codex-rs/tui/src/app/history_ui.rs
+@@ -16,14 +16,24 @@ impl App {
+         cell: &mut dyn HistoryCell,
+         origin: crate::app_server_session::ThreadParamsMode,
+     ) {
++        let local_files = origin == crate::app_server_session::ThreadParamsMode::Embedded
++            && crate::projectless::has_only_local_environments(&self.environment_manager)
++            && !crate::terminal_capabilities::is_ssh_session();
+         if let Some(image) = cell
+             .as_any_mut()
+             .downcast_mut::<history_cell::ViewImageHistoryCell>()
+-            && origin == crate::app_server_session::ThreadParamsMode::Embedded
+-            && crate::projectless::has_only_local_environments(&self.environment_manager)
+-            && !crate::terminal_capabilities::is_ssh_session()
++            && local_files
+         {
+             image.link_local_image();
++        } else if let Some(user) = cell
++            .as_any_mut()
++            .downcast_mut::<history_cell::UserHistoryCell>()
++            && !crate::terminal_capabilities::is_ssh_session()
++        {
++            // Miso: offer the pictures of a message for preview. Whether this server shares
++            // local files is checked when the transcript loads them (`check_local_image_workspace`),
++            // as for a viewed image, so the origin of the thread does not matter here.
++            user.link_local_images();
+         }
+     }
+ 
+diff --git a/codex-rs/tui/src/history_cell/messages.rs b/codex-rs/tui/src/history_cell/messages.rs
+index db0af19..88b415d 100644
+--- a/codex-rs/tui/src/history_cell/messages.rs
++++ b/codex-rs/tui/src/history_cell/messages.rs
+@@ -29,6 +29,8 @@ pub(crate) struct UserHistoryCell {
+ pub(crate) struct UserMessagePresentation {
+     kind: UserMessageKind,
+     cloud_prompt_id: Option<String>,
++    /// Miso: local pictures to preview under the message, once the app has linked them.
++    pub(super) attached_images: Vec<super::miso_user_images::AttachedImage>,
+ }
+ 
+ #[derive(Debug, Default)]
+@@ -182,6 +184,10 @@ impl UserHistoryCell {
+ }
+ 
+ impl HistoryCell for UserHistoryCell {
++    fn attached_images(&self) -> &[super::miso_user_images::AttachedImage] {
++        self.attached_image_list()
++    }
++
+     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
+         visible_lines(self.display_hyperlink_lines(width))
+     }
+diff --git a/codex-rs/tui/src/history_cell/miso_user_images.rs b/codex-rs/tui/src/history_cell/miso_user_images.rs
+new file mode 100644
+index 0000000..db0e165
+--- /dev/null
++++ b/codex-rs/tui/src/history_cell/miso_user_images.rs
+@@ -0,0 +1,54 @@
++//! Miso: the pictures a user message carries, which the transcript previews under the text.
++//!
++//! A cell only offers a picture once the app has checked that the files are local (see
++//! `App::link_viewed_image`); nothing is read here beyond the path metadata. The pixels are
++//! loaded off the draw thread by the transcript view, like the ones of a viewed image.
++
++use std::path::PathBuf;
++
++use super::UserHistoryCell;
++
++/// Pictures previewed per message; the rest stay a label in the text.
++pub(crate) const MAX_PREVIEWS: usize = 4;
++
++/// A local picture of a user message that can be previewed and opened from its caption.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) struct AttachedImage {
++    pub(crate) path: PathBuf,
++    /// `file://` destination of the caption, for `miso view` through kitty's open-actions.
++    pub(crate) url: Option<String>,
++}
++
++impl UserHistoryCell {
++    /// Offer the local pictures of this message for preview. A file that is gone, is not an
++    /// image or is not a regular file is left out, so the message looks as before.
++    pub(crate) fn link_local_images(&mut self) {
++        self.link_images(crate::miso_kitty::enabled());
++    }
++
++    pub(crate) fn link_images(&mut self, enabled: bool) {
++        self.presentation.attached_images = if enabled {
++            self.local_image_paths
++                .iter()
++                .filter(|path| path.is_absolute())
++                .filter_map(|path| attached_image(path))
++                .take(MAX_PREVIEWS)
++                .collect()
++        } else {
++            Vec::new()
++        };
++    }
++
++    pub(crate) fn attached_image_list(&self) -> &[AttachedImage] {
++        &self.presentation.attached_images
++    }
++}
++
++fn attached_image(path: &std::path::Path) -> Option<AttachedImage> {
++    // The same checks as a viewed image: a local regular file that opens as an image.
++    crate::terminal_hyperlinks::TerminalHyperlink::viewed_image(0..0, path)?;
++    Some(AttachedImage {
++        path: path.to_path_buf(),
++        url: crate::miso_kitty::links::caption_url(path, /*page*/ None),
++    })
++}
+diff --git a/codex-rs/tui/src/history_cell/mod.rs b/codex-rs/tui/src/history_cell/mod.rs
+index efa5c6a..0465c0f 100644
+--- a/codex-rs/tui/src/history_cell/mod.rs
++++ b/codex-rs/tui/src/history_cell/mod.rs
+@@ -108,6 +108,7 @@ mod hook_cell;
+ mod markdown_render_cache;
+ mod mcp;
+ mod messages;
++mod miso_user_images;
+ mod notices;
+ mod patches;
+ mod plans;
+@@ -234,6 +235,11 @@ pub(crate) trait HistoryCell: std::fmt::Debug + Send + Sync + Any {
+         None
+     }
+ 
++    /// Miso: local pictures the owned transcript previews under this cell, in order.
++    fn attached_images(&self) -> &[miso_user_images::AttachedImage] {
++        &[]
++    }
++
+     /// Raw live presentation may omit transcript-only diagnostics without losing their source.
+     fn live_raw_lines(&self) -> Vec<Line<'static>> {
+         self.raw_lines()
+diff --git a/codex-rs/tui/src/transcript_image.rs b/codex-rs/tui/src/transcript_image.rs
+index b031cac..63a2546 100644
+--- a/codex-rs/tui/src/transcript_image.rs
++++ b/codex-rs/tui/src/transcript_image.rs
+@@ -185,6 +185,11 @@ impl PreparedImage {
+         })
+     }
+ 
++    /// Miso: the pixel size of the file this was made from, for a caption.
++    pub(crate) fn source_size(&self) -> (u32, u32) {
++        self.source_size
++    }
++
+     pub(crate) fn for_columns(
+         &self,
+         columns: u16,
+diff --git a/codex-rs/tui/src/transcript_view/image_requests.rs b/codex-rs/tui/src/transcript_view/image_requests.rs
+index c9c18c2..a8568c6 100644
+--- a/codex-rs/tui/src/transcript_view/image_requests.rs
++++ b/codex-rs/tui/src/transcript_view/image_requests.rs
+@@ -81,6 +81,11 @@ impl TranscriptImages {
+         Some(image)
+     }
+ 
++    /// Miso: the pixel size of the loaded file, for the caption of a user message's picture.
++    pub(super) fn source_size(&self, request: &Request) -> Option<(u32, u32)> {
++        Some(self.get(request)?.preview.as_ref()?.source_size())
++    }
++
+     /// Return the cell whose cached text layout can now include a preview.
+     pub(super) fn poll(&mut self) -> Option<Weak<dyn HistoryCell>> {
+         let (request, pixels) = self.loading.poll()?;
+diff --git a/codex-rs/tui/src/transcript_view/layout.rs b/codex-rs/tui/src/transcript_view/layout.rs
+index 383fd16..f9bc014 100644
+--- a/codex-rs/tui/src/transcript_view/layout.rs
++++ b/codex-rs/tui/src/transcript_view/layout.rs
+@@ -570,6 +570,10 @@ impl LayoutCache {
+             let size = self.cell_size();
+             images::attach(&mut layout, cell, protocol, size, &mut self.images);
+         }
++        if let Some(protocol) = presentation.image_protocol {
++            let size = self.cell_size();
++            text::attachments::attach(&mut layout, cell, protocol, size, &mut self.images);
++        }
+         let layout = if presentation.separated {
+             layout.with_leading_separator()
+         } else {
+@@ -647,6 +651,7 @@ impl LayoutCache {
+             entry.layout.text().len()
+                 + entry.layout.mapping_bytes
+                 + images::retained_bytes(&entry.layout)
++                + text::attachments::retained_bytes(&entry.layout)
+                 + entry
+                     .layout
+                     .embedded_images
+diff --git a/codex-rs/tui/src/transcript_view/layout_tests.rs b/codex-rs/tui/src/transcript_view/layout_tests.rs
+index 922a48a..9158cd9 100644
+--- a/codex-rs/tui/src/transcript_view/layout_tests.rs
++++ b/codex-rs/tui/src/transcript_view/layout_tests.rs
+@@ -848,3 +848,216 @@ async fn check_retained_tool_image_refresh(replace_file: bool) {
+         }
+     }
+ }
++
++mod user_images {
++    use super::*;
++    use pretty_assertions::assert_eq;
++    use crate::history_cell::UserHistoryCell;
++    use crate::history_cell::new_user_prompt;
++    use crate::pets::ImageProtocol;
++    use crate::transcript_view::tests::text;
++    use std::path::PathBuf;
++
++    fn picture(dir: &std::path::Path, name: &str, width: u32, height: u32) -> PathBuf {
++        let path = dir.join(name);
++        image::RgbaImage::from_pixel(width, height, image::Rgba([200, 40, 40, 255]))
++            .save(&path)
++            .unwrap();
++        path
++    }
++
++    fn user(message: &str, paths: Vec<PathBuf>) -> UserHistoryCell {
++        let mut cell = new_user_prompt(message.to_string(), Vec::new(), paths, Vec::new());
++        cell.link_images(/*enabled*/ true);
++        cell
++    }
++
++    struct Scene {
++        view: TranscriptView,
++        buf: Buffer,
++        area: Rect,
++        cells: Vec<Arc<dyn HistoryCell>>,
++    }
++
++    impl Scene {
++        fn new(cells: Vec<Arc<dyn HistoryCell>>, width: u16) -> Self {
++            let area = Rect::new(0, 0, width, 40);
++            Self {
++                view: TranscriptView {
++                    image_protocol: Some(ImageProtocol::Kitty),
++                    ..Default::default()
++                },
++                buf: Buffer::empty(area),
++                area,
++                cells,
++            }
++        }
++
++        fn render(&mut self) {
++            self.view.render(self.area, &mut self.buf, &self.cells);
++        }
++
++        /// Render until every readable picture of the cells is loaded.
++        async fn load(&mut self, pictures: usize) {
++            let (frames, mut rx) = crate::tui::FrameRequester::test_channel();
++            self.render();
++            tokio::time::timeout(std::time::Duration::from_secs(10), async {
++                while self.view.image_placements().len() < pictures {
++                    self.view.request_visible_images(&frames, async { true });
++                    rx.recv().await.unwrap();
++                    self.render();
++                }
++            })
++            .await
++            .unwrap();
++        }
++
++        fn shown(&self, dir: &std::path::Path) -> String {
++            crate::terminal_hyperlinks::strip_osc8(&text(&self.buf))
++                .replace(dir.to_str().unwrap(), "/pics")
++                .lines()
++                .map(str::trim_end)
++                .collect::<Vec<_>>()
++                .join("\n")
++                .trim_end()
++                .to_string()
++        }
++    }
++
++    #[tokio::test]
++    async fn a_picture_is_previewed_under_the_message_inside_its_background() {
++        let dir = tempfile::tempdir().unwrap();
++        let shot = picture(dir.path(), "shot.png", 640, 480);
++        let cell = Arc::new(user("[Image #1] what do you read?", vec![shot.clone()]));
++        let baseline = {
++            let mut plain = Scene::new(vec![Arc::new(new_user_prompt(
++                "[Image #1] what do you read?".into(),
++                Vec::new(),
++                vec![shot.clone()],
++                Vec::new(),
++            ))], 60);
++            plain.render();
++            plain.view.layout(&plain.cells, 0).unwrap()
++        };
++        let mut scene = Scene::new(vec![cell], 60);
++        scene.load(1).await;
++        let layout = scene.view.layout(&scene.cells, 0).unwrap();
++        // What is selected and copied is the message, as without the picture.
++        assert_eq!(layout.text(), baseline.text());
++        let placement = scene.view.image_placements().remove(0);
++        // One caption row, then the preview, which stays small.
++        assert!(placement.area.height <= 6, "{:?}", placement.area);
++        assert_eq!(placement.area.x, 2);
++        assert_eq!(layout.row_count(), baseline.row_count() + 1 + usize::from(placement.area.height));
++        let background = |y: u16| scene.buf[(59, y)].style().bg;
++        let message_row = placement.area.y - 2;
++        for y in message_row..placement.area.bottom() + 1 {
++            assert_eq!(background(y), background(message_row), "row {y}");
++        }
++        insta::assert_snapshot!("user_image_preview", scene.shown(dir.path()));
++    }
++
++    #[tokio::test]
++    async fn several_pictures_keep_their_order_and_a_missing_one_leaves_no_hole() {
++        let dir = tempfile::tempdir().unwrap();
++        let first = picture(dir.path(), "first.png", 200, 200);
++        let missing = dir.path().join("gone.png");
++        let second = picture(dir.path(), "second.png", 400, 100);
++        let message = "[Image #1] [Image #2] [Image #3] compare";
++        // A file that is gone at link time is not offered at all.
++        let cell = user(message, vec![first.clone(), missing.clone(), second.clone()]);
++        assert_eq!(cell.attached_image_list().len(), 2);
++        // One that disappears afterwards loads nothing, and no row is reserved for it.
++        let vanishing = picture(dir.path(), "vanishing.png", 10, 10);
++        let late = user(message, vec![first.clone(), vanishing.clone(), second.clone()]);
++        std::fs::remove_file(&vanishing).unwrap();
++        let mut scene = Scene::new(vec![Arc::new(late)], 70);
++        scene.load(2).await;
++        let placements = scene.view.image_placements();
++        assert_eq!(placements.len(), 2);
++        assert!(placements[0].area.y < placements[1].area.y);
++        let shown = scene.shown(dir.path());
++        assert!(shown.find("first.png").unwrap() < shown.find("second.png").unwrap());
++        assert!(!shown.contains("vanishing.png"));
++        insta::assert_snapshot!("user_images_in_order", shown);
++    }
++
++    #[tokio::test]
++    async fn an_unreadable_picture_shows_the_message_as_before() {
++        let dir = tempfile::tempdir().unwrap();
++        let broken = dir.path().join("broken.png");
++        std::fs::write(&broken, b"not a png").unwrap();
++        let cell = user("[Image #1] hi", vec![broken]);
++        let mut scene = Scene::new(vec![Arc::new(cell)], 50);
++        let (frames, mut rx) = crate::tui::FrameRequester::test_channel();
++        scene.render();
++        let before = scene.shown(dir.path());
++        for _ in 0..3 {
++            scene.view.request_visible_images(&frames, async { true });
++            let _ = tokio::time::timeout(std::time::Duration::from_millis(300), rx.recv()).await;
++            scene.render();
++        }
++        assert_eq!(scene.shown(dir.path()), before);
++        assert!(scene.view.image_placements().is_empty());
++    }
++
++    #[tokio::test]
++    async fn a_picture_without_text_and_a_narrow_terminal_still_work() {
++        let dir = tempfile::tempdir().unwrap();
++        let shot = picture(dir.path(), "wide.png", 800, 200);
++        for width in [60, 24, 12] {
++            let cell = user("", vec![shot.clone()]);
++            let mut scene = Scene::new(vec![Arc::new(cell)], width);
++            scene.load(1).await;
++            let placement = scene.view.image_placements().remove(0);
++            assert!(placement.area.right() <= width, "{width}: {:?}", placement.area);
++            insta::assert_snapshot!(format!("user_image_only_{width}"), scene.shown(dir.path()));
++        }
++        // Too narrow for any preview: no rows are reserved.
++        let mut scene = Scene::new(vec![Arc::new(user("", vec![shot]))], 8);
++        scene.render();
++        assert!(scene.view.image_placements().is_empty());
++    }
++
++    #[tokio::test]
++    async fn no_preview_without_an_image_terminal_or_a_link_to_local_files() {
++        let dir = tempfile::tempdir().unwrap();
++        let shot = picture(dir.path(), "shot.png", 64, 48);
++        let plain = || {
++            Arc::new(new_user_prompt("[Image #1] x".into(), Vec::new(), vec![shot.clone()], Vec::new()))
++        };
++        // The app did not link the message (the server does not share local files).
++        let mut unlinked = Scene::new(vec![plain()], 50);
++        unlinked.render();
++        let baseline = unlinked.shown(dir.path());
++        assert!(unlinked.view.image_placements().is_empty());
++        // Linked, but the terminal shows no pictures.
++        let mut no_terminal = Scene::new(vec![Arc::new(user("[Image #1] x", vec![shot.clone()]))], 50);
++        no_terminal.view.image_protocol = None;
++        no_terminal.render();
++        assert_eq!(no_terminal.shown(dir.path()), baseline);
++        // MISO_KITTY=0 links nothing.
++        let mut off = user("[Image #1] x", vec![shot]);
++        off.link_images(/*enabled*/ false);
++        assert!(off.attached_image_list().is_empty());
++    }
++
++    #[tokio::test]
++    async fn the_preview_stays_at_every_detail_level_and_follows_a_resize() {
++        let dir = tempfile::tempdir().unwrap();
++        let shot = picture(dir.path(), "shot.png", 640, 480);
++        for detailed in [false, true] {
++            let mut scene = Scene::new(vec![Arc::new(user("[Image #1] look", vec![shot.clone()]))], 60);
++            scene.view.detailed = detailed;
++            scene.view.sync_turn_details(&scene.cells, /*enabled*/ true, /*active*/ None);
++            scene.load(1).await;
++            let before = scene.view.image_placements().remove(0).area;
++            scene.area = Rect::new(0, 0, 30, 40);
++            scene.buf = Buffer::empty(scene.area);
++            scene.render();
++            let after = scene.view.image_placements().remove(0).area;
++            assert!(after.right() <= 30 && after.width <= before.width, "{detailed}: {after:?}");
++            assert_eq!(after.x, 2);
++        }
++    }
++}
+diff --git a/codex-rs/tui/src/transcript_view/miso_attachments.rs b/codex-rs/tui/src/transcript_view/miso_attachments.rs
+new file mode 100644
+index 0000000..2f38ba8
+--- /dev/null
++++ b/codex-rs/tui/src/transcript_view/miso_attachments.rs
+@@ -0,0 +1,208 @@
++//! Miso: the pictures of a user message, previewed in the transcript under its text.
++//!
++//! The cell lists its local pictures (`HistoryCell::attached_images`). Each one is loaded off the
++//! draw thread by the same requests as a viewed image, at the same size. Once its pixels are
++//! there the layout gets a caption row and the rows the picture covers, inside the message's
++//! background block and before its closing blank row. The rows are presentation only: they have
++//! no source text, so selecting and copying the message gains nothing. A picture that cannot
++//! be read leaves the layout as it was.
++
++use super::*;
++use crate::history_cell::HistoryCell;
++use crate::miso_kitty::caption::Caption;
++use crate::pets::ImageProtocol;
++use crate::transcript_image::PreviewKind;
++use crate::transcript_image::TranscriptImage;
++use crate::transcript_view::image_requests::Request;
++use crate::transcript_view::image_requests::TranscriptImages;
++
++/// Left of the caption and the picture: under the text of the message, after its `› `.
++const INDENT: usize = 2;
++/// Narrower than this there is no room for a useful preview.
++const MIN_WIDTH: u16 = 10;
++
++#[derive(Clone)]
++pub(in crate::transcript_view) struct Attachment {
++    request: Request,
++    url: Option<String>,
++    size: Option<(u32, u32)>,
++    image: Option<Arc<TranscriptImage>>,
++    /// First row of the picture (under its caption) as a distance from the end of the layout,
++    /// so a leading separator, which shifts every row, leaves it in place.
++    region: Option<usize>,
++}
++
++pub(in crate::transcript_view) fn attach(
++    layout: &mut TextLayout,
++    cell: &Arc<dyn HistoryCell>,
++    protocol: ImageProtocol,
++    cell_size: Option<(u32, u32)>,
++    cache: &mut TranscriptImages,
++) {
++    let attached = cell.attached_images();
++    if attached.is_empty() || layout.width < MIN_WIDTH {
++        return;
++    }
++    let columns = available_columns(layout.width);
++    let items = attached
++        .iter()
++        .map(|attached| {
++            let request = Request {
++                reply: Arc::downgrade(cell),
++                path: attached.path.as_path().into(),
++                // Load the widest useful preview once and refit it to the viewport.
++                columns: u16::MAX,
++                kind: PreviewKind::Inspected,
++                protocol,
++                cell_size,
++            };
++            Attachment {
++                image: cache.fitted(&request, columns),
++                size: cache.source_size(&request),
++                url: attached.url.clone(),
++                request,
++                region: None,
++            }
++        })
++        .collect();
++    replace(layout, items);
++}
++
++fn available_columns(width: u16) -> u16 {
++    // The indent, and a column of right margin like the message text.
++    width.saturating_sub(INDENT as u16 + 1)
++}
++
++/// Put the rows of every loaded picture into a layout that has none.
++pub(in crate::transcript_view) fn replace(layout: &mut TextLayout, mut items: Vec<Attachment>) {
++    layout.has_markdown_images |= !items.is_empty();
++    let columns = available_columns(layout.width);
++    // The body ends before the closing blank row of the message, and before the turn's control.
++    let body_end = match &layout.disclosure_control {
++        Some(control) if control.anchor == DisclosureAnchor::Turn => control.row.saturating_sub(1),
++        Some(control) => control.row,
++        None => layout.rows.len(),
++    };
++    let blank_closing = body_end > 0
++        && layout
++            .rows
++            .get(body_end - 1)
++            .is_some_and(|row| line_width(&row.line.line) == 0);
++    let at = if blank_closing {
++        body_end - 1
++    } else {
++        body_end
++    };
++    let offset = layout
++        .rows
++        .get(at)
++        .map_or(layout.text.len(), |row| row.source.start);
++    let style = crate::style::history_prompt_style();
++    let cwd = crate::miso_kitty::links::cwd();
++    let home = dirs::home_dir();
++    let mut index = at;
++    let mut regions = Vec::new();
++    for (position, item) in items.iter_mut().enumerate() {
++        item.region = None;
++        let Some(image) = &item.image else { continue };
++        if layout.width < MIN_WIDTH || !image.fits(columns, item.request.cell_size) {
++            continue;
++        }
++        let caption = Caption::new(
++            &item.request.path,
++            cwd.as_deref(),
++            home.as_deref(),
++            /*page*/ None,
++            item.size,
++            item.url.clone(),
++        );
++        let line = caption_row(&caption, layout.width, style);
++        layout
++            .rows
++            .insert(index, text_row(layout.width, offset, line));
++        index += 1;
++        regions.push((position, index));
++        for _ in 0..image.rows {
++            let blank = HyperlinkLine::new(Line::from("").style(style));
++            layout
++                .rows
++                .insert(index, text_row(layout.width, offset, blank));
++            index += 1;
++        }
++    }
++    let inserted = index - at;
++    if inserted > 0
++        && let Some(control) = &mut layout.disclosure_control
++        && control.row >= at
++    {
++        control.row += inserted;
++    }
++    let end = layout.rows.len();
++    for (position, first) in regions {
++        items[position].region = Some(end - first);
++    }
++    layout.attachments = items;
++}
++
++fn text_row(width: u16, offset: usize, line: HyperlinkLine) -> TextRow {
++    let mut row = TextLayout::presentation_row(offset, /*indent*/ 0, Line::default());
++    row.line = line;
++    row.content_width = width;
++    row
++}
++
++fn caption_row(caption: &Caption, width: u16, style: Style) -> HyperlinkLine {
++    let mut spans = vec![" ".repeat(INDENT).into()];
++    spans.extend(caption.line().spans);
++    let line = Line::from(spans).style(style);
++    let line = truncate_line_with_ellipsis_if_overflow(line, usize::from(width).saturating_sub(1));
++    let end = line_width(&line);
++    let mut row = HyperlinkLine::new(line);
++    // The whole caption after its `▣ ` mark opens the picture, as for a viewed image.
++    let start = INDENT + display_width("▣ ");
++    if let Some(url) = &caption.url
++        && start < end
++    {
++        row.hyperlinks
++            .push(TerminalHyperlink::kitty_file(start..end, url.clone()));
++    }
++    row
++}
++
++/// Rows were added after the pictures (a turn's control): they are further from the end now.
++pub(in crate::transcript_view) fn tail_changed(layout: &mut TextLayout, rows_before: usize) {
++    let delta = layout.rows.len() as isize - rows_before as isize;
++    if delta == 0 {
++        return;
++    }
++    for attachment in &mut layout.attachments {
++        if let Some(distance) = &mut attachment.region {
++            *distance = (*distance as isize + delta).max(0) as usize;
++        }
++    }
++}
++
++pub(in crate::transcript_view) fn requests(layout: &TextLayout) -> impl Iterator<Item = &Request> {
++    layout
++        .attachments
++        .iter()
++        .map(|attachment| &attachment.request)
++}
++
++pub(in crate::transcript_view) fn regions(
++    layout: &TextLayout,
++) -> impl Iterator<Item = (usize, u16, &Arc<TranscriptImage>)> {
++    layout.attachments.iter().filter_map(|attachment| {
++        let row = layout.rows.len().checked_sub(attachment.region?)?;
++        Some((row, INDENT as u16, attachment.image.as_ref()?))
++    })
++}
++
++pub(in crate::transcript_view) fn retained_bytes(layout: &TextLayout) -> usize {
++    layout
++        .attachments
++        .iter()
++        .filter_map(|attachment| attachment.image.as_ref())
++        .map(|image| image.pixels.len())
++        .sum()
++}
+diff --git a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_12.snap b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_12.snap
+new file mode 100644
+index 0000000..80381bf
+--- /dev/null
++++ b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_12.snap
+@@ -0,0 +1,8 @@
++---
++source: tui/src/transcript_view/layout_tests.rs
++expression: scene.shown()
++---
++
++  [Image
++  #1]
++  ▣ wide.p…
+diff --git a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_24.snap b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_24.snap
+new file mode 100644
+index 0000000..16b3d2d
+--- /dev/null
++++ b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_24.snap
+@@ -0,0 +1,7 @@
++---
++source: tui/src/transcript_view/layout_tests.rs
++expression: scene.shown()
++---
++
++  [Image #1]
++  ▣ wide.png  /tmp/.tm…
+diff --git a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_60.snap b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_60.snap
+new file mode 100644
+index 0000000..aacab62
+--- /dev/null
++++ b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_60.snap
+@@ -0,0 +1,7 @@
++---
++source: tui/src/transcript_view/layout_tests.rs
++expression: scene.shown(dir.path())
++---
++
++  [Image #1]
++  ▣ wide.png  /pics/wide.png · 800×200
+diff --git a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_preview.snap b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_preview.snap
+new file mode 100644
+index 0000000..2955505
+--- /dev/null
++++ b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_preview.snap
+@@ -0,0 +1,9 @@
++---
++source: tui/src/transcript_view/layout_tests.rs
++expression: scene.shown(dir.path())
++---
++
++  [Image #1]
++
++› [Image #1] what do you read?
++  ▣ shot.png  /pics/shot.png · 640×480
+diff --git a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_images_in_order.snap b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_images_in_order.snap
+new file mode 100644
+index 0000000..6b17b89
+--- /dev/null
++++ b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_images_in_order.snap
+@@ -0,0 +1,18 @@
++---
++source: tui/src/transcript_view/layout_tests.rs
++expression: shown
++---
++
++  [Image #1]
++  [Image #2]
++  [Image #3]
++
++› [Image #1] [Image #2] [Image #3] compare
++  ▣ first.png  /pics/first.png · 200×200
++
++
++
++
++
++
++  ▣ second.png  /pics/second.png · 400×100
+diff --git a/codex-rs/tui/src/transcript_view/text.rs b/codex-rs/tui/src/transcript_view/text.rs
+index a88ce92..b415155 100644
+--- a/codex-rs/tui/src/transcript_view/text.rs
++++ b/codex-rs/tui/src/transcript_view/text.rs
+@@ -14,6 +14,8 @@ use std::sync::Arc;
+ pub(super) mod blocks;
+ #[path = "text_images.rs"]
+ pub(super) mod images;
++#[path = "miso_attachments.rs"]
++pub(super) mod attachments;
+ #[path = "text_logical.rs"]
+ mod logical;
+ 
+@@ -60,6 +62,8 @@ pub(crate) struct TextLayout {
+     pub(super) image_left_aligned: bool,
+     pub(super) has_markdown_images: bool,
+     inline_images: Vec<images::InlineImage>,
++    /// Miso: pictures previewed under a user message, in rows of their own.
++    attachments: Vec<attachments::Attachment>,
+     // Embedded images occupy presentation rows. Their distance from the end
+     // stays fixed when a leading separator or disclosure is inserted.
+     pub(crate) embedded_images: Vec<(usize, u16, Arc<crate::transcript_image::TranscriptImage>)>,
+@@ -261,6 +265,7 @@ impl TextLayout {
+             .unwrap_or_else(|| Self::from_logical(self.logical.clone(), width));
+         layout.has_markdown_images = self.has_markdown_images;
+         images::place(&mut layout, images);
++        attachments::replace(&mut layout, self.attachments.clone());
+         layout.first_command.clone_from(&self.first_command);
+         if let Some(control) = &self.disclosure_control {
+             layout = layout.with_control(control.label.clone(), control.anchor);
+@@ -321,6 +326,7 @@ impl TextLayout {
+         if label.is_empty() {
+             return self;
+         }
++        let rows_before = self.rows.len();
+         if let Some(control) = self.disclosure_control.take() {
+             self.rows.remove(control.row);
+             if control.anchor == DisclosureAnchor::Turn {
+@@ -369,6 +375,7 @@ impl TextLayout {
+             label,
+             row: control_row,
+         });
++        attachments::tail_changed(&mut self, rows_before);
+         self
+     }
+ 
+@@ -420,21 +427,23 @@ impl TextLayout {
+         indent: usize,
+         line: Line<'static>,
+     ) {
+-        self.rows.insert(
+-            index,
+-            TextRow {
+-                markdown_reply: None,
+-                visual: None,
+-                line: HyperlinkLine::from(line),
+-                source: offset..offset,
+-                line_end: None,
+-                content_width: self.width,
+-                first_column: indent,
+-                prefix_columns: indent,
+-                marker_only: false,
+-                tabs: tabs::TabStops::default(),
+-            },
+-        );
++        let row = Self::presentation_row(offset, indent, line);
++        self.rows.insert(index, TextRow { content_width: self.width, ..row });
++    }
++
++    fn presentation_row(offset: usize, indent: usize, line: Line<'static>) -> TextRow {
++        TextRow {
++            markdown_reply: None,
++            visual: None,
++            line: HyperlinkLine::from(line),
++            source: offset..offset,
++            line_end: None,
++            content_width: 0,
++            first_column: indent,
++            prefix_columns: indent,
++            marker_only: false,
++            tabs: tabs::TabStops::default(),
++        }
+     }
+ 
+     /// Source text between adjacent retained fragments; distinct logical lines have a hard break.
+@@ -1271,6 +1280,7 @@ impl TextLayout {
+             image_left_aligned: false,
+             has_markdown_images: false,
+             inline_images: Vec::new(),
++            attachments: Vec::new(),
+             embedded_images: Vec::new(),
+             dot_source: None,
+             dot_frame: None,
+diff --git a/codex-rs/tui/src/transcript_view/text_images.rs b/codex-rs/tui/src/transcript_view/text_images.rs
+index fd6a2d8..0acd421 100644
+--- a/codex-rs/tui/src/transcript_view/text_images.rs
++++ b/codex-rs/tui/src/transcript_view/text_images.rs
+@@ -91,6 +91,7 @@ pub(in crate::transcript_view) fn visible_requests(
+         .take_while(move |image| image.label.start <= end)
+         .map(|image| &image.request)
+         .chain(layout.tool_image.as_deref())
++        .chain(super::attachments::requests(layout))
+ }
+ 
+ pub(in crate::transcript_view) fn regions(
+@@ -122,6 +123,7 @@ pub(in crate::transcript_view) fn regions(
+                 }),
+         )
+         .chain(trailing)
++        .chain(super::attachments::regions(layout))
+ }
+ 
+ /// Dragging past a preview's first row includes its label, even for a one-row image.
+-- 
+2.56.1
+
+
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 13:14:17 +0100
+Subject: [PATCH] feat(tui): show attached images twice as large as viewed ones
+
+---
+ codex-rs/tui/src/transcript_image.rs                     | 9 +++++++--
+ codex-rs/tui/src/transcript_view/layout_tests.rs         | 2 +-
+ codex-rs/tui/src/transcript_view/miso_attachments.rs     | 4 ++--
+ ...layout__tests__user_images__user_images_in_order.snap | 6 ++++++
+ 4 files changed, 16 insertions(+), 5 deletions(-)
+
+diff --git a/codex-rs/tui/src/transcript_image.rs b/codex-rs/tui/src/transcript_image.rs
+index 63a2546..4fa6c74 100644
+--- a/codex-rs/tui/src/transcript_image.rs
++++ b/codex-rs/tui/src/transcript_image.rs
+@@ -73,6 +73,8 @@ pub(crate) enum PreviewKind {
+     Inspected,
+     Generated,
+     Inline,
++    /// Miso: a picture the user attached, larger than a viewed one so a screenshot is readable.
++    Attached,
+ }
+ 
+ impl TranscriptImage {
+@@ -121,7 +123,9 @@ impl PreparedImage {
+             ImageProtocol::Sixel => cell_size?,
+             ImageProtocol::Kitty | ImageProtocol::KittyLocalFile => match kind {
+                 PreviewKind::Inspected => (8, 16),
+-                PreviewKind::Generated | PreviewKind::Inline => cell_size.unwrap_or((8, 16)),
++                PreviewKind::Generated | PreviewKind::Inline | PreviewKind::Attached => {
++                    cell_size.unwrap_or((8, 16))
++                }
+             },
+         };
+         let (width, height) = preview.size;
+@@ -141,10 +145,11 @@ impl PreparedImage {
+                 let width = (PIXELS / height).min(BAND_COLUMNS / height.div_ceil(6));
+                 (columns.min(48), width, height)
+             }
+-            (ImageProtocol::Sixel, PreviewKind::Inspected) => {
++            (ImageProtocol::Sixel, PreviewKind::Inspected | PreviewKind::Attached) => {
+                 (columns.min(48), 160, 80.min(6 * cell_height))
+             }
+             (_, PreviewKind::Inspected) => (columns.min(48), 384, 6 * cell_height),
++            (_, PreviewKind::Attached) => (columns.min(80), u32::MAX, 12 * cell_height),
+             (_, PreviewKind::Generated | PreviewKind::Inline) => {
+                 let ratio = f64::from(width) / f64::from(height);
+                 let max_width = if ratio >= 2.0 {
+diff --git a/codex-rs/tui/src/transcript_view/layout_tests.rs b/codex-rs/tui/src/transcript_view/layout_tests.rs
+index 9158cd9..98756a9 100644
+--- a/codex-rs/tui/src/transcript_view/layout_tests.rs
++++ b/codex-rs/tui/src/transcript_view/layout_tests.rs
+@@ -946,7 +946,7 @@ mod user_images {
+         assert_eq!(layout.text(), baseline.text());
+         let placement = scene.view.image_placements().remove(0);
+         // One caption row, then the preview, which stays small.
+-        assert!(placement.area.height <= 6, "{:?}", placement.area);
++        assert!(placement.area.height <= 12, "{:?}", placement.area);
+         assert_eq!(placement.area.x, 2);
+         assert_eq!(layout.row_count(), baseline.row_count() + 1 + usize::from(placement.area.height));
+         let background = |y: u16| scene.buf[(59, y)].style().bg;
+diff --git a/codex-rs/tui/src/transcript_view/miso_attachments.rs b/codex-rs/tui/src/transcript_view/miso_attachments.rs
+index 2f38ba8..026dc45 100644
+--- a/codex-rs/tui/src/transcript_view/miso_attachments.rs
++++ b/codex-rs/tui/src/transcript_view/miso_attachments.rs
+@@ -1,7 +1,7 @@
+ //! Miso: the pictures of a user message, previewed in the transcript under its text.
+ //!
+ //! The cell lists its local pictures (`HistoryCell::attached_images`). Each one is loaded off the
+-//! draw thread by the same requests as a viewed image, at the same size. Once its pixels are
++//! draw thread by the same requests as a viewed image, in a larger size. Once its pixels are
+ //! there the layout gets a caption row and the rows the picture covers, inside the message's
+ //! background block and before its closing blank row. The rows are presentation only: they have
+ //! no source text, so selecting and copying the message gains nothing. A picture that cannot
+@@ -52,7 +52,7 @@ pub(in crate::transcript_view) fn attach(
+                 path: attached.path.as_path().into(),
+                 // Load the widest useful preview once and refit it to the viewport.
+                 columns: u16::MAX,
+-                kind: PreviewKind::Inspected,
++                kind: PreviewKind::Attached,
+                 protocol,
+                 cell_size,
+             };
+diff --git a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_images_in_order.snap b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_images_in_order.snap
+index 6b17b89..da3f490 100644
+--- a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_images_in_order.snap
++++ b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_images_in_order.snap
+@@ -15,4 +15,10 @@ expression: shown
+ 
+ 
+ 
++
++
++
++
++
++
+   ▣ second.png  /pics/second.png · 400×100
 -- 
 2.56.1
 
