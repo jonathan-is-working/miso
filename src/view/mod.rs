@@ -6,7 +6,7 @@ mod csv;
 mod kind;
 mod kitty;
 mod md;
-mod pdf;
+pub mod pdf;
 
 use crate::sessions;
 use clap::Args;

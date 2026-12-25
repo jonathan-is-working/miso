@@ -73,6 +73,9 @@ enum Open {
     Image { item: Value },
 }
 
+/// Pages of a PDF shown in the transcript for one read.
+const PDF_PAGES: u32 = 3;
+
 pub struct Translator {
     pub thread_id: String,
     pub turn_id: String,
@@ -85,6 +88,10 @@ pub struct Translator {
     tools: HashMap<String, Open>,
     /// The files a tool call writes as they were when the turn first named them (None: absent).
     before: HashMap<String, Option<String>>,
+    /// The PDFs being read, by tool call: the file and the pages asked for.
+    pdfs: HashMap<String, (PathBuf, u32, Option<u32>)>,
+    /// Where the previewed pages of those PDFs are rendered.
+    pages_dir: PathBuf,
     total: [u64; 2],
     last: [u64; 2],
     /// `last` is a measured context (see `Event::Context`), not the totals of the turn.
@@ -150,6 +157,8 @@ impl Translator {
             msg: None,
             tools: HashMap::new(),
             before: HashMap::new(),
+            pdfs: HashMap::new(),
+            pages_dir: crate::sessions::default_dir().join("serve/pdf-pages"),
             total: [0, 0],
             last: [0, 0],
             context_known: false,
@@ -385,6 +394,9 @@ impl Translator {
                     self.spawn_end(&id, ok, &output);
                 }
                 out.extend(self.tool_end(&id, ok, &output));
+                if ok {
+                    out.extend(self.pdf_views(&id));
+                }
                 out
             }
             Event::SubagentStart { id, name, task } => {
@@ -521,6 +533,9 @@ impl Translator {
             self.tools.insert(id.to_string(), Open::Image { item: item.clone() });
             return vec![note("item/started", self.with_ids(json!({"item": item})))];
         }
+        if let Some(pdf) = self.pdf_of(title, input) {
+            self.pdfs.insert(id.to_string(), pdf);
+        }
         if paths.is_empty() {
             let (command, actions) = command_of(title, input);
             self.differ.watch(&watch_dirs(&self.cwd, &command, input));
@@ -543,6 +558,37 @@ impl Translator {
 
     /// The absolute path of an existing image a read/view tool call opens (the client previews it).
     fn image_of(&self, title: &str, input: &Value) -> Option<String> {
+        self.read_file(title, input, &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
+    }
+
+    /// The existing PDF a read tool call opens, with the pages it asks for (`"3"`, `"2-5"`; all of them when absent).
+    fn pdf_of(&self, title: &str, input: &Value) -> Option<(PathBuf, u32, Option<u32>)> {
+        let path = self.read_file(title, input, &["pdf"])?;
+        let pages = input["pages"].as_str().unwrap_or("");
+        let (first, last) = pages.split_once('-').unwrap_or((pages, pages));
+        let page = |s: &str| s.trim().parse::<u32>().ok();
+        Some((path.into(), page(first).unwrap_or(1), page(last)))
+    }
+
+    /// The pages of a PDF that was read, as image views after its read. A PDF that cannot be rendered adds nothing.
+    fn pdf_views(&mut self, id: &str) -> Vec<Value> {
+        let Some((pdf, first, last)) = self.pdfs.remove(id) else { return vec![] };
+        let tools = crate::view::pdf::Tools::default();
+        let pages = crate::view::pdf::preview_pages(&tools, &pdf, &self.pages_dir, first, last, PDF_PAGES).unwrap_or_default();
+        let mut out = vec![];
+        for png in pages {
+            self.seq += 1;
+            let id = format!("exec-pdf-{}-{}", &self.turn_id[..self.turn_id.len().min(8)], self.seq);
+            let item = json!({"type": "imageView", "id": id, "path": png.display().to_string()});
+            self.done.push(item.clone());
+            out.push(note("item/started", self.with_ids(json!({"item": item}))));
+            out.push(note("item/completed", self.with_ids(json!({"item": item}))));
+        }
+        out
+    }
+
+    /// The absolute path of the existing file a read/view tool call opens, when it has one of these extensions.
+    fn read_file(&self, title: &str, input: &Value, extensions: &[&str]) -> Option<String> {
         let (name, rest) = title.split_once(' ').unwrap_or((title, ""));
         if !matches!(name, "Read" | "read_file" | "view_file" | "view_image" | "view_image_file") {
             return None;
@@ -550,7 +596,7 @@ impl Translator {
         let raw = input["file_path"].as_str().or_else(|| input["path"].as_str()).or_else(|| input["AbsolutePath"].as_str()).unwrap_or(rest);
         let raw = raw.trim();
         let ext = Path::new(raw).extension()?.to_string_lossy().to_lowercase();
-        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp") {
+        if !extensions.contains(&ext.as_str()) {
             return None;
         }
         let abs = self.abs(raw);
@@ -1139,6 +1185,47 @@ mod tests {
         assert_eq!(s[0]["params"]["item"]["type"], "commandExecution");
         let s = t.event(Event::ToolCall { id: "m".into(), title: "Read gone.png".into(), input: json!({"file_path": "gone.png"}) });
         assert_eq!(s[0]["params"]["item"]["type"], "commandExecution");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reading_a_pdf_shows_the_pages_it_asked_for() {
+        if std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("miso-pdf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let kids: String = (0..5).map(|i| format!("{} 0 R ", i + 3)).collect();
+        let mut pdf = format!("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 5/Kids[{kids}]>>endobj\n");
+        for i in 0..5 {
+            pdf += &format!("{} 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 140]>>endobj\n", i + 3);
+        }
+        pdf += "trailer<</Root 1 0 R>>\n%%EOF";
+        std::fs::write(dir.join("notes.pdf"), pdf).unwrap();
+        let mut t = Translator::new("th", "tu", &dir, Box::new(NoDiff));
+        t.pages_dir = dir.join("pages");
+        let mut read = |pages: Value, ok: bool| {
+            let input = json!({"file_path": dir.join("notes.pdf"), "pages": pages});
+            let s = t.event(Event::ToolCall { id: "p".into(), title: "Read notes.pdf".into(), input });
+            assert_eq!(s[0]["params"]["item"]["type"], "commandExecution");
+            let e = t.event(Event::ToolResult { id: "p".into(), ok, output: String::new() });
+            e.iter()
+                .filter(|n| n["method"] == "item/completed" && n["params"]["item"]["type"] == "imageView")
+                .map(|n| PathBuf::from(n["params"]["item"]["path"].as_str().unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let names = |v: &[PathBuf]| v.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        // the whole document: its first pages
+        let all = read(Value::Null, true);
+        assert_eq!(names(&all), ["notes.pdf-page-1.png", "notes.pdf-page-2.png", "notes.pdf-page-3.png"]);
+        assert!(all.iter().all(|p| p.is_file()));
+        let source = std::fs::read_to_string(format!("{}.source", all[1].display())).unwrap();
+        assert!(source.starts_with("2\n/") && source.ends_with("notes.pdf"), "{source}");
+        assert_eq!(names(&read(json!("4-5"), true)), ["notes.pdf-page-4.png", "notes.pdf-page-5.png"]);
+        assert_eq!(names(&read(json!("2"), true)), ["notes.pdf-page-2.png"]);
+        // past the end, or a read that failed: nothing
+        assert!(read(json!("9"), true).is_empty());
+        assert!(read(json!("1"), false).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

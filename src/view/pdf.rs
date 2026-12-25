@@ -146,6 +146,30 @@ pub fn export_pages(
         .collect()
 }
 
+/// The first pages of `first..=last` (at most `max`) of a PDF an agent read, for the transcript.
+/// Each PNG is named after the document and has a `<png>.source` beside it (the page, then the
+/// path of the PDF), so that its caption can point at the document.
+pub fn preview_pages(tools: &Tools, pdf: &Path, dir: &Path, first: u32, last: Option<u32>, max: u32) -> Result<Vec<PathBuf>, String> {
+    let total = page_count(tools, pdf)?;
+    let first = first.max(1);
+    let last = last.unwrap_or(total).min(total).min(first.saturating_add(max.saturating_sub(1)));
+    if first > last {
+        return Err(format!("no page {first} in {} ({total} pages)", pdf.display()));
+    }
+    let abs = std::fs::canonicalize(pdf).map_err(|e| format!("{}: {e}", pdf.display()))?;
+    let dir = dir.join(cache_key(pdf)?);
+    let name = abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.pdf".into());
+    (first..=last)
+        .map(|p| {
+            let out = dir.join(format!("{name}-page-{p}.png"));
+            render_page(tools, &abs, p, Scale::Dpi(110), &out)?;
+            let source = dir.join(format!("{name}-page-{p}.png.source"));
+            std::fs::write(&source, format!("{p}\n{}", abs.display())).map_err(|e| format!("{}: {e}", source.display()))?;
+            Ok(out)
+        })
+        .collect()
+}
+
 /// Convert any picture `magick` reads to a PNG (first frame) in `dir`; returns the PNG path.
 pub fn convert_image(tools: &Tools, src: &Path, dir: &Path) -> Result<PathBuf, String> {
     let key = cache_key(src)?;

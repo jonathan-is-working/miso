@@ -479,6 +479,10 @@ pub fn parse(v: &Value) -> Vec<Event> {
                     title: format!("Shell {}", short(&super::codex::unwrap_shell(it["command"].as_str().unwrap_or("")), 140)),
                     input: Value::Null,
                 });
+            } else if it["type"] == "imageView" {
+                // the picture is previewed by the client; `codex exec` does not tell its path
+                let path = it["path"].as_str().unwrap_or("");
+                ev.push(Event::ToolCall { id, title: format!("view_image {path}"), input: json!({"path": path}) });
             } else if it["type"] == "mcpToolCall" {
                 ev.push(Event::Tool(format!("MCP {}.{}", it["server"].as_str().unwrap_or("?"), it["tool"].as_str().unwrap_or("?"))));
             } else if it["type"] == "webSearch" {
@@ -495,6 +499,7 @@ pub fn parse(v: &Value) -> Vec<Event> {
                 let text: Vec<&str> = it["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
                 ev.push(Event::UserText { text: text.join("\n"), id: it["clientId"].as_str().map(String::from) });
             }
+            Some("imageView") => ev.push(Event::ToolResult { id, ok: true, output: String::new() }),
             Some("commandExecution") => {
                 let code = it["exitCode"].as_i64();
                 let ok = it["status"] == "completed" && code.is_none_or(|c| c == 0);
