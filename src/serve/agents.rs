@@ -4,6 +4,7 @@
 //! side channel as the routed model, so the stock protocol needs no new method.
 
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// `fromModel` of the notification that carries the agent list.
@@ -34,6 +35,8 @@ struct Row {
 #[derive(Default)]
 pub struct Agents {
     rows: Vec<Row>,
+    /// The child thread of an agent, by row id. Kept apart: the row may come after the tool call.
+    threads: HashMap<String, String>,
     last_sent: Option<Instant>,
     /// A progress update was held back by the throttle.
     dirty: bool,
@@ -68,6 +71,12 @@ impl Agents {
             ended: None,
         });
         self.due(true).then(|| self.snapshot())
+    }
+
+    /// The agent `id` can be opened as `thread`.
+    pub fn link(&mut self, id: &str, thread: &str) -> Option<Value> {
+        self.threads.insert(id.into(), thread.into());
+        (self.rows.iter().any(|r| r.id == id) && self.due(true)).then(|| self.snapshot())
     }
 
     pub fn progress(&mut self, id: &str, activity: Option<&str>, add: u64, total: Option<u64>) -> Option<Value> {
@@ -110,6 +119,7 @@ impl Agents {
             return None;
         }
         self.rows.clear();
+        self.threads.clear();
         self.last_sent = None;
         Some(self.snapshot())
     }
@@ -125,6 +135,7 @@ impl Agents {
                     "id": r.id, "name": r.name, "task": r.task, "activity": r.activity, "tokens": r.tokens,
                     "state": match r.state { State::Running => "running", State::Done => "done", State::Failed => "failed" },
                     "elapsedMs": to.duration_since(r.started).as_millis() as u64,
+                    "thread": self.threads.get(&r.id),
                 })
             })
             .collect();
@@ -147,6 +158,15 @@ mod tests {
         assert_eq!(s["agents"][0]["state"], "done");
         assert_eq!(s["agents"][0]["activity"], "Bash ls");
         assert_eq!(s["agents"][0]["tokens"], 10);
+    }
+
+    #[test]
+    fn a_row_names_its_child_thread_whichever_comes_first() {
+        let mut a = Agents::default();
+        assert_eq!(a.start("1", "w", "t").unwrap()["agents"][0]["thread"], Value::Null);
+        assert_eq!(a.link("1", "child-1").unwrap()["agents"][0]["thread"], "child-1");
+        assert!(a.link("2", "child-2").is_none(), "no row yet");
+        assert_eq!(a.start("2", "w", "t").unwrap()["agents"][1]["thread"], "child-2");
     }
 
     #[test]

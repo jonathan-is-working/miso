@@ -15,6 +15,7 @@ use crate::sessions::{self, DecisionRecord, RunRecord, Status, Store, Usage};
 use crate::snapshot;
 use serde_json::Value;
 use std::path::Path;
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 /// Where notifications go (the connection of the client).
@@ -272,6 +273,8 @@ struct ServeRunner<'a> {
     run: &'a Arc<exec::Running>,
     tr: &'a Mutex<Translator>,
     send: &'a Out<'a>,
+    /// The connection itself: what follows a subagent outlives the call that reports it.
+    tx: &'a Sender<Value>,
     rec: RecordCtx<'a>,
     draft_start: &'a str,
     draft_end: &'a str,
@@ -365,17 +368,18 @@ impl Runner for ServeRunner<'_> {
             seen_text |= matches!(ev, Event::Text(_) | Event::TextDelta(_));
             match ev {
                 Event::Result { final_text: Some(t), .. } if !seen_text => (self.send)(lock(self.tr).event(Event::Text(t.clone()))),
-                Event::Session(_) | Event::RateLimits(_) => {}
-                ev => {
-                    (self.send)(lock(self.tr).event(ev.clone()));
-                    keep_children(self.sh, self.tr);
-                }
+                Event::RateLimits(_) => {}
+                // the session of this pass is where its subagents' transcripts are; the thread's own is set below
+                ev => forward(self.sh, self.tr, self.run, self.tx, self.send, ev.clone()),
             }
             if let Event::RateLimits(w) = ev {
                 lock(&self.sh.usage).events.insert(spec.profile.agent as usize, w.clone());
             }
         });
         rec.finish(out.status == Status::Finished);
+        // (the translator is let go first: closing waits for a `thread/read`, which may want it)
+        let turn = lock(self.tr).turn_id.clone();
+        self.sh.children.end_turn(&turn, turn_status(out.status));
         (self.send)(lock(self.tr).event(Event::SubagentEnd { id: agent_id, ok: out.status == Status::Finished }));
         if !spec.read_only {
             (self.send)(lock(self.tr).flush());
@@ -538,13 +542,37 @@ impl Drop for RepoGuard<'_> {
     }
 }
 
-/// The subagents the translator just announced are kept on disk, so that their threads can be read.
-fn keep_children(sh: &Shared, tr: &Mutex<Translator>) {
-    let children = lock(tr).take_children();
-    for c in children {
-        if let Err(e) = super::subagent::save(&sh.state_dir, &c) {
+/// Sends what the translator makes of `ev`, and follows the subagents it starts or ends.
+fn forward(sh: &Arc<Shared>, tr: &Mutex<Translator>, run: &exec::Running, tx: &Sender<Value>, send: &Out<'_>, ev: Event) {
+    let (notes, started, ended, turn) = {
+        let mut t = lock(tr);
+        let notes = t.event(ev);
+        (notes, t.take_children(), t.take_ended_children(), t.turn_id.clone())
+    };
+    // kept on disk before the client hears of them, so that their threads can be read
+    for c in &started {
+        if let Err(e) = super::subagent::save(&sh.state_dir, c) {
             debug_log(sh, &format!("cannot keep subagent {}: {e}", c.id));
         }
+    }
+    if started.is_empty() {
+        send(notes);
+    } else {
+        // a `thread/read` must not come between the announcement and the running state
+        let _order = sh.children.order();
+        send(notes);
+        for c in &started {
+            super::follow::start(sh, tx, &turn, c);
+        }
+    }
+    for (id, ok) in ended {
+        let stopped = run.interrupt.load(std::sync::atomic::Ordering::SeqCst);
+        let status = match (ok, stopped) {
+            (true, _) => "completed",
+            (false, true) => "interrupted",
+            (false, false) => "failed",
+        };
+        sh.children.end(&id, status);
     }
 }
 
@@ -577,6 +605,7 @@ pub fn run_turn(
     cwd: &Path,
     run: &Arc<exec::Running>,
     send: &Out<'_>,
+    tx: &Sender<Value>,
 ) {
     let say = |text: &str| send(lock(tr).say(text, "commentary"));
     let finish = |status: &str, err: Option<&str>| send(lock(tr).finish(status, err));
@@ -676,13 +705,13 @@ pub fn run_turn(
             Event::RateLimits(w) => {
                 lock(&sh.usage).events.insert(kind as usize, w.clone());
             }
-            ev => {
-                send(lock(tr).event(ev.clone()));
-                keep_children(sh, tr);
-            }
+            ev => forward(sh, tr, run, tx, send, ev.clone()),
         }
     });
     rec.finish(main.status == Status::Finished);
+    // the CLI is gone: what it spawned is over too
+    let turn = lock(tr).turn_id.clone();
+    sh.children.end_turn(&turn, turn_status(main.status));
     // what the user says from here on waits for the next turn: a reviewer is never influenced by it
     if fusion_tier.is_some() {
         run.set_review(true);
@@ -721,6 +750,7 @@ pub fn run_turn(
                     cwd,
                     run,
                     send,
+                    tx,
                     &decision,
                     t,
                     start,
@@ -755,6 +785,7 @@ fn review(
     cwd: &Path,
     run: &Arc<exec::Running>,
     send: &Out<'_>,
+    tx: &Sender<Value>,
     decision: &Decision,
     tier: Tier,
     start: &str,
@@ -814,6 +845,7 @@ fn review(
         run,
         tr,
         send,
+        tx,
         rec: RecordCtx { project, tier, pattern: plan.pattern, chain_id: &chain_id, kind: &kind },
         draft_start: start,
         draft_end: &end,

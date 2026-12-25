@@ -15,6 +15,7 @@ All notable changes to Miso are listed here. The format follows
 
 ### Added
 
+- **Open a Claude subagent as a chat (Miso TUI).** A click on a Claude subagent opens it as a read-only chat that updates live, `Esc` goes back to the main chat; for Codex, Antigravity and the review passes the click opens the live log as before.
 - **Pictures as cards, larger on a click (Miso TUI, kitty).** An image pasted in the draft is a framed card above the prompt, at the right; the images of a sent message, and the ones an agent reads one after the other, are framed cards side by side. A click on a picture of the transcript enlarges it in place, another one or `Esc` reduces it, and `←` `→` go to the other pictures.
 - **PDF pages and the pictures Codex opens show in the transcript.** When an agent reads a PDF, up to three of the pages it asked for are drawn, with the name of the file and the page. The images Codex looks at through its app-server are drawn like those of Claude Code.
 - **Diffs and commands start folded.** A diff opened by itself; it now opens on a click, like a command. The *detailed* level of `Ctrl+O` lasts for the session and is no longer the starting level of the next one.

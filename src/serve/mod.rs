@@ -9,6 +9,7 @@
 pub mod agents;
 pub mod codex_watch;
 pub mod exec;
+mod follow;
 pub mod handoff;
 pub mod history;
 pub mod live;
@@ -146,6 +147,8 @@ pub struct Shared {
     cwd: PathBuf,
     state_dir: PathBuf,
     threads: Mutex<HashMap<String, Thread>>,
+    /// The subagents running now.
+    children: follow::Children,
     /// `config/batchWrite` edits, kept in memory only (never written to a Codex config).
     trusted: Mutex<Vec<String>>,
     seq: AtomicU64,
@@ -179,6 +182,7 @@ impl Server {
             cwd,
             state_dir,
             threads: Mutex::new(HashMap::new()),
+            children: Default::default(),
             trusted: Mutex::new(vec![]),
             seq: AtomicU64::new(1),
             stop: AtomicBool::new(false),
@@ -405,6 +409,8 @@ fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, steers: &Sender<(Value, 
         let _ = steers.send((id, v["params"].clone()));
         return;
     }
+    // a reply that describes running subagents is queued before their next notification
+    let _order = matches!(method, "thread/read" | "thread/resume" | "thread/list").then(|| sh.children.order());
     let reply = rpc_reply(&id, dispatch(sh, tx, method, &v["params"]));
     let _ = tx.send(reply);
 }
@@ -690,13 +696,7 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
             let id = thread_id()?;
             // a subagent: its turns come from Claude's transcript, read-only
             if let Some(c) = subagent::load(&sh.state_dir, &id) {
-                let turns = if method == "thread/resume" || p["includeTurns"] == true {
-                    let path = subagent::transcript(&c);
-                    subagent::turns(&c, path.as_deref())
-                } else {
-                    vec![]
-                };
-                let thread = subagent::thread_value(&c, turns);
+                let thread = sh.children.thread(&c, method == "thread/resume" || p["includeTurns"] == true);
                 return Ok(if method == "thread/read" {
                     json!({"thread": thread, "readState": null})
                 } else {
@@ -845,7 +845,7 @@ fn thread_list(sh: &Shared, p: &Value) -> Value {
     if kinds.iter().any(|k| sub(k)) || ancestor.is_some() {
         let mut data: Vec<Value> = vec![];
         if p["archived"] != true {
-            data = subagent::children(&sh.state_dir, ancestor).iter().map(|c| subagent::thread_value(c, vec![])).collect();
+            data = subagent::children(&sh.state_dir, ancestor).iter().map(|c| sh.children.thread(c, false)).collect();
         }
         return json!({"data": data, "readStates": {}, "nextCursor": null, "backwardsCursor": null});
     }
@@ -1162,7 +1162,7 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
                 send(lock(&tr).finish("failed", Some(&format!("no image could be attached ({n}): {why}"))));
             } else {
                 let asked = if request.trim().is_empty() { "Look at the attached image(s).".to_string() } else { request.clone() };
-                turn::run_turn(&sh, &id, &tr, &asked, &images, &cwd, &run, &send);
+                turn::run_turn(&sh, &id, &tr, &asked, &images, &cwd, &run, &send, &tx);
             }
             drop(copies);
             run.drop_copies();
@@ -1206,6 +1206,7 @@ mod tests {
             cwd: dir.clone(),
             state_dir: dir,
             threads: Mutex::new(HashMap::new()),
+            children: Default::default(),
             trusted: Mutex::new(vec![]),
             seq: AtomicU64::new(1),
             stop: AtomicBool::new(false),

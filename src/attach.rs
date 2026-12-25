@@ -371,6 +371,11 @@ impl Tail {
         Tail { path: path.into(), pos: 0, started: false, buf: vec![] }
     }
 
+    /// As `new`, without skipping the backlog: the first poll gives the file from its start.
+    pub fn from_start(path: &Path) -> Tail {
+        Tail { started: true, ..Tail::new(path) }
+    }
+
     pub fn poll(&mut self) -> Vec<String> {
         let Ok(mut f) = std::fs::File::open(&self.path) else { return vec![] };
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);

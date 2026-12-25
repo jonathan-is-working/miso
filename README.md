@@ -217,6 +217,8 @@ Limits: approvals are not forwarded (agents run headless with `[chat] permission
 
 ### Following an agent
 
+In the Miso TUI, a click on a Claude subagent opens it as a read-only chat that updates live, and `Esc` goes back to the main chat; for Codex, Antigravity and the review passes the click opens the live log as before.
+
 `miso attach` is a read-only live viewer of one agent of a `miso ui` / `miso serve` thread, in any terminal: a header kept on the first line (`● name · agent · model · 12s · ↓ 1.2k tokens`) over a scrolling coloured log (assistant text, `▸ Bash ls` calls, dim truncated results, errors in red), and `✓ finished (12s · 1.2k tokens)` at the end. It stays open until `q` (`--exit-on-end` leaves 3 seconds after the end; with no terminal it leaves at the end). Files are polled 4 times a second and never written.
 
 ```

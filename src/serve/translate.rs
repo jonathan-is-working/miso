@@ -16,7 +16,7 @@ use super::udiff;
 /// `fromModel` of a `model/rerouted` that is a notification for the client, not a route.
 pub const NOTIFY_MARKER: &str = "miso:notify";
 
-const OUTPUT_MAX: usize = 4000;
+pub(super) const OUTPUT_MAX: usize = 4000;
 
 /// One file touched by the turn, as the client shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -85,7 +85,8 @@ pub struct Translator {
     started_at: u64,
     /// The assistant message being streamed: (item id, text so far).
     msg: Option<(String, String)>,
-    tools: HashMap<String, Open>,
+    /// The tool calls running, each with its place in the order of the turn.
+    tools: HashMap<String, (u32, Open)>,
     /// The files a tool call writes as they were when the turn first named them (None: absent).
     before: HashMap<String, Option<String>>,
     /// The PDFs being read, by tool call: the file and the pages asked for.
@@ -112,6 +113,8 @@ pub struct Translator {
     spawns: bool,
     /// The subagents spawned and not yet handed to the caller (see [`Translator::take_children`]).
     children: Vec<Child>,
+    /// The subagents that ended and not yet handed to the caller: thread id and success.
+    ended_children: Vec<(String, bool)>,
 }
 
 fn now_secs() -> u64 {
@@ -122,7 +125,7 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn cut(s: &str, max: usize) -> String {
+pub(super) fn cut(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
     } else {
@@ -171,6 +174,7 @@ impl Translator {
             session: None,
             spawns: true,
             children: vec![],
+            ended_children: vec![],
         }
     }
 
@@ -183,6 +187,11 @@ impl Translator {
     /// The subagents spawned since the last call: the caller keeps their record on disk.
     pub fn take_children(&mut self) -> Vec<Child> {
         std::mem::take(&mut self.children)
+    }
+
+    /// The subagents that ended since the last call.
+    pub fn take_ended_children(&mut self) -> Vec<(String, bool)> {
+        std::mem::take(&mut self.ended_children)
     }
 
     fn ids(&self) -> Value {
@@ -353,6 +362,8 @@ impl Translator {
                     && (input["prompt"].is_string() || input["subagent_type"].is_string());
                 if spawns {
                     out.extend(self.spawn_start(&id, &input));
+                    let linked = self.agents.link(&id, &subagent::child_uuid(&id));
+                    out.extend(linked.map(|s| self.agents_note(s)));
                 } else {
                     out.extend(self.tool_start(&id, &title, &input, None));
                 }
@@ -519,7 +530,8 @@ impl Translator {
         let Some(item) = self.done.iter_mut().find(|i| i["id"] == item_id.as_str()) else { return };
         let Some(child) = item["receiverThreadIds"][0].as_str().map(String::from) else { return };
         let msg = Some(output).filter(|o| !o.is_empty()).map(|o| cut(o, OUTPUT_MAX));
-        item["agentsStates"] = json!({ child: {"status": if ok { "completed" } else { "errored" }, "message": msg} });
+        item["agentsStates"] = json!({ child.clone(): {"status": if ok { "completed" } else { "errored" }, "message": msg} });
+        self.ended_children.push((child, ok));
     }
 
     fn tool_start(&mut self, id: &str, title: &str, input: &Value, early: Option<Vec<Change>>) -> Vec<Value> {
@@ -530,7 +542,7 @@ impl Translator {
         let ms = now_ms();
         if let Some(path) = self.image_of(title, input) {
             let item = json!({"type": "imageView", "id": item_id, "path": path});
-            self.tools.insert(id.to_string(), Open::Image { item: item.clone() });
+            self.tools.insert(id.to_string(), (self.seq, Open::Image { item: item.clone() }));
             return vec![note("item/started", self.with_ids(json!({"item": item})))];
         }
         if let Some(pdf) = self.pdf_of(title, input) {
@@ -544,14 +556,14 @@ impl Translator {
                 "processId": null, "source": "agent", "status": "inProgress", "commandActions": actions,
                 "aggregatedOutput": null, "exitCode": null, "durationMs": null, "startedAtMs": ms,
             });
-            self.tools.insert(id.to_string(), Open::Command { item: item.clone() });
+            self.tools.insert(id.to_string(), (self.seq, Open::Command { item: item.clone() }));
             vec![note("item/started", self.with_ids(json!({"item": item})))]
         } else {
             let abs: Vec<String> = paths.iter().map(|p| self.abs(p)).collect();
             // the client draws the item when it starts: show what the call says it writes
             let changes = self.announced(title, input, &abs, early);
             let item = json!({"type": "fileChange", "id": item_id, "changes": changes, "status": "inProgress"});
-            self.tools.insert(id.to_string(), Open::File { item: item.clone(), paths: abs });
+            self.tools.insert(id.to_string(), (self.seq, Open::File { item: item.clone(), paths: abs }));
             vec![note("item/started", self.with_ids(json!({"item": item})))]
         }
     }
@@ -672,7 +684,7 @@ impl Translator {
     }
 
     fn tool_end(&mut self, id: &str, ok: bool, output: &str) -> Vec<Value> {
-        let Some(open) = self.tools.remove(id) else { return vec![] };
+        let Some((_, open)) = self.tools.remove(id) else { return vec![] };
         match open {
             Open::Command { mut item } => {
                 item["status"] = json!(if ok { "completed" } else { "failed" });
@@ -764,20 +776,34 @@ impl Translator {
     /// The turn with all its items, as `thread/read` and `thread/resume` hand it back later.
     pub fn history_turn(&self) -> Value {
         let (status, error) = self.ended.clone().unwrap_or_else(|| ("completed".into(), None));
+        self.full_turn(&status, error.as_deref(), self.done.iter(), true)
+    }
+
+    /// The turn while it runs: the finished items, then the tool calls still in progress.
+    pub fn live_turn(&self) -> Value {
+        let mut open: Vec<&(u32, Open)> = self.tools.values().collect();
+        open.sort_by_key(|(n, _)| *n);
+        let open = open.into_iter().map(|(_, o)| match o {
+            Open::Command { item } | Open::File { item, .. } | Open::Image { item } => item,
+        });
+        self.full_turn("inProgress", None, self.done.iter().chain(open), false)
+    }
+
+    fn full_turn<'a>(&self, status: &str, error: Option<&str>, items: impl Iterator<Item = &'a Value>, done: bool) -> Value {
         let ms = self.started_at * 1000;
-        let items: Vec<Value> = self
-            .done
-            .iter()
+        let items: Vec<Value> = items
             .map(|i| {
                 let mut i = i.clone();
                 if let Some(o) = i.as_object_mut() {
                     o.entry("startedAtMs").or_insert_with(|| json!(ms));
-                    o.entry("completedAtMs").or_insert_with(|| json!(ms));
+                    if done || o.get("status").is_none_or(|s| s != "inProgress") {
+                        o.entry("completedAtMs").or_insert_with(|| json!(ms));
+                    }
                 }
                 i
             })
             .collect();
-        let mut t = self.turn_json(&status, error.as_deref(), &items, true);
+        let mut t = self.turn_json(status, error, &items, done);
         t["itemsView"] = json!("full");
         t
     }

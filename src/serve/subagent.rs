@@ -4,11 +4,12 @@
 //! (`projects/<cwd>/<session>/subagents/agent-<id>.jsonl`) by the same translator as a live turn.
 
 use super::live::{claude_home, claude_transcript};
-use super::translate::{NoDiff, Translator};
+use super::translate::{cut, NoDiff, Translator, OUTPUT_MAX};
 use crate::adapters::claude::Claude;
 use crate::adapters::{short, Adapter};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 /// What is kept of one subagent: enough to find its transcript and to draw its thread.
@@ -122,41 +123,94 @@ fn prompt_of(v: &Value) -> Option<String> {
     }
 }
 
-/// The turns of a subagent: one per prompt of its transcript, built by the translator the live
-/// turns go through. Without a transcript (not written yet) the turn is the prompt alone.
-pub fn turns(c: &Child, transcript: Option<&Path>) -> Vec<Value> {
-    let text = transcript.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-    let mut done: Vec<Value> = vec![];
-    let mut open: Option<Translator> = None;
-    let cwd = Path::new(&c.cwd);
-    let start = |prompt: &str, done: &mut Vec<Value>, open: &mut Option<Translator>| {
-        if let Some(mut t) = open.take() {
-            t.finish("completed", None);
-            done.push(t.history_turn());
-        }
-        let mut t = Translator::new(&c.id, &format!("t{:03}-{}", done.len() + 1, c.id), cwd, Box::new(NoDiff)).standalone();
-        t.begin(None, &[json!({"type": "text", "text": prompt, "text_elements": []})]);
-        *open = Some(t);
-    };
-    let first = !text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|v| prompt_of(&v).is_some());
-    if first {
-        start(&c.prompt, &mut done, &mut open);
+/// The turns of a subagent, one per prompt, built line by line from its transcript by the
+/// translator the live turns go through: the same for a whole file and for one being written.
+pub struct Builder {
+    thread: String,
+    cwd: PathBuf,
+    prompt: String,
+    done: Vec<Value>,
+    open: Option<Translator>,
+    /// The first turn was opened from the record: the transcript's first prompt repeats it.
+    echo: bool,
+}
+
+impl Builder {
+    fn empty(c: &Child) -> Builder {
+        Builder { thread: c.id.clone(), cwd: c.cwd.clone().into(), prompt: c.prompt.clone(), done: vec![], open: None, echo: false }
     }
-    for line in text.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+
+    /// The builder of a running child, and the notifications that open its first turn: the prompt
+    /// is known before Claude writes anything.
+    pub fn new(c: &Child) -> (Builder, Vec<Value>) {
+        let mut b = Builder::empty(c);
+        b.echo = !c.prompt.is_empty();
+        let out = if b.echo { b.start(&c.prompt) } else { vec![] };
+        (b, out)
+    }
+
+    fn start(&mut self, prompt: &str) -> Vec<Value> {
+        let mut out = self.finish("completed");
+        let turn = format!("t{:03}-{}", self.done.len() + 1, self.thread);
+        let mut t = Translator::new(&self.thread, &turn, &self.cwd, Box::new(NoDiff)).standalone();
+        out.extend(t.begin(None, &[json!({"type": "text", "text": cut(prompt, OUTPUT_MAX), "text_elements": []})]));
+        self.open = Some(t);
+        out
+    }
+
+    /// The notifications one transcript line makes.
+    pub fn line(&mut self, line: &str) -> Vec<Value> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
         if let Some(p) = prompt_of(&v) {
-            start(&p, &mut done, &mut open);
-        } else if let Some(t) = open.as_mut() {
-            for ev in Claude.parse_line(line) {
-                t.event(ev);
+            return if std::mem::take(&mut self.echo) { vec![] } else { own(self.start(&p)) };
+        }
+        let events = Claude.parse_line(line);
+        if events.is_empty() {
+            return vec![];
+        }
+        self.echo = false;
+        let mut out = if self.open.is_none() { self.start(&self.prompt.clone()) } else { vec![] };
+        if let Some(t) = self.open.as_mut() {
+            for ev in events {
+                out.extend(t.event(ev));
             }
         }
+        own(out)
     }
-    if let Some(mut t) = open.take() {
-        t.finish("completed", None);
-        done.push(t.history_turn());
+
+    /// Ends the open turn: completed | failed | interrupted.
+    pub fn finish(&mut self, status: &str) -> Vec<Value> {
+        let Some(mut t) = self.open.take() else { return vec![] };
+        let out = t.finish(status, None);
+        self.done.push(t.history_turn());
+        own(out)
     }
-    done
+
+    /// The turns so far, the open one in progress.
+    pub fn turns(&self) -> Vec<Value> {
+        self.done.iter().cloned().chain(self.open.as_ref().map(Translator::live_turn)).collect()
+    }
+}
+
+/// Without what only the parent thread tells the client (the agent list, a diff nobody computed).
+fn own(mut notes: Vec<Value>) -> Vec<Value> {
+    notes.retain(|n| !matches!(n["method"].as_str(), Some("model/rerouted" | "turn/diff/updated")));
+    notes
+}
+
+/// The turns of a subagent that is over. Without a transcript the turn is the prompt alone.
+pub fn turns(c: &Child, transcript: Option<&Path>) -> Vec<Value> {
+    let mut b = Builder::empty(c);
+    if let Some(f) = transcript.and_then(|p| std::fs::File::open(p).ok()) {
+        for line in std::io::BufReader::new(f).split(b'\n').map_while(Result::ok) {
+            b.line(&String::from_utf8_lossy(&line));
+        }
+    }
+    if b.open.is_none() && b.done.is_empty() {
+        b.start(&c.prompt);
+    }
+    b.finish("completed");
+    b.turns()
 }
 
 /// The transcript Claude wrote for this subagent, when it exists yet.
@@ -180,19 +234,8 @@ mod tests {
 
     #[test]
     fn the_transcript_becomes_turns_with_the_prompt_the_tools_and_the_answer() {
-        let c = Child {
-            id: child_uuid("toolu_X"),
-            parent: "p".into(),
-            tool_use_id: "toolu_X".into(),
-            session: None,
-            cwd: "/tmp".into(),
-            description: "count".into(),
-            agent_type: "Explore".into(),
-            prompt: "Count the files".into(),
-            model: None,
-            created: 1,
-        };
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude/subagent_transcript.jsonl");
+        let c = child();
+        let path = fixture();
         let t = turns(&c, Some(&path));
         assert_eq!(t.len(), 1);
         let kinds: Vec<&str> = t[0]["items"].as_array().unwrap().iter().filter_map(|i| i["type"].as_str()).collect();
@@ -201,6 +244,65 @@ mod tests {
         // no transcript yet: the prompt alone
         let t = turns(&c, None);
         assert_eq!(t.len(), 1);
-        assert_eq!(t[0]["items"][0]["content"][0]["text"], "Count the files");
+        assert_eq!(t[0]["items"][0]["content"][0]["text"], c.prompt.as_str());
+    }
+
+    fn child() -> Child {
+        Child {
+            id: child_uuid("toolu_X"),
+            parent: "p".into(),
+            tool_use_id: "toolu_X".into(),
+            session: None,
+            cwd: "/tmp".into(),
+            description: "count".into(),
+            agent_type: "Explore".into(),
+            prompt: "Count the files in /tmp/work".into(),
+            model: None,
+            created: 1,
+        }
+    }
+
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude/subagent_transcript.jsonl")
+    }
+
+    fn ids(turns: &[Value]) -> Vec<(String, String)> {
+        turns.iter().flat_map(|t| t["items"].as_array().unwrap().iter().map(|i| (t["id"].to_string(), i["id"].to_string()))).collect()
+    }
+
+    #[test]
+    fn line_by_line_gives_the_turns_and_the_item_ids_of_a_whole_read() {
+        let c = child();
+        let text = std::fs::read_to_string(fixture()).unwrap();
+        let (mut b, mut notes) = Builder::new(&c);
+        for line in text.lines() {
+            notes.extend(b.line(line));
+        }
+        notes.extend(b.finish("completed"));
+        let whole = turns(&c, Some(&fixture()));
+        assert_eq!(ids(&b.turns()), ids(&whole));
+        // every item is announced completed once, under the id the read gives it
+        let sent: Vec<String> =
+            notes.iter().filter(|n| n["method"] == "item/completed").map(|n| n["params"]["item"]["id"].to_string()).collect();
+        assert_eq!(sent, ids(&whole).into_iter().map(|(_, i)| i).collect::<Vec<_>>());
+        assert!(notes.iter().all(|n| n["params"]["threadId"] == c.id.as_str() && n["method"] != "model/rerouted"));
+        assert_eq!(notes.last().unwrap()["method"], "turn/completed");
+    }
+
+    #[test]
+    fn a_running_snapshot_shows_the_open_tool_call_in_progress() {
+        let (mut b, opened) = Builder::new(&child());
+        assert_eq!(opened[1]["method"], "turn/started");
+        assert_eq!(b.turns()[0]["status"], "inProgress");
+        let call =
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls"}}]}}"#;
+        let started = b.line(call);
+        let t = &b.turns()[0];
+        let item = &t["items"][1];
+        assert_eq!((t["status"].as_str(), item["status"].as_str()), (Some("inProgress"), Some("inProgress")));
+        assert_eq!(item["id"], started.last().unwrap()["params"]["item"]["id"]);
+        let ended = b.finish("interrupted");
+        assert_eq!(ended.last().unwrap()["params"]["turn"]["status"], "interrupted");
+        assert_eq!(b.turns()[0]["items"][1]["status"], "failed");
     }
 }

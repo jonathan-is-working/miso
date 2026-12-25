@@ -155,7 +155,8 @@ fn until_completed(ws: &mut Ws) -> Vec<Value> {
     let mut all = vec![];
     loop {
         let m = read(ws);
-        let done = m["method"] == "turn/completed";
+        // a subagent's turns (`t001-<thread>`) end before the turn that spawned it
+        let done = m["method"] == "turn/completed" && !m["params"]["turn"]["id"].as_str().is_some_and(|id| id.starts_with('t'));
         all.push(m);
         if done {
             return all;
@@ -1878,6 +1879,14 @@ fn a_subagent_is_a_thread_the_client_can_list_and_open_even_after_a_restart() {
         .find(|n| n["params"]["item"]["receiverThreadIds"][0] == child.as_str())
         .expect("collab item");
     assert_eq!(collab["params"]["item"]["senderThreadId"], thread.as_str());
+    // the agent row names the child thread
+    assert!(agent_lists(&notes).iter().any(|l| l["agents"].as_array().unwrap().iter().any(|a| a["thread"] == child.as_str())));
+    // the child's own turn is streamed under its thread, and ends before the parent's
+    let of_child: Vec<&Value> = notes.iter().filter(|n| n["params"]["threadId"] == child.as_str()).collect();
+    let sent: Vec<&str> = of_child.iter().filter_map(|n| n["method"].as_str()).collect();
+    assert_eq!(sent[..4], ["thread/status/changed", "turn/started", "item/started", "item/completed"], "{sent:?}");
+    assert_eq!(sent[sent.len() - 2..], ["thread/status/changed", "turn/completed"], "{sent:?}");
+    assert!(of_child.iter().any(|n| n["params"]["item"]["text"] == "There are 4 files."), "{of_child:?}");
 
     let check = |ws: &mut Ws, tag: &str| {
         // /agents: the children of the open thread
