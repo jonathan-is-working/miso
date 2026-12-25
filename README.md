@@ -3,79 +3,64 @@
 # 🌱 Miso
 
 **Route every coding prompt to the right CLI agent: Claude Code, Codex, or Antigravity.**
-_A local-first Rust router and terminal UI that picks, runs, and supervises your native coding-agent subscriptions._
 
-[![CI](https://img.shields.io/github/actions/workflow/status/jonathan-is-working/miso/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI)](https://github.com/jonathan-is-working/miso/actions/workflows/ci.yml)
-[![Rust](https://img.shields.io/badge/Rust-1.88%2B-dea584?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![License](https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-blue?style=for-the-badge)](#-license)
-[![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-555?style=for-the-badge&logo=linux&logoColor=white)](#-quick-start)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=for-the-badge)](CONTRIBUTING.md)
+[![CI](https://github.com/jonathan-is-working/miso/actions/workflows/ci.yml/badge.svg)](https://github.com/jonathan-is-working/miso/actions/workflows/ci.yml)
+[![Rust 1.88+](https://img.shields.io/badge/Rust-1.88%2B-b7410e)](#install)
+[![License: MIT or Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue)](#license)
 
-<p align="center">
-  <a href="#-preview">Preview</a> •
-  <a href="#-features">Features</a> •
-  <a href="#-quick-start">Quick Start</a> •
-  <a href="#%EF%B8%8F-commands">Commands</a> •
-  <a href="#-contributing">Contributing</a> •
-  <a href="#-license">License</a>
-</p>
+Miso is a local-first router and terminal UI, written in Rust, that picks, runs and supervises your native coding-agent subscriptions.
+One conversation, three agents, and your remaining quota taken into account.
+
+![The Miso chat: a bug fix by Claude, then a second-opinion review by Codex, with slash command completion](assets/screenshots/chat.png)
 
 </div>
 
----
+## Features
 
-## 🖼️ Preview
+- **Stop choosing a model by hand.** Each prompt is routed to an agent, model and effort using your live remaining quotas, and `miso route "<prompt>"` shows why.
+- **Switch agents without starting over.** Miso keeps the active session going and hands the context to the next agent: a short task state, the files changed and the latest exchanges.
+- **Keep your working tree untouched.** `miso --worktree` runs a conversation on its own branch `miso/<id>`, which you inspect and merge with `/worktree`.
+- **Watch all your quotas in one place.** `miso dash` shows Claude, Codex and Antigravity gauges, model usage, runs and routing decisions, without Miso reading any credential.
 
-<div align="center">
+## Install
 
-![Miso unified conversation UI](assets/screenshots/chat.png)
-<sub>Unified inline chat with the Miso pixel-art companion, multi-agent routing, second-opinion <code>/review</code>, and slash completion.</sub>
-
-<br /><br />
-
-![Miso terminal dashboard](assets/screenshots/dash.png)
-<sub><code>miso dash</code> - live quota gauges across Claude, Codex, and Antigravity, model usage, runs, and routing stats.</sub>
-
-</div>
-
----
-
-## ✨ Features
-
-- **Three ways to work** - Use one unified chat (`miso`), jump into an agent's native terminal UI (`miso embed`), or run one-shot scripts (`miso run`).
-- **Automatic model routing** - Picks the right agent and model for each prompt based on your live remaining quotas.
-- **Agent picker** - A new conversation starts with a panel: Auto, or one installed agent and its model, with quota left. Your last choice is preselected, `/agent` reopens it, `chat.picker = false` turns it off.
-- **Git worktree per conversation** - `chat.worktree = "ask"` or `"always"` (or `miso --worktree`) runs a new conversation on its own branch `miso/<id>` in a worktree under the state folder, so your tree stays untouched. `/worktree` shows its diff, `/worktree merge [--commit]` merges it into the main tree (only if clean, conflicts are aborted), `/worktree remove [--force]` deletes it, `/worktree path` prints it. Nothing is deleted automatically, and `--resume` reopens the conversation in its worktree.
-- **Seamless handoffs** - Keeps your active session going and carries context over whenever you switch agents.
-- **Rich terminal chat** - Live Markdown, colored diffs, approval prompts, `/undo` snapshots, and vim keybindings.
-- **Live quota dashboard** - Track usage across Claude, Codex, and Antigravity locally without sharing credentials.
-
----
-
-## 🚀 Quick Start
-
-**Prerequisites:** Rust ≥ 1.88, Linux or macOS, and at least one logged-in CLI (`claude`, `codex`, or `agy`).
+You need Linux or macOS, [Rust](https://rustup.rs) 1.88 or later, and at least one logged-in CLI (`claude`, `codex` or `agy`).
 
 ```sh
 git clone https://github.com/jonathan-is-working/miso.git
 cd miso
 cargo install --path . --locked
-
 mkdir -p ~/.config/miso
-cp config.example.toml ~/.config/miso/config.toml   # edit models & profiles
-miso doctor                                         # verify CLIs, models, selector
-miso                                                # start unified chat in any repo
+cp config.example.toml ~/.config/miso/config.toml
 ```
 
-Configuration lookup order: `--config <file>` → `$SR_CONFIG` → `./miso.toml` → `~/.config/miso/config.toml`. See [`config.example.toml`](config.example.toml) for profiles, permissions, sticky routing, and selector setup (CLI subscription or Anthropic/OpenAI-compatible API).
+Edit the models and profiles in that file, then check the CLIs, models and selector:
+
+```sh
+miso doctor
+```
+
+`cargo uninstall miso` removes the program.
+
+## Start a conversation
+
+In any repository:
+
+```sh
+miso
+```
+
+There are three ways to work: this unified chat, an agent's own terminal UI (`miso embed`), or one-shot scripts (`miso run`). A new conversation starts with a panel: Auto, or one installed agent and its model, with the quota left. Your last choice is preselected, `/agent` reopens it and `chat.picker = false` turns it off. The chat renders Markdown live, colors diffs, asks for approvals, has `/undo` snapshots and vim keybindings.
+
+![The dashboard of miso dash: quota gauges, model usage and recent runs](assets/screenshots/dash.png)
+
+## Before you run it
+
+The default is `chat.permissions = "all"`: no sandbox, nothing asked, and agents act as you. Set `read`, `edits` or `auto` to restrict them. Agents write their working files in a `.sr/` folder of the project, which git ignores.
 
 Permission levels (`chat.permissions`: `read`, `edits`, `auto`, `all`) are enforced by each CLI, and each CLI supports only some of them (claude: all four; codex and agy: `read`, `edits`, `all`). A level an agent lacks runs as the nearest stricter one it has. If it only has looser ones, it runs as the nearest looser one and Miso warns (chat notice, `miso route`). Set `chat.strict_permissions = true` to stop routing to such an agent instead; `miso route` gives the reason. `miso doctor` prints the agent by level table (native, stricter, looser).
 
-Obvious routes are resolved locally, without a selector call. Each `[[rule]]` has `contains` (case-insensitive substrings, any of them) and a `profile`; rules are checked in order and the first admissible match wins. Otherwise, if exactly one agent has at least `avoid_below_pct` (default 20) percent quota left, it is chosen. Anything else goes to the selector. `miso route` shows the reason of each decision.
-
----
-
-## ⌨️ Commands
+## Commands
 
 | Command | Description |
 | :--- | :--- |
@@ -93,11 +78,19 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 | `miso profiles` · `miso doctor` | Inspect configured profiles and verify installed CLIs and selector |
 | `miso status` · `miso history` | Inspect the current project's task state and recent runs |
 
-Inside `miso`, type `/help` for slash commands (`/agent`, `/worktree`, `/model`, `/lock`, `/usage`, `/review`, `/undo`, `/context`, `/compact`, `/theme`, `/companion`, `/vim`), `@` for fuzzy file completion, `$` for skills, `!` for inline shell commands, `Shift-Tab` to cycle permission modes, `Ctrl-S` for sessions, `Ctrl-D` for the dashboard, and `Ctrl-O` to jump into the active agent's native TUI.
+Inside `miso`, type `/help` for slash commands (`/agent`, `/worktree`, `/model`, `/lock`, `/usage`, `/review`, `/undo`, `/context`, `/compact`, `/theme`, `/companion`, `/vim`), `@` for fuzzy file completion, `$` for skills, `!` for inline shell commands, `Shift-Tab` to cycle permission modes (edits, auto, plan), `Ctrl-S` for sessions, `Ctrl-D` for the dashboard, and `Ctrl-O` to jump into the active agent's native TUI.
 
----
+### Worktrees
 
-## 🔌 ACP agents
+Set `chat.worktree = "ask"` or `"always"` to use them without `--worktree`. `/worktree` shows the diff, `/worktree merge [--commit]` merges into the main tree (only if clean, conflicts are aborted), `/worktree remove [--force]` deletes it and `/worktree path` prints it. Nothing is deleted automatically, and `--resume` reopens the conversation in its worktree.
+
+## How routing decides
+
+Configuration lookup order: `--config <file>` → `$SR_CONFIG` → `./miso.toml` → `~/.config/miso/config.toml`. See [`config.example.toml`](config.example.toml) for profiles, permissions, sticky routing, and selector setup (CLI subscription or Anthropic/OpenAI-compatible API).
+
+Obvious routes are resolved locally, without a selector call. Each `[[rule]]` has `contains` (case-insensitive substrings, any of them) and a `profile`; rules are checked in order and the first admissible match wins. Otherwise, if exactly one agent has at least `avoid_below_pct` (default 20) percent quota left, it is chosen. Anything else goes to the selector. `miso route` shows the reason of each decision.
+
+## Add more agents over ACP
 
 Any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (JSON-RPC over stdio) can be added from the configuration, without a parser of its own. Declare it with `[[acp]]` and point a profile at it with `agent = "acp:<name>"`:
 
@@ -119,22 +112,12 @@ model = "gemini-4-neon-high"                   # optional: a model id the agent 
 - Checked with `agy acp`. `gemini --acp` 0.67.0 starts and initializes, but its session is refused by Google for personal accounts, which `miso doctor` reports.
 - Not supported yet: steering a running turn, and file or terminal requests from the agent.
 
----
+## Contributing
 
-## 🤝 Contributing
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and architecture rules.
 
-Issues and pull requests are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for local verification checks and architectural guidelines.
+## License
 
----
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 
-## 📜 License
-
-Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
-
-| Component | License | Reference |
-| :--- | :--- | :--- |
-| PTY key encoding & `vt100` color mapping (adapted from [Agentdeck](https://github.com/alexander-matthew/agentdeck)) | MIT | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
-
-<div align="center">
-  <sub>Runs locally on Linux and macOS with your existing CLI subscriptions.</sub>
-</div>
+The PTY key encoding and `vt100` color mapping are adapted from [Agentdeck](https://github.com/alexander-matthew/agentdeck) (MIT), see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
