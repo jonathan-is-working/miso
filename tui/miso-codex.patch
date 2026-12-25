@@ -1,7 +1,7 @@
 From e408532f0ad664d663abbc0648643b6fc2454fd4 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:24:20 +0100
-Subject: [PATCH 01/46] feat(tui): add Miso branding and a family model picker
+Subject: [PATCH 01/47] feat(tui): add Miso branding and a family model picker
 
 ---
  NOTICE                                      |   2 +
@@ -323,7 +323,7 @@ index bcda59d..3cea20a 100644
 From 348596f724ed00129dc7a098b1e96aa9d4211a32 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 09:51:25 +0100
-Subject: [PATCH 02/46] feat(tui): add /usage listing the quota left on every
+Subject: [PATCH 02/47] feat(tui): add /usage listing the quota left on every
  provider
 
 ---
@@ -729,7 +729,7 @@ index 5abfb9a..1bc087e 100644
 From e4a07f725f382e92d8f2b7ad7ca0b6da8210b654 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:28:19 +0100
-Subject: [PATCH 03/46] feat(tui): show viewed-image thumbnails inline when the
+Subject: [PATCH 03/47] feat(tui): show viewed-image thumbnails inline when the
  app server shares local files
 
 ---
@@ -823,7 +823,7 @@ index b108aeb..b11c6d8 100644
 From 6a1cf4b13d790829293f884dcc94c476b794cb01 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH 04/46] feat(tui): show the routed model, ~/ path and branch in
+Subject: [PATCH 04/47] feat(tui): show the routed model, ~/ path and branch in
  the status line
 
 ---
@@ -1304,7 +1304,7 @@ index 0000000..a67443c
 From 91f71a9db3218b457233dbe6dafb3481ff36f07c Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH 05/46] feat(tui): draw hex colour literals as colour chips
+Subject: [PATCH 05/47] feat(tui): draw hex colour literals as colour chips
 
 ---
  codex-rs/tui/src/hex_chips.rs       | 206 ++++++++++++++++++++++++++++
@@ -1561,7 +1561,7 @@ index 86ed758..5a70801 100644
 From 031ca9105abc44a54e18cbeefd023689a42584db Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:00:51 +0100
-Subject: [PATCH 06/46] feat(tui): open file diffs in full, foldable
+Subject: [PATCH 06/47] feat(tui): open file diffs in full, foldable
 
 ---
  codex-rs/tui/src/transcript_view/disclosure.rs | 3 +++
@@ -1616,7 +1616,7 @@ index b11c6d8..383fd16 100644
 From 6fdbd75612376a76542f747acfb96c16d941dd0c Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 07/46] feat(tui): show working subagents and review passes
+Subject: [PATCH 07/47] feat(tui): show working subagents and review passes
  under the prompt bar
 
 ---
@@ -2014,7 +2014,7 @@ index 0000000..8f5b97a
 From 8f27abdc4f1db54e108a5c0646de9585bd181f19 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 08/46] feat(tui): add /refresh-models to re-read the models of
+Subject: [PATCH 08/47] feat(tui): add /refresh-models to re-read the models of
  every CLI
 
 ---
@@ -2271,7 +2271,7 @@ index 1bc087e..3a85637 100644
 From 7277b88f73ab5d63296c585134312e2047f274b2 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH 09/46] feat(tui): show the vim mode as a badge at the left of
+Subject: [PATCH 09/47] feat(tui): show the vim mode as a badge at the left of
  the status line
 
 ---
@@ -2539,7 +2539,7 @@ index 0000000..9977b24
 From 5dca87dc8ef72ef6dbea81ceb103898446aa9909 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:25:56 +0100
-Subject: [PATCH 10/46] feat(tui): default to GitHub Dark or Light when the
+Subject: [PATCH 10/47] feat(tui): default to GitHub Dark or Light when the
  themes are installed
 
 ---
@@ -2572,7 +2572,7 @@ index 463cee7..0885dc2 100644
 From af55b00c4cad236d9c61b5a84c562f4e902d305b Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:25:56 +0100
-Subject: [PATCH 11/46] feat(tui): colour the vim badge from the active theme
+Subject: [PATCH 11/47] feat(tui): colour the vim badge from the active theme
 
 ---
  codex-rs/tui/src/miso_vim.rs | 36 ++++++++++++++++++++++++++++++++++++
@@ -2642,7 +2642,7 @@ index 9977b24..80e8b71 100644
 From 86d1108a0f07b9746b1d2147f95d8b4b21644ee9 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:37:47 +0100
-Subject: [PATCH 12/46] feat(tui): pin a file diff's header while its body
+Subject: [PATCH 12/47] feat(tui): pin a file diff's header while its body
  scrolls
 
 ---
@@ -2783,7 +2783,7 @@ index 0000000..95cc423
 From 21b95d7efe6cb50422981423f9eb94bcbfb3ba50 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:50:38 +0100
-Subject: [PATCH 13/46] test(tui): refresh snapshots for the Miso branding and
+Subject: [PATCH 13/47] test(tui): refresh snapshots for the Miso branding and
  pickers
 
 ---
@@ -6812,7 +6812,7 @@ index c57faf1..5ff5965 100644
 From 20ef0e1b41e7053288d05f752dbfdb34683f9fae Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:39:02 +0100
-Subject: [PATCH 14/46] fix(tui): start the searchable model list on the
+Subject: [PATCH 14/47] fix(tui): start the searchable model list on the
  current model
 
 ---
@@ -6990,7 +6990,7 @@ index ed44aa9..0000000
 From 53a083102ded4756038d3b3144377d4219bdc5c7 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:39:02 +0100
-Subject: [PATCH 15/46] test(tui): adapt the picker, patch approval and
+Subject: [PATCH 15/47] test(tui): adapt the picker, patch approval and
  snapshot tests to Miso
 
 ---
@@ -7618,7 +7618,7 @@ index 30b74bd..c54d4e8 100644
 From 537bbfce8986146b5d3a249183b34e02b867bf26 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:42:58 +0100
-Subject: [PATCH 16/46] test(tui): update the inline snapshots for the Miso
+Subject: [PATCH 16/47] test(tui): update the inline snapshots for the Miso
  branding
 
 ---
@@ -7725,7 +7725,7 @@ index d633f0f..5e87cb9 100644
 From 244bfb4e70cd781a0fdace7c60784276008d92a1 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:49 +0100
-Subject: [PATCH 17/46] feat(tui): link existing file paths with line numbers
+Subject: [PATCH 17/47] feat(tui): link existing file paths with line numbers
  through OSC 8
 
 ---
@@ -9025,7 +9025,7 @@ index d87ff78..b09ae8f 100644
 From 001a5b6cd83eab93998e411c588c6a40bbe81601 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:54 +0100
-Subject: [PATCH 18/46] feat(tui): notify through kitty OSC 99 with a Show
+Subject: [PATCH 18/47] feat(tui): notify through kitty OSC 99 with a Show
  action
 
 ---
@@ -9288,7 +9288,7 @@ index 577d328..479a4ad 100644
 From de0b652fc1f6b9fff02c731fca6ff3a16aa21f11 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:54 +0100
-Subject: [PATCH 19/46] feat(tui): add /open, /kdiff and a focusable agents
+Subject: [PATCH 19/47] feat(tui): add /open, /kdiff and a focusable agents
  panel for kitty overlays
 
 ---
@@ -9749,7 +9749,7 @@ index 3a85637..cebe017 100644
 From 10e3b43f6079d5334120548350d73e0d0489b2dd Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:48:14 +0100
-Subject: [PATCH 20/46] feat(tui): add OSC 133 prompt marks and curly failure
+Subject: [PATCH 20/47] feat(tui): add OSC 133 prompt marks and curly failure
  underlines
 
 ---
@@ -10259,7 +10259,7 @@ index 8d6f4b6..6db84e0 100644
 From 45ac38c4f736828acc6d3763eacf2c4d61154db8 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:03:45 +0100
-Subject: [PATCH 21/46] feat(tui): draw headings with kitty text sizing when
+Subject: [PATCH 21/47] feat(tui): draw headings with kitty text sizing when
  supported
 
 ---
@@ -10812,7 +10812,7 @@ index d8c4bb9..caf6017 100644
 From 872f576e3b399a0b51db1c5ed647c758be745d5a Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:03:45 +0100
-Subject: [PATCH 22/46] feat(tui): complete paths with Tab in /open
+Subject: [PATCH 22/47] feat(tui): complete paths with Tab in /open
 
 ---
  codex-rs/tui/src/bottom_pane/chat_composer.rs | 10 +++++++
@@ -10921,7 +10921,7 @@ index d7bd412..e0160c9 100644
 From 0044157855b25ee6fcb52c336f2e982d03fda129 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:32:59 +0100
-Subject: [PATCH 23/46] fix(tui): show /open paths relative to the thread cwd
+Subject: [PATCH 23/47] fix(tui): show /open paths relative to the thread cwd
 
 ---
  codex-rs/tui/src/insert_history.rs  | 14 ++++++++++++++
@@ -11021,7 +11021,7 @@ index e0160c9..cee24c7 100644
 From 95aa662866085cf57d7669efb79e6097e40a6050 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:34:03 +0100
-Subject: [PATCH 24/46] style(tui): format the kitty modules
+Subject: [PATCH 24/47] style(tui): format the kitty modules
 
 ---
  codex-rs/tui/src/miso_kitty/app.rs       |  17 ++-
@@ -11965,7 +11965,7 @@ index b47f165..3cfaf41 100644
 From 8b0c2e3b2d2dfa1243ca04c0c8e064d1a63c6dc4 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:58:15 +0100
-Subject: [PATCH 25/46] feat(tui): link paths in notice, diff header and tool
+Subject: [PATCH 25/47] feat(tui): link paths in notice, diff header and tool
  rows, even when wrapped
 
 ---
@@ -12157,7 +12157,7 @@ index 0b08779..4128c50 100644
 From 4ddb754ce0d4e43f59e08e57abdc16cc3d52e9d1 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:59:45 +0100
-Subject: [PATCH 26/46] feat(tui): underline review lead words in agent
+Subject: [PATCH 26/47] feat(tui): underline review lead words in agent
  messages
 
 ---
@@ -12273,7 +12273,7 @@ index d14e73b..484f311 100644
 From be2877f4dda8aa252909b989dea14f4366ec80b4 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:01:21 +0100
-Subject: [PATCH 27/46] feat(tui): show the current hunk's line next to the
+Subject: [PATCH 27/47] feat(tui): show the current hunk's line next to the
  pinned diff header
 
 ---
@@ -12373,7 +12373,7 @@ index 95cc423..16bba68 100644
 From 8e296e0d98b2caaeb1c3a67e94d649414a5c3e35 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:03:35 +0100
-Subject: [PATCH 28/46] fix(tui): keep typed keys and the kitty remote probe
+Subject: [PATCH 28/47] fix(tui): keep typed keys and the kitty remote probe
  off the startup path
 
 ---
@@ -12560,7 +12560,7 @@ index bd0abdf..aece30f 100644
 From 9b20c7851944090647a6290003303c72cb0ab4fc Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:05:10 +0100
-Subject: [PATCH 29/46] feat(tui): colour the agents panel and the route from
+Subject: [PATCH 29/47] feat(tui): colour the agents panel and the route from
  the active theme
 
 ---
@@ -12691,7 +12691,7 @@ index 80e8b71..5c7a3ce 100644
 From 050e1babb379490cbc662836e145ad544af25b64 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:15:54 +0100
-Subject: [PATCH 30/46] style(tui): drop an unneeded mut in the kitty remote
+Subject: [PATCH 30/47] style(tui): drop an unneeded mut in the kitty remote
  probe
 
 ---
@@ -12718,7 +12718,7 @@ index f1e28c1..75bc92f 100644
 From b72a01e2ea0236d4bc5de6590d58ca78274fa2c0 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:28:34 +0100
-Subject: [PATCH 31/46] feat(tui): link the file headers and hunks of the /diff
+Subject: [PATCH 31/47] feat(tui): link the file headers and hunks of the /diff
  view
 
 ---
@@ -13074,7 +13074,7 @@ index 7721f58..65eefe2 100644
 From 47fe0d979da489badf5079b4d663ca0de8353570 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:36:50 +0100
-Subject: [PATCH 32/46] test(tui): let the two cloud navigation tests share
+Subject: [PATCH 32/47] test(tui): let the two cloud navigation tests share
  their inline snapshots
 
 ---
@@ -13818,7 +13818,7 @@ index 0000000..8a5131e
 From 7a5b7b6f897a86d63df83dd52ccd0511ddd73963 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:44:13 +0100
-Subject: [PATCH 33/46] feat(tui): caption a viewed image with its name, path
+Subject: [PATCH 33/47] feat(tui): caption a viewed image with its name, path
  and size, linked to miso view
 
 ---
@@ -14341,7 +14341,7 @@ index d7280f6..514f477 100644
 From e98d362e89eb5598a0ae90db0cbbaf1d3974b42a Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:46:23 +0100
-Subject: [PATCH 34/46] test(tui): keep the kitty features off in unit tests
+Subject: [PATCH 34/47] test(tui): keep the kitty features off in unit tests
  whatever terminal they run in
 
 ---
@@ -14371,7 +14371,7 @@ index 17cbf69..acc8f19 100644
 From 4cf4aa7b80310c8c3cd3c92621632aeb48138c9b Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 17:37:14 +0100
-Subject: [PATCH 35/46] feat(tui): say so when /kdiff falls back to /diff
+Subject: [PATCH 35/47] feat(tui): say so when /kdiff falls back to /diff
 
 ---
  codex-rs/tui/src/miso_kitty/app.rs | 18 +++++++++++++++++-
@@ -14424,7 +14424,7 @@ index 66b766d..c132e54 100644
 From bc15777b5a13c64d50ad8551fed7ffa02b00515b Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:07:06 +0100
-Subject: [PATCH 36/46] feat(tui): add collapsed, grouped and detailed levels
+Subject: [PATCH 36/47] feat(tui): add collapsed, grouped and detailed levels
  for tool activity
 
 ---
@@ -14828,7 +14828,7 @@ index 3596bd7..ae99db1 100644
 From c00bdf0f7d1561b39ba0d41066888a470520be01 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:07:06 +0100
-Subject: [PATCH 37/46] feat(tui): cycle the activity level with ctrl+o and
+Subject: [PATCH 37/47] feat(tui): cycle the activity level with ctrl+o and
  move copy to alt+c
 
 ---
@@ -15911,7 +15911,7 @@ index 4a6d5cc..aa6ccf7 100644
 From 4dd46e414a94f59b2a40132f08d34747f06770a7 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:30:03 +0100
-Subject: [PATCH 38/46] test(tui): press alt+c where the copy tests pressed
+Subject: [PATCH 38/47] test(tui): press alt+c where the copy tests pressed
  ctrl+o
 
 ---
@@ -15952,7 +15952,7 @@ index 815bcd1..0fd956c 100644
 From 6098cf063a47a156eb8093a4c4d01a8026072d21 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:43:45 +0100
-Subject: [PATCH 39/46] test(tui): refresh the warning and patch approval
+Subject: [PATCH 39/47] test(tui): refresh the warning and patch approval
  snapshots for the copy key and hunk line
 
 ---
@@ -16072,7 +16072,7 @@ index 1ea79eb..aacc6d7 100644
 From 6ca32d6e6703163b25d7f54f6d8a2f8d7af85008 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:09:53 +0100
-Subject: [PATCH 40/46] feat(tui): open an agent's live log with a click on its
+Subject: [PATCH 40/47] feat(tui): open an agent's live log with a click on its
  row
 
 ---
@@ -16390,7 +16390,7 @@ index 47afa78..d94cabf 100644
 From bdefae78aff9560f30346a16e2216fa13ecb2c3d Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 12:45:43 +0100
-Subject: [PATCH 41/46] feat(tui): preview attached images under the user's
+Subject: [PATCH 41/47] feat(tui): preview attached images under the user's
  message
 
 ---
@@ -17248,7 +17248,7 @@ index fd6a2d8..0acd421 100644
 From 1b1cb1ec2b25b7f871cd3ebbbcdd2c7a1b62ff0f Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 13:14:17 +0100
-Subject: [PATCH 42/46] feat(tui): show attached images twice as large as
+Subject: [PATCH 42/47] feat(tui): show attached images twice as large as
  viewed ones
 
 ---
@@ -17352,7 +17352,7 @@ index 6b17b89..da3f490 100644
 From 4c383dfb0fcf09139993ecd2731527dbeba297bb Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 19:12:40 +0100
-Subject: [PATCH 43/46] feat(tui): open /diff in nvim and drop /kdiff
+Subject: [PATCH 43/47] feat(tui): open /diff in nvim and drop /kdiff
 
 ---
  codex-rs/tui/src/app_event.rs                 |  2 +-
@@ -17758,7 +17758,7 @@ index cebe017..d411479 100644
 From 3436ffe18a2fdf73b95adceb7b67829533c31032 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 03:34:50 +0100
-Subject: [PATCH 44/46] feat(tui): start with diffs and commands folded
+Subject: [PATCH 44/47] feat(tui): start with diffs and commands folded
 
 ---
  .../tui/src/app/tests/patch_approval_tests.rs | 29 +++++++++++++++++--
@@ -17916,7 +17916,7 @@ index ae99db1..f39ff24 100644
 From ef04ac27bdfbb460cabe03da28b3dc2d7cf5b2c5 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 03:34:50 +0100
-Subject: [PATCH 45/46] feat(tui): show pictures in cards that a click enlarges
+Subject: [PATCH 45/47] feat(tui): show pictures in cards that a click enlarges
 
 ---
  codex-rs/tui/src/app.rs                       |   7 +-
@@ -20265,7 +20265,7 @@ index f8b57cd..1c99ac6 100644
 From 5921ac7262bd0f5e7a2302460e22cfd12b952263 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 03:49:00 +0100
-Subject: [PATCH 46/46] feat(tui): name pictures on their cards and browse them
+Subject: [PATCH 46/47] feat(tui): name pictures on their cards and browse them
  by key
 
 ---
@@ -20908,6 +20908,410 @@ index d2be369..5274fb1 100644
      // Embedded images occupy presentation rows. Their distance from the end
      // stays fixed when a leading separator or disclosure is inserted.
      pub(crate) embedded_images: Vec<(usize, u16, Arc<crate::transcript_image::TranscriptImage>)>,
+-- 
+2.56.1
+
+
+From eaec8cd6d81b93441c376f55cc444a7217e14f53 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:26:36 +0100
+Subject: [PATCH 47/47] feat(tui): open a claude subagent as a chat
+
+---
+ codex-rs/tui/src/app.rs                       |  3 +
+ codex-rs/tui/src/app/event_dispatch.rs        | 22 ++++--
+ codex-rs/tui/src/app/sidebar_subagents.rs     | 33 +++++++++
+ codex-rs/tui/src/app_event.rs                 |  5 +-
+ codex-rs/tui/src/bottom_pane/chat_composer.rs |  6 +-
+ codex-rs/tui/src/bottom_pane/mod.rs           | 17 +++--
+ codex-rs/tui/src/miso_agents.rs               | 73 ++++++++++++-------
+ 7 files changed, 114 insertions(+), 45 deletions(-)
+
+diff --git a/codex-rs/tui/src/app.rs b/codex-rs/tui/src/app.rs
+index 7afc6dd..52e3d57 100644
+--- a/codex-rs/tui/src/app.rs
++++ b/codex-rs/tui/src/app.rs
+@@ -1328,6 +1328,9 @@ impl App {
+         {
+             return Ok(AppRunControl::Continue);
+         }
++        if !composer_paste && Box::pin(self.leave_agent_chat(tui, app_server, &event)).await {
++            return Ok(AppRunControl::Continue);
++        }
+         if !composer_paste && Box::pin(self.handle_sidebar_input(tui, app_server, &event)).await {
+             return Ok(AppRunControl::Continue);
+         }
+diff --git a/codex-rs/tui/src/app/event_dispatch.rs b/codex-rs/tui/src/app/event_dispatch.rs
+index f4812a5..074ea1a 100644
+--- a/codex-rs/tui/src/app/event_dispatch.rs
++++ b/codex-rs/tui/src/app/event_dispatch.rs
+@@ -2599,14 +2599,20 @@ impl App {
+             AppEvent::MisoKittyDiff { args, thread_id, cwd } => {
+                 crate::miso_kitty::app::spawn_diff(args, thread_id, cwd, self.app_event_tx.clone());
+             }
+-            AppEvent::MisoKittyAttach { agent_id, name } => {
+-                crate::miso_kitty::app::spawn_attach(
+-                    self.chat_widget.thread_id(),
+-                    agent_id,
+-                    name,
+-                    self.chat_widget.session_cwd().to_path_buf(),
+-                    self.app_event_tx.clone(),
+-                );
++            AppEvent::MisoOpenAgent(agent) => {
++                let thread = agent.thread.and_then(|id| ThreadId::from_string(&id).ok());
++                if let Some(thread) = thread {
++                    Box::pin(self.select_agent_thread(tui, app_server, thread)).await?;
++                    tui.frame_requester().schedule_frame();
++                } else {
++                    crate::miso_kitty::app::spawn_attach(
++                        self.chat_widget.thread_id(),
++                        agent.id,
++                        agent.name,
++                        self.chat_widget.session_cwd().to_path_buf(),
++                        self.app_event_tx.clone(),
++                    );
++                }
+             }
+             AppEvent::MisoKittyEvent(event) => {
+                 use crate::miso_kitty::open::Event;
+diff --git a/codex-rs/tui/src/app/sidebar_subagents.rs b/codex-rs/tui/src/app/sidebar_subagents.rs
+index da8c64e..11aec98 100644
+--- a/codex-rs/tui/src/app/sidebar_subagents.rs
++++ b/codex-rs/tui/src/app/sidebar_subagents.rs
+@@ -136,6 +136,39 @@ impl App {
+         });
+     }
+ 
++    /// Miso: Escape in a subagent's full-screen conversation goes back to the main chat. It takes
++    /// no input, so there is no draft or turn of its own that Escape could mean.
++    pub(super) async fn leave_agent_chat(
++        &mut self,
++        tui: &mut tui::Tui,
++        server: &mut AppServerSession,
++        event: &TuiEvent,
++    ) -> bool {
++        let TuiEvent::Key(key) = event else {
++            return false;
++        };
++        let Some((root, shown)) = self.root_thread_id().zip(self.current_displayed_thread_id())
++        else {
++            return false;
++        };
++        if key.kind != KeyEventKind::Press
++            || !crate::key_hint::plain(KeyCode::Esc).is_press(*key)
++            || root == shown
++            || !self.agents().is_parent_owned(shown)
++            || self.displayed_docked_agent().is_some()
++            || self.overlay.is_some()
++            || !self.chat_widget.no_modal_or_popup_active()
++            || self.transcript_view.has_active_interaction()
++        {
++            return false;
++        }
++        if let Err(error) = Box::pin(self.select_agent_thread(tui, server, root)).await {
++            self.chat_widget.add_error_message(error.to_string());
++        }
++        tui.frame_requester().schedule_frame();
++        true
++    }
++
+     pub(super) async fn handle_docked_agent_input(
+         &mut self,
+         tui: &mut tui::Tui,
+diff --git a/codex-rs/tui/src/app_event.rs b/codex-rs/tui/src/app_event.rs
+index fd397a5..3da3acc 100644
+--- a/codex-rs/tui/src/app_event.rs
++++ b/codex-rs/tui/src/app_event.rs
+@@ -1075,10 +1075,7 @@ pub(crate) enum AppEvent {
+         cwd: PathUri,
+     },
+     /// Miso: Enter on a row of the agents panel.
+-    MisoKittyAttach {
+-        agent_id: String,
+-        name: String,
+-    },
++    MisoOpenAgent(crate::miso_agents::AgentRef),
+     /// Miso: what `/open` found.
+     MisoKittyEvent(crate::miso_kitty::open::Event),
+ 
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer.rs b/codex-rs/tui/src/bottom_pane/chat_composer.rs
+index cbe383e..5dc7125 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer.rs
++++ b/codex-rs/tui/src/bottom_pane/chat_composer.rs
+@@ -1771,10 +1771,14 @@ impl ChatComposer {
+         self.placeholder_text = placeholder;
+     }
+ 
++    pub(crate) fn is_parent_owned_thread(&self) -> bool {
++        self.blocks_direct_input
++    }
++
+     pub(crate) fn set_parent_owned_thread(&mut self) {
+         self.blocks_direct_input = true;
+         self.sync_slash_argument_popup(/*allow*/ true);
+-        self.placeholder_text = "Viewing sub-agent — direct input is disabled".to_string();
++        self.placeholder_text = "Viewing a subagent, read only · esc back to main".to_string();
+     }
+ 
+     /// Move the cursor to the end of the current text buffer.
+diff --git a/codex-rs/tui/src/bottom_pane/mod.rs b/codex-rs/tui/src/bottom_pane/mod.rs
+index 73db620..0200d88 100644
+--- a/codex-rs/tui/src/bottom_pane/mod.rs
++++ b/codex-rs/tui/src/bottom_pane/mod.rs
+@@ -765,6 +765,7 @@ impl BottomPane {
+ 
+     pub(crate) fn set_parent_owned_thread(&mut self) {
+         self.composer.set_parent_owned_thread();
++        self.set_interrupt_hint_visible(/*visible*/ false);
+         self.request_redraw();
+     }
+ 
+@@ -1069,9 +1070,9 @@ impl BottomPane {
+         if self.view_stack.is_empty()
+             && let Some(outcome) = self.miso_agents.handle_key(&key_event)
+         {
+-            if let crate::miso_agents::PanelKey::Attach { id, name } = outcome {
++            if let crate::miso_agents::PanelKey::Attach(agent) = outcome {
+                 self.app_event_tx
+-                    .send(crate::app_event::AppEvent::MisoKittyAttach { agent_id: id, name });
++                    .send(crate::app_event::AppEvent::MisoOpenAgent(agent));
+             }
+             self.request_redraw();
+             return InputResult::None;
+@@ -1607,7 +1608,7 @@ impl BottomPane {
+                     ));
+                 }
+                 if let Some(status) = self.status.as_mut() {
+-                    status.set_interrupt_hint_visible(/*visible*/ true);
++                    status.set_interrupt_hint_visible(!self.composer.is_parent_owned_thread());
+                     status.set_interrupt_binding(
+                         self.keymap
+                             .primary_hint(KeymapContext::Chat, "interrupt_turn"),
+@@ -1663,12 +1664,14 @@ impl BottomPane {
+             self.keymap
+                 .primary_hint(KeymapContext::Chat, "interrupt_turn"),
+         );
++        status.set_interrupt_hint_visible(!self.composer.is_parent_owned_thread());
+         status
+     }
+ 
+     pub(crate) fn set_interrupt_hint_visible(&mut self, visible: bool) {
+         if let Some(status) = self.status.as_mut() {
+-            status.set_interrupt_hint_visible(visible);
++            // Miso: Escape leaves a subagent's chat, it does not stop the agent.
++            status.set_interrupt_hint_visible(visible && !self.composer.is_parent_owned_thread());
+             self.request_redraw();
+         }
+     }
+@@ -2278,15 +2281,15 @@ impl BottomPane {
+     }
+ 
+     pub(crate) fn handle_composer_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+-        // Miso: a left click on an agent's line opens its live log, like Enter on a focused row.
++        // Miso: a left click on an agent's line opens it, like Enter on a focused row.
+         if !self.has_active_view() && self.miso_agents_mouse(event) {
+             if event.kind
+                 == crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+-                && let Some(crate::miso_agents::PanelKey::Attach { id, name }) =
++                && let Some(crate::miso_agents::PanelKey::Attach(agent)) =
+                     self.miso_agents.click(event.column, event.row)
+             {
+                 self.app_event_tx
+-                    .send(crate::app_event::AppEvent::MisoKittyAttach { agent_id: id, name });
++                    .send(crate::app_event::AppEvent::MisoOpenAgent(agent));
+             }
+             self.request_redraw();
+             return true;
+diff --git a/codex-rs/tui/src/miso_agents.rs b/codex-rs/tui/src/miso_agents.rs
+index d94cabf..a92e405 100644
+--- a/codex-rs/tui/src/miso_agents.rs
++++ b/codex-rs/tui/src/miso_agents.rs
+@@ -5,7 +5,8 @@
+ //! `miso:agents` and whose `toModel` is the JSON `{"agents": [...]}`: one row each, with its
+ //! type, task, latest activity, state, elapsed time and tokens. The panel draws `● main` and one
+ //! `◯` line per agent; a finished agent shows `✓` a few seconds, then goes. Inert outside Miso.
+-//! A click on an agent's line (or Alt+W, then Enter) opens its live log (`miso attach`).
++//! A click on an agent's line (or Alt+W, then Enter) opens its conversation when it is a thread
++//! of its own (a Claude subagent), else its live log (`miso attach`).
+ 
+ use std::cell::RefCell;
+ 
+@@ -50,6 +51,9 @@ struct WireAgent {
+     state: String,
+     #[serde(rename = "elapsedMs", default)]
+     elapsed_ms: u64,
++    /// Its own thread, when it has one to open.
++    #[serde(default)]
++    thread: Option<String>,
+ }
+ 
+ #[derive(Debug, Clone, PartialEq)]
+@@ -62,6 +66,7 @@ enum State {
+ #[derive(Debug, Clone)]
+ struct Row {
+     id: String,
++    thread: Option<String>,
+     name: String,
+     text: String,
+     tokens: u64,
+@@ -74,6 +79,14 @@ struct Row {
+ }
+ 
+ impl Row {
++    fn agent(&self) -> AgentRef {
++        AgentRef {
++            id: self.id.clone(),
++            name: self.name.clone(),
++            thread: self.thread.clone(),
++        }
++    }
++
+     fn elapsed(&self, now: Instant) -> Duration {
+         match self.state {
+             State::Running => self.elapsed + now.saturating_duration_since(self.at),
+@@ -87,7 +100,7 @@ pub(crate) struct MisoAgents {
+     rows: Vec<Row>,
+     /// Row index (among the visible ones) the keyboard is on; `None` when not focused.
+     focus: Option<usize>,
+-    /// Where the last frame drew the panel and the (id, name) of each agent line under `main`,
++    /// Where the last frame drew the panel and the agent of each line under `main`,
+     /// so a click hits what is on screen even if the list changed since.
+     painted: RefCell<Painted>,
+ }
+@@ -95,7 +108,7 @@ pub(crate) struct MisoAgents {
+ #[derive(Debug, Default)]
+ struct Painted {
+     area: Rect,
+-    rows: Vec<(String, String)>,
++    rows: Vec<AgentRef>,
+ }
+ 
+ /// What a key did to the panel.
+@@ -103,8 +116,16 @@ struct Painted {
+ pub(crate) enum PanelKey {
+     /// The panel used the key.
+     Consumed,
+-    /// Enter on a row: open its live log.
+-    Attach { id: String, name: String },
++    /// Enter on a row: open its conversation or live log.
++    Attach(AgentRef),
++}
++
++/// The agent a row stands for.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) struct AgentRef {
++    pub(crate) id: String,
++    pub(crate) name: String,
++    pub(crate) thread: Option<String>,
+ }
+ 
+ /// Moves focus to the panel (kitty: Alt+W).
+@@ -148,6 +169,7 @@ impl MisoAgents {
+                 };
+                 Row {
+                     id: a.id,
++                    thread: a.thread,
+                     name: a.name,
+                     text,
+                     tokens: a.tokens,
+@@ -200,9 +222,9 @@ impl MisoAgents {
+                 let row = self
+                     .visible(Instant::now())
+                     .get(focus)
+-                    .map(|r| (r.id.clone(), r.name.clone()));
++                    .map(|r| r.agent());
+                 self.focus = None;
+-                row.map(|(id, name)| PanelKey::Attach { id, name })
++                row.map(PanelKey::Attach)
+             }
+             KeyCode::Esc => {
+                 self.focus = None;
+@@ -228,10 +250,7 @@ impl MisoAgents {
+         let hit = line
+             .checked_sub(1)
+             .and_then(|i| painted.rows.get(i))
+-            .map(|(id, name)| PanelKey::Attach {
+-                id: id.clone(),
+-                name: name.clone(),
+-            });
++            .map(|agent| PanelKey::Attach(agent.clone()));
+         drop(painted);
+         self.focus = None;
+         Some(hit.unwrap_or(PanelKey::Consumed))
+@@ -285,7 +304,7 @@ impl MisoAgents {
+         }
+         if self.focus.is_some() {
+             lines.push(Line::from(
+-                "    ↑↓ select · Enter open log · Esc back".dim(),
++                "    ↑↓ select · Enter open · Esc back".dim(),
+             ));
+         }
+         if rows.len() > MAX_ROWS {
+@@ -402,7 +421,7 @@ impl Renderable for MisoAgents {
+             .visible(now)
+             .into_iter()
+             .take(MAX_ROWS)
+-            .map(|r| (r.id.clone(), r.name.clone()))
++            .map(Row::agent)
+             .collect();
+         drop(painted);
+         Paragraph::new(lines).render(area, buf);
+@@ -506,10 +525,11 @@ mod tests {
+         assert!(text[2].starts_with("▸ "), "{text:?}");
+         assert_eq!(
+             a.handle_key(&key(KeyCode::Enter)),
+-            Some(PanelKey::Attach {
++            Some(PanelKey::Attach(AgentRef {
+                 id: "a2".into(),
+-                name: "worker".into()
+-            })
++                name: "worker".into(),
++                thread: None,
++            }))
+         );
+         assert!(!a.is_focused());
+         // a letter leaves the panel and reaches the composer
+@@ -532,17 +552,19 @@ mod tests {
+         assert_eq!(a.click(3, 10), Some(PanelKey::Consumed));
+         assert_eq!(
+             a.click(3, 11),
+-            Some(PanelKey::Attach {
++            Some(PanelKey::Attach(AgentRef {
+                 id: "a1".into(),
+-                name: "explore".into()
+-            })
++                name: "explore".into(),
++                thread: None,
++            }))
+         );
+         assert_eq!(
+             a.click(70, 12),
+-            Some(PanelKey::Attach {
++            Some(PanelKey::Attach(AgentRef {
+                 id: "a2".into(),
+-                name: "worker".into()
+-            })
++                name: "worker".into(),
++                thread: None,
++            }))
+         );
+         assert_eq!(a.click(3, 13), None);
+         assert_eq!(a.click(3, 9), None);
+@@ -550,10 +572,11 @@ mod tests {
+         a.update(r#"{"agents":[{"id":"b1","name":"critic","state":"running"}]}"#);
+         assert_eq!(
+             a.click(3, 12),
+-            Some(PanelKey::Attach {
++            Some(PanelKey::Attach(AgentRef {
+                 id: "a2".into(),
+-                name: "worker".into()
+-            })
++                name: "worker".into(),
++                thread: None,
++            }))
+         );
+         // an empty list draws nothing and takes no clicks
+         a.update(r#"{"agents":[]}"#);
 -- 
 2.56.1
 
