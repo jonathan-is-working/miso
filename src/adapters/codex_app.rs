@@ -521,6 +521,7 @@ pub fn parse(v: &Value) -> Vec<Event> {
                 }
             }
             Some("collabAgentToolCall") => collab(it, &mut ev),
+            Some("subAgentActivity") => ev.extend(sub_agent_activity(it)),
             _ => {}
         },
         "warning" => ev.push(Event::Warning(short(p["message"].as_str().unwrap_or("warning"), 200))),
@@ -541,6 +542,24 @@ pub fn parse(v: &Value) -> Vec<Event> {
         _ => {}
     }
     ev
+}
+
+/// How Codex 0.180 announces its subagents: one item when an agent starts, one when it ends.
+/// The older `collabAgentToolCall` then only reports the wait, without naming any agent.
+/// `interacted` (a message sent to an agent) changes nothing to its row.
+fn sub_agent_activity(it: &Value) -> Option<Event> {
+    let id = it["agentThreadId"].as_str()?.to_string();
+    match it["kind"].as_str()? {
+        "started" => {
+            // `/root/read_file`: the name the main agent gave to the task
+            let path = it["agentPath"].as_str().unwrap_or("");
+            let task = path.rsplit('/').next().unwrap_or("").replace('_', " ");
+            Some(Event::SubagentStart { id, name: "agent".into(), task: short(&task, 120) })
+        }
+        "completed" => Some(Event::SubagentEnd { id, ok: true }),
+        "interrupted" => Some(Event::SubagentEnd { id, ok: false }),
+        _ => None,
+    }
 }
 
 /// A collab tool call: `spawnAgent` starts one agent per receiver thread, and any call that
@@ -670,5 +689,26 @@ mod tests {
         assert_eq!(events(spawn), vec![Event::SubagentStart { id: "sub-1".into(), name: "agent".into(), task: "List the files".into() }]);
         let wait = r#"{"method":"item/completed","params":{"item":{"type":"collabAgentToolCall","id":"y","tool":"wait","receiverThreadIds":["sub-1"],"agentsStates":{"sub-1":{"status":"completed","message":"3"}},"status":"completed"}}}"#;
         assert_eq!(events(wait), vec![Event::SubagentEnd { id: "sub-1".into(), ok: true }]);
+    }
+
+    /// Lines recorded from `codex app-server` 0.180.
+    #[test]
+    fn a_sub_agent_activity_starts_and_ends_the_row() {
+        let id = "01a2aaa7-3672-7d63-880f-3a2a9643a330";
+        let item = |method: &str, kind: &str| {
+            events(&format!(
+                r#"{{"method":"{method}","params":{{"item":{{"type":"subAgentActivity","model":null,"reasoningEffort":null,"id":"call_1","kind":"{kind}","agentThreadId":"{id}","agentPath":"/root/read_file","startedAtMs":1798159414920,"completedAtMs":1798159414920}}}}}}"#
+            ))
+        };
+        assert_eq!(item("item/started", "started"), vec![], "the item comes twice: only its end counts");
+        assert_eq!(
+            item("item/completed", "started"),
+            vec![Event::SubagentStart { id: id.into(), name: "agent".into(), task: "read file".into() }]
+        );
+        assert_eq!(item("item/completed", "interacted"), vec![]);
+        assert_eq!(item("item/completed", "completed"), vec![Event::SubagentEnd { id: id.into(), ok: true }]);
+        assert_eq!(item("item/completed", "interrupted"), vec![Event::SubagentEnd { id: id.into(), ok: false }]);
+        let wait = r#"{"method":"item/completed","params":{"item":{"type":"collabAgentToolCall","id":"y","tool":"wait","status":"completed","receiverThreadIds":[],"prompt":null,"agentsStates":{}}}}"#;
+        assert_eq!(events(wait), vec![]);
     }
 }

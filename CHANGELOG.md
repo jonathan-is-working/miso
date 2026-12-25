@@ -86,6 +86,7 @@ All notable changes to Miso are listed here. The format follows
 
 ### Fixed
 
+- **The subagents of Codex 0.180 show again.** Codex now announces them with `subAgentActivity` items, which `miso serve` ignored: they worked, but had no row under the prompt and no place in `miso attach`.
 - **The agent whose escalation stands keeps the conversation.** The next message went back to the one whose draft had been rejected. A revision stopped before it started no longer forgets the size of the context.
 - **An attached image no longer hides the risk of the request before it**, and a handoff at the size limit is not dropped for the line that names its file.
 - **The size of a conversation is its context, not the sum of its calls.** Every call of a turn was added up (millions of tokens for a long one), which made any conversation look too costly to leave and showed a wrong context gauge at the end of a turn. Codex's own figure is now read too; an agent that only reports totals counts as unknown.
