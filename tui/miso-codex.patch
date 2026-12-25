@@ -1,7 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From e408532f0ad664d663abbc0648643b6fc2454fd4 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:24:20 +0100
-Subject: [PATCH] feat(tui): add Miso branding and a family model picker
+Subject: [PATCH 01/46] feat(tui): add Miso branding and a family model picker
 
 ---
  NOTICE                                      |   2 +
@@ -320,10 +320,10 @@ index bcda59d..3cea20a 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 348596f724ed00129dc7a098b1e96aa9d4211a32 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 09:51:25 +0100
-Subject: [PATCH] feat(tui): add /usage listing the quota left on every
+Subject: [PATCH 02/46] feat(tui): add /usage listing the quota left on every
  provider
 
 ---
@@ -726,11 +726,11 @@ index 5abfb9a..1bc087e 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From e4a07f725f382e92d8f2b7ad7ca0b6da8210b654 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:28:19 +0100
-Subject: [PATCH] feat(tui): show viewed-image thumbnails inline when the app
- server shares local files
+Subject: [PATCH 03/46] feat(tui): show viewed-image thumbnails inline when the
+ app server shares local files
 
 ---
  codex-rs/tui/src/app.rs                    |  2 +-
@@ -820,11 +820,11 @@ index b108aeb..b11c6d8 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 6a1cf4b13d790829293f884dcc94c476b794cb01 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH] feat(tui): show the routed model, ~/ path and branch in the
- status line
+Subject: [PATCH 04/46] feat(tui): show the routed model, ~/ path and branch in
+ the status line
 
 ---
  codex-rs/tui/src/app/exit_summary.rs          |  29 +++-
@@ -1301,10 +1301,10 @@ index 0000000..a67443c
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 91f71a9db3218b457233dbe6dafb3481ff36f07c Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 11:34:21 +0100
-Subject: [PATCH] feat(tui): draw hex colour literals as colour chips
+Subject: [PATCH 05/46] feat(tui): draw hex colour literals as colour chips
 
 ---
  codex-rs/tui/src/hex_chips.rs       | 206 ++++++++++++++++++++++++++++
@@ -1558,10 +1558,10 @@ index 86ed758..5a70801 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 031ca9105abc44a54e18cbeefd023689a42584db Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:00:51 +0100
-Subject: [PATCH] feat(tui): open file diffs in full, foldable
+Subject: [PATCH 06/46] feat(tui): open file diffs in full, foldable
 
 ---
  codex-rs/tui/src/transcript_view/disclosure.rs | 3 +++
@@ -1613,11 +1613,11 @@ index b11c6d8..383fd16 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 6fdbd75612376a76542f747acfb96c16d941dd0c Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH] feat(tui): show working subagents and review passes under the
- prompt bar
+Subject: [PATCH 07/46] feat(tui): show working subagents and review passes
+ under the prompt bar
 
 ---
  codex-rs/tui/src/bottom_pane/mod.rs     |  11 +
@@ -2011,11 +2011,11 @@ index 0000000..8f5b97a
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 8f27abdc4f1db54e108a5c0646de9585bd181f19 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH] feat(tui): add /refresh-models to re-read the models of every
- CLI
+Subject: [PATCH 08/46] feat(tui): add /refresh-models to re-read the models of
+ every CLI
 
 ---
  codex-rs/tui/src/app/event_dispatch.rs        |   6 +
@@ -2268,11 +2268,11 @@ index 1bc087e..3a85637 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 7277b88f73ab5d63296c585134312e2047f274b2 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 13:46:25 +0100
-Subject: [PATCH] feat(tui): show the vim mode as a badge at the left of the
- status line
+Subject: [PATCH 09/46] feat(tui): show the vim mode as a badge at the left of
+ the status line
 
 ---
  .../chat_composer/passive_hints.rs            |   8 +-
@@ -2536,11 +2536,11 @@ index 0000000..9977b24
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 5dca87dc8ef72ef6dbea81ceb103898446aa9909 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:25:56 +0100
-Subject: [PATCH] feat(tui): default to GitHub Dark or Light when the themes
- are installed
+Subject: [PATCH 10/46] feat(tui): default to GitHub Dark or Light when the
+ themes are installed
 
 ---
  codex-rs/tui/src/render/highlight.rs | 8 ++++++++
@@ -2569,10 +2569,10 @@ index 463cee7..0885dc2 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From af55b00c4cad236d9c61b5a84c562f4e902d305b Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:25:56 +0100
-Subject: [PATCH] feat(tui): colour the vim badge from the active theme
+Subject: [PATCH 11/46] feat(tui): colour the vim badge from the active theme
 
 ---
  codex-rs/tui/src/miso_vim.rs | 36 ++++++++++++++++++++++++++++++++++++
@@ -2639,10 +2639,11 @@ index 9977b24..80e8b71 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 86d1108a0f07b9746b1d2147f95d8b4b21644ee9 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:37:47 +0100
-Subject: [PATCH] feat(tui): pin a file diff's header while its body scrolls
+Subject: [PATCH 12/46] feat(tui): pin a file diff's header while its body
+ scrolls
 
 ---
  codex-rs/tui/src/transcript_view.rs           |  2 +
@@ -2779,10 +2780,10 @@ index 0000000..95cc423
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 21b95d7efe6cb50422981423f9eb94bcbfb3ba50 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 14:50:38 +0100
-Subject: [PATCH] test(tui): refresh snapshots for the Miso branding and
+Subject: [PATCH 13/46] test(tui): refresh snapshots for the Miso branding and
  pickers
 
 ---
@@ -6808,11 +6809,11 @@ index c57faf1..5ff5965 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 20ef0e1b41e7053288d05f752dbfdb34683f9fae Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:39:02 +0100
-Subject: [PATCH] fix(tui): start the searchable model list on the current
- model
+Subject: [PATCH 14/46] fix(tui): start the searchable model list on the
+ current model
 
 ---
  .../.owned_transcript_tests.rs.pending-snap   |  1 -
@@ -6986,11 +6987,11 @@ index ed44aa9..0000000
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 53a083102ded4756038d3b3144377d4219bdc5c7 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:39:02 +0100
-Subject: [PATCH] test(tui): adapt the picker, patch approval and snapshot
- tests to Miso
+Subject: [PATCH 15/46] test(tui): adapt the picker, patch approval and
+ snapshot tests to Miso
 
 ---
  .../tui/src/app/tests/fresh_sparkle_tests.rs  |  5 ++--
@@ -7614,10 +7615,11 @@ index 30b74bd..c54d4e8 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 537bbfce8986146b5d3a249183b34e02b867bf26 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:42:58 +0100
-Subject: [PATCH] test(tui): update the inline snapshots for the Miso branding
+Subject: [PATCH 16/46] test(tui): update the inline snapshots for the Miso
+ branding
 
 ---
  codex-rs/tui/src/app/owned_transcript_tests.rs           | 4 ++--
@@ -7720,11 +7722,11 @@ index d633f0f..5e87cb9 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 244bfb4e70cd781a0fdace7c60784276008d92a1 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:49 +0100
-Subject: [PATCH] feat(tui): link existing file paths with line numbers through
- OSC 8
+Subject: [PATCH 17/46] feat(tui): link existing file paths with line numbers
+ through OSC 8
 
 ---
  codex-rs/tui/src/chatwidget/constructor.rs   |   1 +
@@ -9020,10 +9022,11 @@ index d87ff78..b09ae8f 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 001a5b6cd83eab93998e411c588c6a40bbe81601 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:54 +0100
-Subject: [PATCH] feat(tui): notify through kitty OSC 99 with a Show action
+Subject: [PATCH 18/46] feat(tui): notify through kitty OSC 99 with a Show
+ action
 
 ---
  codex-rs/config/src/types.rs                 |  3 +
@@ -9282,11 +9285,11 @@ index 577d328..479a4ad 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From de0b652fc1f6b9fff02c731fca6ff3a16aa21f11 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:44:54 +0100
-Subject: [PATCH] feat(tui): add /open, /kdiff and a focusable agents panel for
- kitty overlays
+Subject: [PATCH 19/46] feat(tui): add /open, /kdiff and a focusable agents
+ panel for kitty overlays
 
 ---
  codex-rs/tui/src/app/event_dispatch.rs        |  34 ++++++
@@ -9743,10 +9746,10 @@ index 3a85637..cebe017 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 10e3b43f6079d5334120548350d73e0d0489b2dd Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 14:48:14 +0100
-Subject: [PATCH] feat(tui): add OSC 133 prompt marks and curly failure
+Subject: [PATCH 20/46] feat(tui): add OSC 133 prompt marks and curly failure
  underlines
 
 ---
@@ -10253,10 +10256,10 @@ index 8d6f4b6..6db84e0 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 45ac38c4f736828acc6d3763eacf2c4d61154db8 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:03:45 +0100
-Subject: [PATCH] feat(tui): draw headings with kitty text sizing when
+Subject: [PATCH 21/46] feat(tui): draw headings with kitty text sizing when
  supported
 
 ---
@@ -10806,10 +10809,10 @@ index d8c4bb9..caf6017 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 872f576e3b399a0b51db1c5ed647c758be745d5a Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:03:45 +0100
-Subject: [PATCH] feat(tui): complete paths with Tab in /open
+Subject: [PATCH 22/46] feat(tui): complete paths with Tab in /open
 
 ---
  codex-rs/tui/src/bottom_pane/chat_composer.rs | 10 +++++++
@@ -10915,10 +10918,10 @@ index d7bd412..e0160c9 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 0044157855b25ee6fcb52c336f2e982d03fda129 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:32:59 +0100
-Subject: [PATCH] fix(tui): show /open paths relative to the thread cwd
+Subject: [PATCH 23/46] fix(tui): show /open paths relative to the thread cwd
 
 ---
  codex-rs/tui/src/insert_history.rs  | 14 ++++++++++++++
@@ -11015,10 +11018,10 @@ index e0160c9..cee24c7 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 95aa662866085cf57d7669efb79e6097e40a6050 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 15:34:03 +0100
-Subject: [PATCH] style(tui): format the kitty modules
+Subject: [PATCH 24/46] style(tui): format the kitty modules
 
 ---
  codex-rs/tui/src/miso_kitty/app.rs       |  17 ++-
@@ -11959,11 +11962,11 @@ index b47f165..3cfaf41 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 8b0c2e3b2d2dfa1243ca04c0c8e064d1a63c6dc4 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:58:15 +0100
-Subject: [PATCH] feat(tui): link paths in notice, diff header and tool rows,
- even when wrapped
+Subject: [PATCH 25/46] feat(tui): link paths in notice, diff header and tool
+ rows, even when wrapped
 
 ---
  codex-rs/tui/src/exec_cell/render.rs     | 14 ++--
@@ -12151,10 +12154,11 @@ index 0b08779..4128c50 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 4ddb754ce0d4e43f59e08e57abdc16cc3d52e9d1 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 15:59:45 +0100
-Subject: [PATCH] feat(tui): underline review lead words in agent messages
+Subject: [PATCH 26/46] feat(tui): underline review lead words in agent
+ messages
 
 ---
  codex-rs/tui/src/markdown_render.rs      |  4 ++
@@ -12266,11 +12270,11 @@ index d14e73b..484f311 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From be2877f4dda8aa252909b989dea14f4366ec80b4 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:01:21 +0100
-Subject: [PATCH] feat(tui): show the current hunk's line next to the pinned
- diff header
+Subject: [PATCH 27/46] feat(tui): show the current hunk's line next to the
+ pinned diff header
 
 ---
  .../tui/src/transcript_view/sticky_diff.rs    | 63 +++++++++++++++++++
@@ -12366,11 +12370,11 @@ index 95cc423..16bba68 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 8e296e0d98b2caaeb1c3a67e94d649414a5c3e35 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:03:35 +0100
-Subject: [PATCH] fix(tui): keep typed keys and the kitty remote probe off the
- startup path
+Subject: [PATCH 28/46] fix(tui): keep typed keys and the kitty remote probe
+ off the startup path
 
 ---
  codex-rs/tui/src/miso_kitty/remote.rs | 35 ++++++++++++++----
@@ -12553,11 +12557,11 @@ index bd0abdf..aece30f 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 9b20c7851944090647a6290003303c72cb0ab4fc Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:05:10 +0100
-Subject: [PATCH] feat(tui): colour the agents panel and the route from the
- active theme
+Subject: [PATCH 29/46] feat(tui): colour the agents panel and the route from
+ the active theme
 
 ---
  .../chat_composer/status_surface.rs           | 10 ++++-
@@ -12684,10 +12688,11 @@ index 80e8b71..5c7a3ce 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 050e1babb379490cbc662836e145ad544af25b64 Mon Sep 17 00:00:00 2001
 From: Jonathan <j@local>
 Date: Wed, 23 Dec 2026 16:15:54 +0100
-Subject: [PATCH] style(tui): drop an unneeded mut in the kitty remote probe
+Subject: [PATCH 30/46] style(tui): drop an unneeded mut in the kitty remote
+ probe
 
 ---
  codex-rs/tui/src/miso_kitty/remote.rs | 2 +-
@@ -12710,10 +12715,11 @@ index f1e28c1..75bc92f 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From b72a01e2ea0236d4bc5de6590d58ca78274fa2c0 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:28:34 +0100
-Subject: [PATCH] feat(tui): link the file headers and hunks of the /diff view
+Subject: [PATCH 31/46] feat(tui): link the file headers and hunks of the /diff
+ view
 
 ---
  codex-rs/tui/src/app/event_dispatch.rs        |   8 +-
@@ -13065,11 +13071,11 @@ index 7721f58..65eefe2 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 47fe0d979da489badf5079b4d663ca0de8353570 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:36:50 +0100
-Subject: [PATCH] test(tui): let the two cloud navigation tests share their
- inline snapshots
+Subject: [PATCH 32/46] test(tui): let the two cloud navigation tests share
+ their inline snapshots
 
 ---
  .../tests/.new_session_tests.rs.pending-snap  | 45 ++++++++++++++++++
@@ -13809,11 +13815,11 @@ index 0000000..8a5131e
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 7a5b7b6f897a86d63df83dd52ccd0511ddd73963 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:44:13 +0100
-Subject: [PATCH] feat(tui): caption a viewed image with its name, path and
- size, linked to miso view
+Subject: [PATCH 33/46] feat(tui): caption a viewed image with its name, path
+ and size, linked to miso view
 
 ---
  codex-rs/tui/src/app/event_dispatch.rs        |   4 +-
@@ -14332,11 +14338,11 @@ index d7280f6..514f477 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From e98d362e89eb5598a0ae90db0cbbaf1d3974b42a Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 16:46:23 +0100
-Subject: [PATCH] test(tui): keep the kitty features off in unit tests whatever
- terminal they run in
+Subject: [PATCH 34/46] test(tui): keep the kitty features off in unit tests
+ whatever terminal they run in
 
 ---
  codex-rs/tui/src/miso_kitty/mod.rs | 5 +++++
@@ -14362,10 +14368,10 @@ index 17cbf69..acc8f19 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 4cf4aa7b80310c8c3cd3c92621632aeb48138c9b Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 17:37:14 +0100
-Subject: [PATCH] feat(tui): say so when /kdiff falls back to /diff
+Subject: [PATCH 35/46] feat(tui): say so when /kdiff falls back to /diff
 
 ---
  codex-rs/tui/src/miso_kitty/app.rs | 18 +++++++++++++++++-
@@ -14415,11 +14421,11 @@ index 66b766d..c132e54 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From bc15777b5a13c64d50ad8551fed7ffa02b00515b Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:07:06 +0100
-Subject: [PATCH] feat(tui): add collapsed, grouped and detailed levels for
- tool activity
+Subject: [PATCH 36/46] feat(tui): add collapsed, grouped and detailed levels
+ for tool activity
 
 ---
  codex-rs/tui/src/transcript_view.rs           |   2 +
@@ -14819,11 +14825,11 @@ index 3596bd7..ae99db1 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From c00bdf0f7d1561b39ba0d41066888a470520be01 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:07:06 +0100
-Subject: [PATCH] feat(tui): cycle the activity level with ctrl+o and move copy
- to alt+c
+Subject: [PATCH 37/46] feat(tui): cycle the activity level with ctrl+o and
+ move copy to alt+c
 
 ---
  codex-rs/config/src/tui_keymap.rs             |  2 +
@@ -15902,10 +15908,11 @@ index 4a6d5cc..aa6ccf7 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 4dd46e414a94f59b2a40132f08d34747f06770a7 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:30:03 +0100
-Subject: [PATCH] test(tui): press alt+c where the copy tests pressed ctrl+o
+Subject: [PATCH 38/46] test(tui): press alt+c where the copy tests pressed
+ ctrl+o
 
 ---
  codex-rs/tui/src/app/tests/local_command_scroll_tests.rs | 2 +-
@@ -15942,11 +15949,11 @@ index 815bcd1..0fd956c 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 6098cf063a47a156eb8093a4c4d01a8026072d21 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:43:45 +0100
-Subject: [PATCH] test(tui): refresh the warning and patch approval snapshots
- for the copy key and hunk line
+Subject: [PATCH 39/46] test(tui): refresh the warning and patch approval
+ snapshots for the copy key and hunk line
 
 ---
  ...warning_notice_tests__elevated_launch_warning_center.snap | 2 +-
@@ -16062,10 +16069,11 @@ index 1ea79eb..aacc6d7 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 6ca32d6e6703163b25d7f54f6d8a2f8d7af85008 Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:09:53 +0100
-Subject: [PATCH] feat(tui): open an agent's live log with a click on its row
+Subject: [PATCH 40/46] feat(tui): open an agent's live log with a click on its
+ row
 
 ---
  codex-rs/tui/src/bottom_pane/mod.rs |  30 +++++
@@ -16379,10 +16387,11 @@ index 47afa78..d94cabf 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From bdefae78aff9560f30346a16e2216fa13ecb2c3d Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 12:45:43 +0100
-Subject: [PATCH] feat(tui): preview attached images under the user's message
+Subject: [PATCH 41/46] feat(tui): preview attached images under the user's
+ message
 
 ---
  codex-rs/tui/src/app/history_ui.rs            |  16 +-
@@ -17236,10 +17245,11 @@ index fd6a2d8..0acd421 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 1b1cb1ec2b25b7f871cd3ebbbcdd2c7a1b62ff0f Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 13:14:17 +0100
-Subject: [PATCH] feat(tui): show attached images twice as large as viewed ones
+Subject: [PATCH 42/46] feat(tui): show attached images twice as large as
+ viewed ones
 
 ---
  codex-rs/tui/src/transcript_image.rs                     | 9 +++++++--
@@ -17339,10 +17349,10 @@ index 6b17b89..da3f490 100644
 2.56.1
 
 
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 4c383dfb0fcf09139993ecd2731527dbeba297bb Mon Sep 17 00:00:00 2001
 From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 19:12:40 +0100
-Subject: [PATCH] feat(tui): open /diff in nvim and drop /kdiff
+Subject: [PATCH 43/46] feat(tui): open /diff in nvim and drop /kdiff
 
 ---
  codex-rs/tui/src/app_event.rs                 |  2 +-
@@ -17741,6 +17751,3163 @@ index cebe017..d411479 100644
              | SlashCommand::DebugConfig
              | SlashCommand::Ps
              | SlashCommand::Stop
+-- 
+2.56.1
+
+
+From 3436ffe18a2fdf73b95adceb7b67829533c31032 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 03:34:50 +0100
+Subject: [PATCH 44/46] feat(tui): start with diffs and commands folded
+
+---
+ .../tui/src/app/tests/patch_approval_tests.rs | 29 +++++++++++++++++--
+ ...tests__patch_approval_expanded_inline.snap | 12 ++++----
+ .../tui/src/transcript_view/detail_level.rs   | 10 +++++--
+ codex-rs/tui/src/transcript_view/layout.rs    | 12 +++++---
+ codex-rs/tui/src/transcript_view_tests.rs     |  2 +-
+ 5 files changed, 50 insertions(+), 15 deletions(-)
+
+diff --git a/codex-rs/tui/src/app/tests/patch_approval_tests.rs b/codex-rs/tui/src/app/tests/patch_approval_tests.rs
+index db30407..5a5da5c 100644
+--- a/codex-rs/tui/src/app/tests/patch_approval_tests.rs
++++ b/codex-rs/tui/src/app/tests/patch_approval_tests.rs
+@@ -7,6 +7,9 @@ use crate::chatwidget::tests::helpers::normalize_snapshot_paths;
+ use crate::custom_terminal::test_support::last_rendered_buffer;
+ use codex_app_server_protocol::FileChangeApprovalDecision;
+ use codex_app_server_protocol::PatchApplyStatus;
++use crossterm::event::MouseButton;
++use crossterm::event::MouseEvent;
++use crossterm::event::MouseEventKind;
+ use pretty_assertions::assert_eq;
+ use ratatui::layout::Rect;
+ use tokio::sync::mpsc::UnboundedReceiver;
+@@ -198,9 +201,31 @@ async fn active_patch_approval_pager_preserves_changes_and_accepts_once() -> Res
+     }
+     let size = tui.terminal.size()?;
+     app.render_owned_transcript(&mut tui, size)?;
+-    // Miso opens a file diff in full at first, so the stock "Show details" click is not needed.
++    let collapsed = buffer_text(last_rendered_buffer(&tui.terminal));
++    assert!(!collapsed.contains("+delta"));
++    let (column, row) = collapsed
++        .lines()
++        .enumerate()
++        .find_map(|(row, line)| line.find("+ Show details").map(|column| (column, row)))
++        .expect("visible patch disclosure");
++    for kind in [
++        MouseEventKind::Down(MouseButton::Left),
++        MouseEventKind::Up(MouseButton::Left),
++    ] {
++        app.handle_tui_event(
++            &mut tui,
++            &mut app_server,
++            TuiEvent::Mouse(MouseEvent {
++                kind,
++                column: column as u16,
++                row: row as u16,
++                modifiers: KeyModifiers::NONE,
++            }),
++        )
++        .await?;
++    }
++    app.render_owned_transcript(&mut tui, size)?;
+     let expanded = buffer_text(last_rendered_buffer(&tui.terminal));
+-    assert!(expanded.contains("Hide details"), "{expanded}");
+     insta::with_settings!({snapshot_path => "../../snapshots"}, {
+         insta::assert_snapshot!("patch_approval_expanded_inline", normalize_snapshot_paths(expanded));
+     });
+diff --git a/codex-rs/tui/src/snapshots/codex_tui__app__tests__patch_approval_tests__patch_approval_expanded_inline.snap b/codex-rs/tui/src/snapshots/codex_tui__app__tests__patch_approval_tests__patch_approval_expanded_inline.snap
+index aacc6d7..596fac2 100644
+--- a/codex-rs/tui/src/snapshots/codex_tui__app__tests__patch_approval_tests__patch_approval_expanded_inline.snap
++++ b/codex-rs/tui/src/snapshots/codex_tui__app__tests__patch_approval_tests__patch_approval_expanded_inline.snap
+@@ -2,15 +2,15 @@
+ source: tui/src/app/tests/patch_approval_tests.rs
+ expression: normalize_snapshot_paths(expanded)
+ ---
+-  └ a-added.txt (+4 -0)  · line 1
++• Edited 3 files (+5 -2)
++  └ a-added.txt (+4 -0)
++    1 +alpha
++    2 +beta
++    3 +gamma
++    4 +delta
+ 
+   └ m-updated.txt (+1 -1)
+     1 -old
+-    1 +new
+-
+-  └ z-deleted.txt (+0 -1)
+-    1 -removed
+-    − Hide details
+ 
+ 
+   Would you like to make the following edits?
+diff --git a/codex-rs/tui/src/transcript_view/detail_level.rs b/codex-rs/tui/src/transcript_view/detail_level.rs
+index fc7e1e1..b64ba63 100644
+--- a/codex-rs/tui/src/transcript_view/detail_level.rs
++++ b/codex-rs/tui/src/transcript_view/detail_level.rs
+@@ -63,9 +63,14 @@ impl DetailLevel {
+ const LEVEL_FILE: &str = "miso-detail-level";
+ 
+ impl DetailLevel {
+-    /// The level saved by an earlier session, if any.
++    /// The level saved by an earlier session, if any. The detailed level lasts for its session
++    /// only: a new one starts with every command and diff folded.
+     pub(crate) fn load_saved(codex_home: &std::path::Path) -> Option<Self> {
+-        Self::parse(&std::fs::read_to_string(codex_home.join(LEVEL_FILE)).ok()?)
++        let saved = Self::parse(&std::fs::read_to_string(codex_home.join(LEVEL_FILE)).ok()?)?;
++        Some(match saved {
++            Self::Detailed => Self::Grouped,
++            level => level,
++        })
+     }
+ 
+     pub(crate) fn save(self, codex_home: &std::path::Path) {
+@@ -90,6 +95,7 @@ impl TranscriptView {
+             let opened = std::mem::take(&mut self.disclosure.detail_opened);
+             self.disclosure.expanded.retain(|id| !opened.contains(id));
+             self.disclosure.detail_seen.clear();
++            self.disclosure.auto_opened.clear();
+             self.disclosure.detail_rev = 0;
+         }
+         self.disclosure.focused = None;
+diff --git a/codex-rs/tui/src/transcript_view/layout.rs b/codex-rs/tui/src/transcript_view/layout.rs
+index f9bc014..a3ba63e 100644
+--- a/codex-rs/tui/src/transcript_view/layout.rs
++++ b/codex-rs/tui/src/transcript_view/layout.rs
+@@ -200,12 +200,16 @@ impl TranscriptView {
+     ) -> CellPresentation {
+         let ids = cell.activity_ids();
+         let disclosure = !self.detailed && mode == HistoryRenderMode::Rich && !ids.is_empty();
+-        // A file diff is the point of an edit: show it in full at first, as a reader of a
+-        // pull request would, and let the reader fold it.
+-        if disclosure && cell.as_any().is::<crate::history_cell::PatchHistoryCell>() {
++        // A file diff stays folded until the reader opens it, except at the detailed level,
++        // which opens each one once so that a later manual fold sticks.
++        if disclosure
++            && self.disclosure.level == DetailLevel::Detailed
++            && cell.as_any().is::<crate::history_cell::PatchHistoryCell>() {
+             for id in &ids {
+                 if self.disclosure.auto_opened.insert(id.clone()) {
+-                    self.disclosure.expanded.insert(id.clone());
++                    if self.disclosure.expanded.insert(id.clone()) {
++                        self.disclosure.detail_opened.insert(id.clone());
++                    }
+                 }
+             }
+         }
+diff --git a/codex-rs/tui/src/transcript_view_tests.rs b/codex-rs/tui/src/transcript_view_tests.rs
+index ae99db1..f39ff24 100644
+--- a/codex-rs/tui/src/transcript_view_tests.rs
++++ b/codex-rs/tui/src/transcript_view_tests.rs
+@@ -2069,7 +2069,7 @@ fn detail_level_cycles_and_round_trips_through_its_name() {
+     let dir = tempfile::tempdir().unwrap();
+     assert_eq!(DetailLevel::load_saved(dir.path()), None);
+     DetailLevel::Detailed.save(dir.path());
+-    assert_eq!(DetailLevel::load_saved(dir.path()), Some(DetailLevel::Detailed));
++    assert_eq!(DetailLevel::load_saved(dir.path()), Some(DetailLevel::Grouped));
+     assert_eq!(TranscriptView::default().detail_level(), DetailLevel::Collapsed);
+ }
+ 
+-- 
+2.56.1
+
+
+From ef04ac27bdfbb460cabe03da28b3dc2d7cf5b2c5 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 03:34:50 +0100
+Subject: [PATCH 45/46] feat(tui): show pictures in cards that a click enlarges
+
+---
+ codex-rs/tui/src/app.rs                       |   7 +-
+ codex-rs/tui/src/app/link_hover.rs            |  25 +-
+ codex-rs/tui/src/app/owned_transcript.rs      |  16 +-
+ .../tui/src/app/owned_transcript_tests.rs     |  84 ++++--
+ ...ript__tests__composer_thumbnail_strip.snap |  10 -
+ .../chat_composer/status_surface_tests.rs     |   1 +
+ codex-rs/tui/src/chatwidget/rendering.rs      |   2 +
+ codex-rs/tui/src/dot/dot_tests.rs             |   7 +-
+ .../tui/src/history_cell/miso_user_images.rs  |   5 +-
+ codex-rs/tui/src/history_cell/patches.rs      |   6 +
+ codex-rs/tui/src/miso_kitty/caption.rs        |  24 ++
+ codex-rs/tui/src/transcript_image.rs          |  91 +++++-
+ codex-rs/tui/src/transcript_image/composer.rs | 104 ++++++-
+ codex-rs/tui/src/transcript_view.rs           |   5 +
+ .../tui/src/transcript_view/disclosure.rs     |   7 +
+ .../tui/src/transcript_view/image_requests.rs |  80 ++++-
+ .../tui/src/transcript_view/image_zoom.rs     | 138 +++++++++
+ codex-rs/tui/src/transcript_view/input.rs     |  28 ++
+ codex-rs/tui/src/transcript_view/layout.rs    | 105 +++++--
+ .../tui/src/transcript_view/layout_tests.rs   | 281 +++++++++++++++---
+ .../src/transcript_view/miso_attachments.rs   | 187 +++++++-----
+ ...out__tests__consecutive_viewed_images.snap |  28 ++
+ ...tests__fullscreen_image_artifact_rows.snap |  44 ++-
+ ...ests__user_images__user_image_only_12.snap |   6 +-
+ ...ests__user_images__user_image_only_24.snap |   8 +-
+ ...ests__user_images__user_image_only_60.snap |   9 +-
+ ...ests__user_images__user_image_preview.snap |  11 +-
+ ...ts__user_images__user_images_in_order.snap |  24 +-
+ codex-rs/tui/src/transcript_view/text.rs      |   3 +
+ .../tui/src/transcript_view/text_images.rs    |  64 +++-
+ .../tui/src/transcript_view/turn_details.rs   |   8 +-
+ 31 files changed, 1176 insertions(+), 242 deletions(-)
+ delete mode 100644 codex-rs/tui/src/app/snapshots/codex_tui__app__owned_transcript__tests__composer_thumbnail_strip.snap
+ create mode 100644 codex-rs/tui/src/transcript_view/image_zoom.rs
+ create mode 100644 codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__consecutive_viewed_images.snap
+
+diff --git a/codex-rs/tui/src/app.rs b/codex-rs/tui/src/app.rs
+index 49385ca..7afc6dd 100644
+--- a/codex-rs/tui/src/app.rs
++++ b/codex-rs/tui/src/app.rs
+@@ -1766,7 +1766,12 @@ impl App {
+                 && crate::projectless::has_only_local_environments(&self.environment_manager)
+         });
+         self.chat_widget
+-            .prepare_composer_images(protocol, cell_size, &tui.frame_requester());
++            .prepare_composer_images(
++                protocol,
++                cell_size,
++                /*floating*/ tui.is_owned_screen(),
++                &tui.frame_requester(),
++            );
+         protocol
+     }
+ 
+diff --git a/codex-rs/tui/src/app/link_hover.rs b/codex-rs/tui/src/app/link_hover.rs
+index 07be176..59dcd30 100644
+--- a/codex-rs/tui/src/app/link_hover.rs
++++ b/codex-rs/tui/src/app/link_hover.rs
+@@ -87,6 +87,13 @@ impl App {
+             {
+                 return Some(area);
+             }
++            // Miso: the border of a picture's card.
++            if ordinary_input
++                && mouse.modifiers.is_empty()
++                && let Some(area) = self.transcript_view.image_card_at(point)
++            {
++                return Some(area);
++            }
+             if let Some(area) = self.chat_widget.warning_notice_at(point) {
+                 return Some(area);
+             }
+@@ -274,7 +281,11 @@ impl App {
+             && tui
+                 .link_hover
+                 .mouse
+-                .is_some_and(|mouse| self.transcript_link_at(mouse).is_some())
++                .is_some_and(|mouse| {
++                    self.transcript_link_at(mouse).is_some()
++                        || mouse.modifiers.is_empty()
++                            && self.transcript_view.has_image_at(mouse.column, mouse.row)
++                })
+         {
+             PointerShape::Link
+         } else {
+@@ -317,6 +328,18 @@ fn painted_link_area(buf: &Buffer, point: Position) -> Option<Rect> {
+     destination.map(|_| Rect::new(start, point.y, column - start, /*height*/ 1))
+ }
+ 
++/// Miso: the borders are dim until the pointer is on the picture.
++pub(super) fn light_card_border(area: Rect, buf: &mut Buffer) {
++    let area = area.intersection(buf.area);
++    for point in area.positions() {
++        let side = point.x == area.x || point.x + 1 == area.right();
++        let cell = &mut buf[point];
++        if side || matches!(cell.symbol(), "─") {
++            cell.modifier.remove(Modifier::DIM);
++        }
++    }
++}
++
+ pub(super) fn paint_hover_foreground(area: Rect, buf: &mut Buffer) {
+     for point in area.intersection(buf.area).positions() {
+         let cell = &mut buf[point];
+diff --git a/codex-rs/tui/src/app/owned_transcript.rs b/codex-rs/tui/src/app/owned_transcript.rs
+index 89b01f2..35fce44 100644
+--- a/codex-rs/tui/src/app/owned_transcript.rs
++++ b/codex-rs/tui/src/app/owned_transcript.rs
+@@ -155,6 +155,11 @@ impl PreparedConversation {
+         if chat_widget.no_modal_or_popup_active() {
+             frame.image_placements.extend(view.image_placements());
+             if let Some(previews) = &chat_widget.composer_images {
++                let transcript = Rect {
++                    height: bottom_area.y.saturating_sub(self.area.y),
++                    ..self.area
++                };
++                previews.paint_cards(transcript, frame.buffer, &mut frame.image_placements);
+                 frame.image_placements.extend(previews.placements.take());
+             }
+         }
+@@ -889,7 +894,16 @@ impl App {
+                 self.conversation_frame.close_buttons = buttons;
+             }
+             if let Some(area) = self.hover_target_area(hover_mouse, frame.buffer) {
+-                super::link_hover::paint_hover_foreground(area, frame.buffer);
++                // Miso: a picture's card keeps its colours; only its border lights up.
++                let card = hover_mouse.and_then(|mouse| {
++                    self.transcript_view
++                        .image_card_at((mouse.column, mouse.row).into())
++                });
++                if card == Some(area) {
++                    super::link_hover::light_card_border(area, frame.buffer);
++                } else {
++                    super::link_hover::paint_hover_foreground(area, frame.buffer);
++                }
+             }
+             if let Some(center) = center {
+                 self.paint_command_center(frame, center, available, &frames, center_hints);
+diff --git a/codex-rs/tui/src/app/owned_transcript_tests.rs b/codex-rs/tui/src/app/owned_transcript_tests.rs
+index b0a064a..2663cd8 100644
+--- a/codex-rs/tui/src/app/owned_transcript_tests.rs
++++ b/codex-rs/tui/src/app/owned_transcript_tests.rs
+@@ -1997,7 +1997,12 @@ async fn ctrl_o_cycles_the_detail_level_without_focus_and_remembers_it() -> Resu
+     for expected in [DetailLevel::Detailed, DetailLevel::Collapsed, DetailLevel::Grouped] {
+         app.handle_tui_event(&mut tui, &mut app_server, ctrl_o()).await?;
+         assert_eq!(app.detail_level, Some(expected));
+-        assert_eq!(DetailLevel::load_saved(&home), Some(expected));
++        // The detailed level is not carried over to the next session.
++        let restored = match expected {
++            DetailLevel::Detailed => DetailLevel::Grouped,
++            level => level,
++        };
++        assert_eq!(DetailLevel::load_saved(&home), Some(restored));
+         app.render_owned_transcript(&mut tui, Size::new(/*width*/ 80, /*height*/ 24))?;
+         assert_eq!(app.transcript_view.detail_level(), expected);
+     }
+@@ -2537,7 +2542,8 @@ async fn composer_thumbnails_follow_draft_deletion_and_resize() -> Result<()> {
+     let replacement = dir.path().join("photo.jpg");
+     image::RgbImage::from_pixel(4096, 3072, image::Rgb([64; 3])).save(&replacement)?;
+ 
+-    for owned in [false, true] {
++    // The fullscreen view shows floating cards instead (see the next test).
++    for owned in [false] {
+         image::RgbaImage::new(/*width*/ 4, /*height*/ 400).save(&portrait)?;
+         let mut app = crate::app::test_support::make_test_app().await;
+         let mut tui = crate::tui::test_support::make_test_tui()?;
+@@ -2580,24 +2586,6 @@ async fn composer_thumbnails_follow_draft_deletion_and_resize() -> Result<()> {
+ 
+         let buffer = last_rendered_buffer(&tui.terminal);
+         assert!(buffer_text(buffer).contains("+1"));
+-        if owned {
+-            // The terminal paints graphics after its text buffer. Mark their footprints
+-            // for this snapshot of the strip and the first editable line.
+-            let mut strip = buffer.clone();
+-            for placement in placements {
+-                for position in placement.area.positions() {
+-                    strip[position].set_symbol("░");
+-                }
+-            }
+-            let snapshot = buffer_text(&strip)
+-                .lines()
+-                .skip(usize::from(placements[0].area.y - strip.area.y))
+-                .take(6)
+-                .collect::<Vec<_>>()
+-                .join("\n");
+-            insta::assert_snapshot!("composer_thumbnail_strip", snapshot);
+-        }
+-
+         let wide = Size::new(/*width*/ 60, /*height*/ 24);
+         app.render_chat_widget_frame(&mut tui, wide)?;
+         assert_eq!(tui.retained_images.len(), 3);
+@@ -2648,6 +2636,62 @@ async fn composer_thumbnails_follow_draft_deletion_and_resize() -> Result<()> {
+     Ok(())
+ }
+ 
++#[tokio::test]
++async fn draft_pictures_float_over_the_transcript_above_the_composer() -> Result<()> {
++    use crate::custom_terminal::test_support::last_rendered_buffer;
++    use crate::pets::ImageProtocol;
++    use crate::pets::PetImageSupport;
++
++    let dir = tempfile::tempdir()?;
++    let paths = ["a.png", "b.png", "c.png"].map(|name| dir.path().join(name));
++    for path in &paths {
++        image::RgbImage::from_pixel(320, 160, image::Rgb([25, 100, 200])).save(path)?;
++    }
++    let mut app = crate::app::test_support::make_test_app().await;
++    let mut tui = crate::tui::test_support::make_test_tui()?;
++    tui.set_owned_screen(/*owned*/ true)?;
++    app.chat_widget
++        .set_pet_image_support_for_tests(PetImageSupport::Supported(ImageProtocol::Kitty));
++    let size = Size::new(/*width*/ 80, /*height*/ 24);
++    app.render_chat_widget_frame(&mut tui, size)?;
++    let composer_row = |tui: &crate::tui::Tui, text: &str| {
++        buffer_text(last_rendered_buffer(&tui.terminal))
++            .lines()
++            .position(|line| line.contains(text))
++    };
++    app.chat_widget
++        .attach_images(paths, ClipboardPasteContext::Composer);
++    let mut frames = crate::tui::test_support::record_frame_requests(&mut tui);
++    app.render_chat_widget_frame(&mut tui, size)?;
++    let before = composer_row(&tui, "[Image #1]").unwrap();
++    // 80 columns hold two of the three cards.
++    let first = tokio::time::timeout(std::time::Duration::from_secs(10), async {
++        loop {
++            let text = buffer_text(last_rendered_buffer(&tui.terminal));
++            if text.contains("+1") {
++                return Ok::<_, color_eyre::Report>(text);
++            }
++            frames.recv().await.unwrap();
++            app.render_chat_widget_frame(&mut tui, size)?;
++        }
++    })
++    .await??;
++    assert_eq!(tui.retained_images.len(), 2);
++    let areas: Vec<_> = tui.retained_images.iter().map(|image| image.area).collect();
++    assert!(areas.iter().all(|area| area.height <= 8 && area.right() < 78));
++    assert_eq!(areas.iter().map(|area| area.right()).max(), Some(77));
++    // The draft keeps its place: the cards take no rows of the composer.
++    assert_eq!(composer_row(&tui, "[Image #1]"), Some(before));
++    assert!(areas.iter().all(|area| usize::from(area.bottom()) < before));
++    assert_eq!(first.matches('╭').count() - first.matches('╰').count(), 0);
++
++    // Too low for a card: only the references stay.
++    app.render_chat_widget_frame(&mut tui, Size::new(80, 9))?;
++    assert!(tui.retained_images.is_empty());
++    tui.set_owned_screen(/*owned*/ false)?;
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn fullscreen_composer_remote_images_leave_an_editable_prompt_row() -> Result<()> {
+     let mut app = crate::app::test_support::make_test_app().await;
+diff --git a/codex-rs/tui/src/app/snapshots/codex_tui__app__owned_transcript__tests__composer_thumbnail_strip.snap b/codex-rs/tui/src/app/snapshots/codex_tui__app__owned_transcript__tests__composer_thumbnail_strip.snap
+deleted file mode 100644
+index 4e04535..0000000
+--- a/codex-rs/tui/src/app/snapshots/codex_tui__app__owned_transcript__tests__composer_thumbnail_strip.snap
++++ /dev/null
+@@ -1,10 +0,0 @@
+----
+-source: tui/src/app/owned_transcript_tests.rs
+-expression: snapshot
+----
+-  ░░░░░░ ░░░░░░ +1
+-  ░░░░░░ ░░░░░░
+-  ░░░░░░ ░░░░░░
+-
+-› [Image #2][Image
+-  #1][Image #3]
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer/status_surface_tests.rs b/codex-rs/tui/src/bottom_pane/chat_composer/status_surface_tests.rs
+index 28ec96e..a67d52b 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer/status_surface_tests.rs
++++ b/codex-rs/tui/src/bottom_pane/chat_composer/status_surface_tests.rs
+@@ -367,6 +367,7 @@ fn thumbnails_fit_after_basic_footer_rows_and_before_extra_status() {
+     let previews = crate::transcript_image::composer::ComposerImages::for_terminal(
+         crate::pets::ImageProtocol::Kitty,
+         /*cell_size*/ None,
++        /*floating*/ false,
+         /*previous*/ None,
+         &crate::tui::FrameRequester::test_dummy(),
+     )
+diff --git a/codex-rs/tui/src/chatwidget/rendering.rs b/codex-rs/tui/src/chatwidget/rendering.rs
+index fdbfc2b..6276c45 100644
+--- a/codex-rs/tui/src/chatwidget/rendering.rs
++++ b/codex-rs/tui/src/chatwidget/rendering.rs
+@@ -225,6 +225,7 @@ impl ChatWidget {
+         &mut self,
+         protocol: Option<crate::pets::ImageProtocol>,
+         cell_size: Option<(u32, u32)>,
++        floating: bool,
+         frames: &crate::tui::FrameRequester,
+     ) {
+         self.composer_images = protocol
+@@ -236,6 +237,7 @@ impl ChatWidget {
+                 crate::transcript_image::composer::ComposerImages::for_terminal(
+                     protocol,
+                     cell_size,
++                    floating,
+                     self.composer_images.take(),
+                     frames,
+                 )
+diff --git a/codex-rs/tui/src/dot/dot_tests.rs b/codex-rs/tui/src/dot/dot_tests.rs
+index cbfe444..965ff32 100644
+--- a/codex-rs/tui/src/dot/dot_tests.rs
++++ b/codex-rs/tui/src/dot/dot_tests.rs
+@@ -446,11 +446,8 @@ async fn restored_dot_reply_shows_draft_thumbnails_above_editable_text() -> colo
+         .chunks(76)
+         .map(|row| row.iter().map(ratatui::buffer::Cell::symbol).collect())
+         .collect();
+-    assert!(
+-        lines[..tile.area.y as usize]
+-            .iter()
+-            .any(|line| line.contains("Replying to"))
+-    );
++    // The card floats over the transcript, so the reply context and the draft stay below it.
++    assert!(lines.iter().any(|line| line.contains("Replying to")));
+     assert!(
+         lines[tile.area.bottom() as usize..]
+             .iter()
+diff --git a/codex-rs/tui/src/history_cell/miso_user_images.rs b/codex-rs/tui/src/history_cell/miso_user_images.rs
+index db0e165..0479932 100644
+--- a/codex-rs/tui/src/history_cell/miso_user_images.rs
++++ b/codex-rs/tui/src/history_cell/miso_user_images.rs
+@@ -11,12 +11,10 @@ use super::UserHistoryCell;
+ /// Pictures previewed per message; the rest stay a label in the text.
+ pub(crate) const MAX_PREVIEWS: usize = 4;
+ 
+-/// A local picture of a user message that can be previewed and opened from its caption.
++/// A local picture of a user message that can be previewed.
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub(crate) struct AttachedImage {
+     pub(crate) path: PathBuf,
+-    /// `file://` destination of the caption, for `miso view` through kitty's open-actions.
+-    pub(crate) url: Option<String>,
+ }
+ 
+ impl UserHistoryCell {
+@@ -49,6 +47,5 @@ fn attached_image(path: &std::path::Path) -> Option<AttachedImage> {
+     crate::terminal_hyperlinks::TerminalHyperlink::viewed_image(0..0, path)?;
+     Some(AttachedImage {
+         path: path.to_path_buf(),
+-        url: crate::miso_kitty::links::caption_url(path, /*page*/ None),
+     })
+ }
+diff --git a/codex-rs/tui/src/history_cell/patches.rs b/codex-rs/tui/src/history_cell/patches.rs
+index 149999e..e20649a 100644
+--- a/codex-rs/tui/src/history_cell/patches.rs
++++ b/codex-rs/tui/src/history_cell/patches.rs
+@@ -208,6 +208,12 @@ impl ViewImageHistoryCell {
+         self.link = self
+             .image_path()
+             .and_then(|path| TerminalHyperlink::viewed_image(start..end, path.as_path()));
++        if self.pdf_page.is_none() {
++            // Miso: `miso serve` renders the pages of a PDF an agent read and notes their origin.
++            self.pdf_page = self
++                .image_path()
++                .and_then(|path| crate::miso_kitty::caption::PdfPage::of_rendered(path.as_path()));
++        }
+         self.caption = self.link.is_some().then(|| self.local_caption()).flatten();
+     }
+ 
+diff --git a/codex-rs/tui/src/miso_kitty/caption.rs b/codex-rs/tui/src/miso_kitty/caption.rs
+index e6c60cf..5cce85d 100644
+--- a/codex-rs/tui/src/miso_kitty/caption.rs
++++ b/codex-rs/tui/src/miso_kitty/caption.rs
+@@ -87,6 +87,20 @@ pub(crate) struct PdfPage {
+     pub(crate) page: u32,
+ }
+ 
++impl PdfPage {
++    /// The origin noted beside a rendered page: `<png>.source` holds the page, then the path.
++    pub(crate) fn of_rendered(png: &Path) -> Option<Self> {
++        let mut source = png.as_os_str().to_owned();
++        source.push(".source");
++        let text = std::fs::read_to_string(source).ok()?;
++        let (page, pdf) = text.split_once('\n')?;
++        Some(Self {
++            pdf: PathBuf::from(pdf.trim_end_matches('\n')),
++            page: page.trim().parse().ok()?,
++        })
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -104,6 +118,16 @@ mod tests {
+         assert_eq!(shown_path(Path::new("/home/u"), None, home), "/home/u");
+     }
+ 
++    #[test]
++    fn a_rendered_page_knows_its_document() {
++        let dir = tempfile::tempdir().unwrap();
++        let png = dir.path().join("notes.pdf-page-2.png");
++        assert_eq!(PdfPage::of_rendered(&png), None);
++        std::fs::write(dir.path().join("notes.pdf-page-2.png.source"), "2\n/w/my notes.pdf").unwrap();
++        let page = PdfPage { pdf: "/w/my notes.pdf".into(), page: 2 };
++        assert_eq!(PdfPage::of_rendered(&png), Some(page));
++    }
++
+     #[test]
+     fn the_caption_names_the_file_its_path_and_its_size() {
+         let p = Path::new("/home/u/Projects/miso-test/assets/snake.png");
+diff --git a/codex-rs/tui/src/transcript_image.rs b/codex-rs/tui/src/transcript_image.rs
+index 4fa6c74..cefaa48 100644
+--- a/codex-rs/tui/src/transcript_image.rs
++++ b/codex-rs/tui/src/transcript_image.rs
+@@ -73,8 +73,10 @@ pub(crate) enum PreviewKind {
+     Inspected,
+     Generated,
+     Inline,
+-    /// Miso: a picture the user attached, larger than a viewed one so a screenshot is readable.
++    /// Miso: a picture the user attached, shown in a card; a click enlarges it.
+     Attached,
++    /// Miso: enlarged by a click, up to this many terminal rows.
++    Expanded { rows: u16 },
+ }
+ 
+ impl TranscriptImage {
+@@ -118,14 +120,15 @@ impl PreparedImage {
+         if columns == 0 {
+             return None;
+         }
++        if let PreviewKind::Expanded { rows } = kind {
++            return Self::expand_for_cells(preview, columns, rows, protocol, cell_size);
++        }
+         // Sixel paints physical pixels. Guessing could paint outside the reserved rows.
+         let (cell_width, cell_height) = match protocol {
+             ImageProtocol::Sixel => cell_size?,
+             ImageProtocol::Kitty | ImageProtocol::KittyLocalFile => match kind {
+-                PreviewKind::Inspected => (8, 16),
+-                PreviewKind::Generated | PreviewKind::Inline | PreviewKind::Attached => {
+-                    cell_size.unwrap_or((8, 16))
+-                }
++                PreviewKind::Expanded { .. } => unreachable!(),
++                _ => cell_size.unwrap_or((8, 16)),
+             },
+         };
+         let (width, height) = preview.size;
+@@ -148,8 +151,10 @@ impl PreparedImage {
+             (ImageProtocol::Sixel, PreviewKind::Inspected | PreviewKind::Attached) => {
+                 (columns.min(48), 160, 80.min(6 * cell_height))
+             }
+-            (_, PreviewKind::Inspected) => (columns.min(48), 384, 6 * cell_height),
+-            (_, PreviewKind::Attached) => (columns.min(80), u32::MAX, 12 * cell_height),
++            (_, PreviewKind::Expanded { .. }) => unreachable!(),
++            (_, PreviewKind::Inspected | PreviewKind::Attached) => {
++                (columns.min(48), u32::MAX, 8 * cell_height)
++            }
+             (_, PreviewKind::Generated | PreviewKind::Inline) => {
+                 let ratio = f64::from(width) / f64::from(height);
+                 let max_width = if ratio >= 2.0 {
+@@ -171,7 +176,7 @@ impl PreparedImage {
+         let max_height = max_height.min(crate::image_decode::MAX_PREVIEW_EDGE);
+         let mut pixels = preview.thumbnail(max_width, max_height).into_rgba8();
+         let content_size = pixels.dimensions();
+-        if kind != PreviewKind::Inspected && protocol != ImageProtocol::Sixel {
++        if protocol != ImageProtocol::Sixel {
+             pixels = pad_to_cells(pixels, cell_width, cell_height);
+         }
+         let image = Arc::new(TranscriptImage {
+@@ -190,9 +195,73 @@ impl PreparedImage {
+         })
+     }
+ 
+-    /// Miso: the pixel size of the file this was made from, for a caption.
+-    pub(crate) fn source_size(&self) -> (u32, u32) {
+-        self.source_size
++    /// Fill the requested cells. Kitty scales the raster to them, so its resolution can stay
++    /// bounded on large terminals; Sixel paints physical pixels and gets a smaller picture.
++    fn expand_for_cells(
++        preview: &Preview,
++        columns: u16,
++        rows: u16,
++        protocol: ImageProtocol,
++        cell_size: Option<(u32, u32)>,
++    ) -> Option<Self> {
++        const MAX_PIXELS: f64 = 1024.0 * 1024.0;
++        const MAX_SIXEL_PIXELS: f64 = 320.0 * 240.0;
++        // A small picture still grows visibly, without filling the screen with blur.
++        const MAX_ENLARGEMENT: f64 = 2.0;
++        let sixel = protocol == ImageProtocol::Sixel;
++        let (cell_width, cell_height) = if sixel {
++            cell_size?
++        } else {
++            cell_size.unwrap_or((8, 16))
++        };
++        let (cell_w, cell_h) = (f64::from(cell_width), f64::from(cell_height));
++        let (width, height) = (f64::from(preview.size.0), f64::from(preview.size.1));
++        let mut scale = (f64::from(columns) * cell_w / width)
++            .min(f64::from(rows.max(1)) * cell_h / height)
++            .min(if sixel { 1.0 } else { MAX_ENLARGEMENT });
++        if sixel {
++            scale = scale.min((MAX_SIXEL_PIXELS / (width * height)).sqrt());
++        }
++        let (shown_width, shown_height) = (width * scale, height * scale);
++        let image_columns = ((shown_width / cell_w).ceil() as u16).clamp(1, columns);
++        let image_rows = ((shown_height / cell_h).ceil() as u16).clamp(1, rows.max(1));
++        let canvas_width = f64::from(image_columns) * cell_w;
++        let canvas_height = f64::from(image_rows) * cell_h;
++        let density = if sixel {
++            1.0
++        } else {
++            (f64::from(preview.image.width()) / shown_width)
++                .min((MAX_PIXELS / (canvas_width * canvas_height)).sqrt())
++                .min(1.0)
++        };
++        let pixels = |length: f64| (length * density).round().max(1.0) as u32;
++        let content_size = (pixels(shown_width), pixels(shown_height));
++        let mut raster = preview
++            .image
++            .thumbnail_exact(content_size.0, content_size.1)
++            .into_rgba8();
++        if !sixel {
++            // Transparent padding keeps the aspect ratio when Kitty stretches to whole cells.
++            let mut canvas = RgbaImage::new(
++                pixels(canvas_width).max(content_size.0),
++                pixels(canvas_height).max(content_size.1),
++            );
++            image::imageops::replace(&mut canvas, &raster, /*x*/ 0, /*y*/ 0);
++            raster = canvas;
++        }
++        Some(Self {
++            image: Arc::new(TranscriptImage {
++                protocol,
++                survives_history_insertion: protocol.survives_history_insertion(),
++                columns: image_columns,
++                rows: image_rows,
++                pixels: raster,
++                cell_width,
++                cell_height,
++            }),
++            source_size: preview.size,
++            content_size,
++        })
+     }
+ 
+     pub(crate) fn for_columns(
+diff --git a/codex-rs/tui/src/transcript_image/composer.rs b/codex-rs/tui/src/transcript_image/composer.rs
+index 73efe93..07e246c 100644
+--- a/codex-rs/tui/src/transcript_image/composer.rs
++++ b/codex-rs/tui/src/transcript_image/composer.rs
+@@ -1,5 +1,7 @@
+ //! The draft thumbnail strip keeps only visible rasters between draws and places them
+ //! in textarea reference order. Attachment numbering and submission order are independent.
++//! Miso: in the fullscreen view they are cards floating over the transcript instead, at the
++//! right just above the composer, so the draft keeps its rows.
+ 
+ use std::cell::RefCell;
+ use std::collections::HashMap;
+@@ -9,6 +11,10 @@ use image::Rgba;
+ use image::RgbaImage;
+ use ratatui::buffer::Buffer;
+ use ratatui::layout::Rect;
++use ratatui::style::Stylize;
++use ratatui::widgets::Block;
++use ratatui::widgets::BorderType;
++use ratatui::widgets::Clear;
+ use ratatui::widgets::Paragraph;
+ use ratatui::widgets::Widget;
+ use ratatui::widgets::Wrap;
+@@ -26,12 +32,15 @@ use crate::tui::FrameRequester;
+ // Six columns by three rows is square with typical 8 × 16 pixel cells.
+ const WIDTH: u16 = 6;
+ const HEIGHT: u16 = 3;
++/// Miso: the widest picture of a floating card, without its borders.
++const CARD_COLUMNS: u16 = 36;
+ 
+ #[derive(Clone, Copy, PartialEq)]
+ struct TileStyle {
+     protocol: ImageProtocol,
+     cell_size: (u32, u32),
+     background: (u8, u8, u8),
++    floating: bool,
+ }
+ 
+ type Tile = Option<Arc<TranscriptImage>>;
+@@ -42,12 +51,15 @@ pub(crate) struct ComposerImages {
+     loading: RefCell<ImageLoader<(ImageFile, TileStyle, Tile)>>,
+     cache: RefCell<HashMap<ImageFile, Tile>>,
+     pub(crate) placements: RefCell<Vec<ImagePlacement>>,
++    /// The loaded pictures of the draft, in reference order, for the floating cards.
++    cards: RefCell<Vec<Arc<TranscriptImage>>>,
+ }
+ 
+ impl ComposerImages {
+     pub(crate) fn for_terminal(
+         protocol: ImageProtocol,
+         cell_size: Option<(u32, u32)>,
++        floating: bool,
+         previous: Option<Self>,
+         frames: &FrameRequester,
+     ) -> Option<Self> {
+@@ -61,6 +73,7 @@ impl ComposerImages {
+             protocol,
+             cell_size,
+             background,
++            floating,
+         };
+         if previous.as_ref().is_some_and(|old| old.style == style) {
+             return previous;
+@@ -71,11 +84,15 @@ impl ComposerImages {
+             loading: previous.map(|old| old.loading).unwrap_or_default(),
+             cache: RefCell::default(),
+             placements: RefCell::default(),
++            cards: RefCell::default(),
+         })
+     }
+ 
+     /// Reserve a blank row between any visible strip and the draft.
+     pub(crate) fn height(&self, width: u16, count: usize) -> u16 {
++        if self.style.floating {
++            return 0;
++        }
+         let (visible, hidden) = visible_thumbnails(width, count);
+         if visible > 0 {
+             HEIGHT + 1
+@@ -93,7 +110,14 @@ impl ComposerImages {
+         attachments: &[LocalImageAttachment],
+         textarea: &TextArea,
+     ) {
+-        let (visible, hidden) = visible_thumbnails(area.width, attachments.len());
++        let floating = self.style.floating;
++        let (visible, hidden) = if floating {
++            (attachments.len(), 0)
++        } else {
++            visible_thumbnails(area.width, attachments.len())
++        };
++        let mut cards = self.cards.borrow_mut();
++        cards.clear();
+         let mut cache = self.cache.borrow_mut();
+         let mut previous = std::mem::take(&mut *cache);
+         let mut loading = self.loading.borrow_mut();
+@@ -106,7 +130,7 @@ impl ComposerImages {
+         placements.clear();
+         let style = crate::style::secondary_text_style();
+         let mut x = area.x;
+-        if area.is_empty() {
++        if area.is_empty() && !floating {
+             return;
+         }
+         let mut ordered: Vec<_> = attachments.iter().collect();
+@@ -131,16 +155,26 @@ impl ComposerImages {
+                 if let Some(tile) = cache.get(&file) {
+                     return tile.clone();
+                 }
+-                let size = size?;
++                let size = if floating { (0, 0) } else { size? };
+                 let style = self.style;
+                 loading.start(&self.frames, async { true }, move || {
+                     let tile = file
+                         .read()
+-                        .map(|preview| Arc::new(style.make_tile(&preview, size)));
++                        .and_then(|preview| {
++                            if floating {
++                                style.make_card(&preview)
++                            } else {
++                                Some(Arc::new(style.make_tile(&preview, size)))
++                            }
++                        });
+                     (file, style, tile)
+                 });
+                 None
+             });
++            if floating {
++                cards.extend(image);
++                continue;
++            }
+             let tile = Rect::new(x, area.y, WIDTH, HEIGHT);
+             if let Some(image) = image {
+                 placements.push(ImagePlacement {
+@@ -162,9 +196,71 @@ impl ComposerImages {
+             buf.set_string(x, area.y, format!("+{hidden}"), style);
+         }
+     }
++
++    /// Miso: paint the cards at the bottom right of the transcript, the last picture outermost.
++    /// `images` are the pictures of the transcript: the rows under a card are cut off, since the
++    /// terminal would draw both. Pictures that do not fit are counted on the border.
++    pub(crate) fn paint_cards(
++        &self,
++        transcript: Rect,
++        buf: &mut Buffer,
++        images: &mut Vec<ImagePlacement>,
++    ) {
++        let cards = self.cards.borrow();
++        let mut right = transcript.right().saturating_sub(/*margin*/ 2);
++        let mut painted = Vec::new();
++        for image in cards.iter().rev() {
++            let (width, height) = (image.columns + 2, image.rows + 2);
++            if height > transcript.height || right < transcript.x + width {
++                break;
++            }
++            let card = Rect::new(right - width, transcript.bottom() - height, width, height);
++            painted.push((card, image));
++            right = card.x.saturating_sub(1);
++        }
++        let hidden = cards.len() - painted.len();
++        for (index, (card, image)) in painted.iter().enumerate() {
++            images.retain_mut(|behind| {
++                if behind.area.intersects(*card) {
++                    behind.area.height = card.y.saturating_sub(behind.area.y);
++                }
++                behind.area.height > 0
++            });
++            // The gap on the right of a card belongs to it, so no text shows between two cards.
++            let gap = u16::from(index > 0);
++            let cleared = Rect { width: card.width + gap, ..*card };
++            Clear.render(cleared, buf);
++            let mut block = Block::bordered()
++                .border_type(BorderType::Rounded)
++                .border_style(crate::style::secondary_text_style());
++            if hidden > 0 && index + 1 == painted.len() {
++                block = block.title_bottom(format!("+{hidden}").dim());
++            }
++            let area = block.inner(*card);
++            block.render(*card, buf);
++            self.placements.borrow_mut().push(ImagePlacement {
++                image: Arc::clone(image),
++                area,
++                first_row: 0,
++                file: None,
++                terminal_id: None,
++            });
++        }
++    }
+ }
+ 
+ impl TileStyle {
++    fn make_card(&self, preview: &Preview) -> Tile {
++        super::PreparedImage::fit_for_cells(
++            preview,
++            CARD_COLUMNS,
++            self.protocol,
++            super::PreviewKind::Attached,
++            Some(self.cell_size),
++        )
++        .map(|prepared| prepared.image)
++    }
++
+     fn tile_size(&self) -> Option<(u32, u32)> {
+         let (cell_width, cell_height) = self.cell_size;
+         let width = u32::from(WIDTH) * cell_width;
+diff --git a/codex-rs/tui/src/transcript_view.rs b/codex-rs/tui/src/transcript_view.rs
+index 142c547..781881c 100644
+--- a/codex-rs/tui/src/transcript_view.rs
++++ b/codex-rs/tui/src/transcript_view.rs
+@@ -19,6 +19,7 @@ mod dot_navigation;
+ mod follow_control;
+ mod footer;
+ mod image_requests;
++mod image_zoom;
+ mod input;
+ mod layout;
+ mod mutations;
+@@ -155,6 +156,7 @@ pub(crate) struct TranscriptView {
+     last_click: Option<(std::time::Instant, u16, u16, u8)>,
+     disclosure: disclosure::Disclosure,
+     turn_details: Option<turn_details::TurnDetails>,
++    image_zoom: image_zoom::ImageZoom,
+ }
+ 
+ impl Default for TranscriptView {
+@@ -208,6 +210,7 @@ impl Default for TranscriptView {
+             last_click: None,
+             disclosure: disclosure::Disclosure::default(),
+             turn_details: None,
++            image_zoom: image_zoom::ImageZoom::default(),
+         }
+     }
+ }
+@@ -363,6 +366,7 @@ impl TranscriptView {
+                 self.read_from_row(cells, top.0, top.1, &layout);
+             }
+         }
++        self.reveal_resized_image(cells);
+         // Closing a disclosure can leave its reading anchor below the new scroll limit.
+         let clamp_after_collapse = self.disclosure.clamp_after_collapse
+             && self.selection.is_none()
+@@ -826,6 +830,7 @@ impl TranscriptView {
+         if rows != 0 {
+             self.disclosure.resume_after_approval = None;
+             self.last_click = None;
++            self.image_zoom.reveal = None;
+             self.cancel_beginning();
+         }
+         if self.area.is_empty() {
+diff --git a/codex-rs/tui/src/transcript_view/disclosure.rs b/codex-rs/tui/src/transcript_view/disclosure.rs
+index 3ab6e12..bab4c6b 100644
+--- a/codex-rs/tui/src/transcript_view/disclosure.rs
++++ b/codex-rs/tui/src/transcript_view/disclosure.rs
+@@ -147,6 +147,13 @@ impl TranscriptView {
+                 {
+                     row.ids().to_vec()
+                 }
++                // Nothing to open on a viewed image, so the keyboard skips it.
++                _ if cell
++                    .as_any()
++                    .is::<crate::history_cell::ViewImageHistoryCell>() =>
++                {
++                    Vec::new()
++                }
+                 _ => cell.activity_ids(),
+             },
+         )
+diff --git a/codex-rs/tui/src/transcript_view/image_requests.rs b/codex-rs/tui/src/transcript_view/image_requests.rs
+index a8568c6..53daadd 100644
+--- a/codex-rs/tui/src/transcript_view/image_requests.rs
++++ b/codex-rs/tui/src/transcript_view/image_requests.rs
+@@ -25,6 +25,15 @@ pub(super) struct Request {
+     pub(super) kind: PreviewKind,
+     pub(super) protocol: ImageProtocol,
+     pub(super) cell_size: Option<(u32, u32)>,
++    /// Miso: the row limit while the reader has this image enlarged.
++    pub(super) expanded: Option<u16>,
++}
++
++impl Request {
++    fn preview_kind(&self) -> PreviewKind {
++        self.expanded
++            .map_or(self.kind, |rows| PreviewKind::Expanded { rows })
++    }
+ }
+ 
+ impl PartialEq for Request {
+@@ -35,6 +44,7 @@ impl PartialEq for Request {
+             && self.kind == other.kind
+             && self.protocol == other.protocol
+             && self.cell_size == other.cell_size
++            && self.expanded == other.expanded
+     }
+ }
+ 
+@@ -48,6 +58,13 @@ struct Pixels {
+ pub(super) struct TranscriptImages {
+     cache: Vec<(Request, Pixels)>,
+     loading: ImageLoader<(Request, Pixels)>,
++    expanded: Vec<Expanded>,
++}
++
++struct Expanded {
++    reply: Weak<dyn HistoryCell>,
++    path: Arc<Path>,
++    rows: u16,
+ }
+ 
+ impl TranscriptImages {
+@@ -56,7 +73,61 @@ impl TranscriptImages {
+         Some(image)
+     }
+ 
++    /// Miso: enlarge this image, or restore its preview if it is already enlarged.
++    pub(super) fn toggle_expanded(&mut self, request: &Request, rows: u16) {
++        let collapse = self.expanded_rows(request).is_some();
++        self.expanded.retain(|image| {
++            image.reply.strong_count() > 0
++                && !(image.reply.ptr_eq(&request.reply) && image.path == request.path)
++        });
++        if !collapse {
++            self.expanded.push(Expanded {
++                reply: request.reply.clone(),
++                path: Arc::clone(&request.path),
++                rows,
++            });
++        }
++    }
++
++    pub(super) fn expanded_rows(&self, request: &Request) -> Option<u16> {
++        self.expanded
++            .iter()
++            .find(|image| image.reply.ptr_eq(&request.reply) && image.path == request.path)
++            .map(|image| image.rows)
++    }
++
++    /// Whether an enlarged rendition was requested but has not been decoded yet.
++    pub(super) fn is_expanding(&self, request: &Request) -> bool {
++        self.expanded_rows(request).is_some_and(|rows| {
++            !self.cache.iter().any(|(key, _)| {
++                key.expanded == Some(rows)
++                    && key.reply.ptr_eq(&request.reply)
++                    && key.path == request.path
++            })
++        })
++    }
++
++    /// Record whether the image is enlarged. Its small preview stays until the large one loads.
+     pub(super) fn fitted(
++        &mut self,
++        request: &mut Request,
++        columns: u16,
++    ) -> Option<Arc<TranscriptImage>> {
++        request.expanded = self.expanded_rows(request);
++        if request.expanded.is_some() {
++            if let Some(image) = self.fitted_as_requested(request, columns) {
++                return Some(image);
++            }
++            let preview = Request {
++                expanded: None,
++                ..request.clone()
++            };
++            return self.fitted_as_requested(&preview, columns);
++        }
++        self.fitted_as_requested(request, columns)
++    }
++
++    fn fitted_as_requested(
+         &mut self,
+         request: &Request,
+         columns: u16,
+@@ -76,16 +147,11 @@ impl TranscriptImages {
+         let image = pixels
+             .preview
+             .as_ref()?
+-            .for_columns(columns, request.kind)?;
++            .for_columns(columns, request.preview_kind())?;
+         pixels.fitted = Some((columns, Arc::clone(&image)));
+         Some(image)
+     }
+ 
+-    /// Miso: the pixel size of the loaded file, for the caption of a user message's picture.
+-    pub(super) fn source_size(&self, request: &Request) -> Option<(u32, u32)> {
+-        Some(self.get(request)?.preview.as_ref()?.source_size())
+-    }
+-
+     /// Return the cell whose cached text layout can now include a preview.
+     pub(super) fn poll(&mut self) -> Option<Weak<dyn HistoryCell>> {
+         let (request, pixels) = self.loading.poll()?;
+@@ -139,7 +205,7 @@ impl TranscriptImages {
+                     file,
+                     request.columns,
+                     request.protocol,
+-                    request.kind,
++                    request.preview_kind(),
+                     request.cell_size,
+                 )
+             });
+diff --git a/codex-rs/tui/src/transcript_view/image_zoom.rs b/codex-rs/tui/src/transcript_view/image_zoom.rs
+new file mode 100644
+index 0000000..99ac776
+--- /dev/null
++++ b/codex-rs/tui/src/transcript_view/image_zoom.rs
+@@ -0,0 +1,138 @@
++//! Miso: click an image to enlarge it inside the transcript, and click it again to restore its preview.
++//! The view scrolls only as far as needed to show the resized image.
++
++use super::image_requests::Request;
++use super::*;
++
++/// One image of a displayed cell. The index separates repeated references to the same file.
++#[derive(Clone, PartialEq)]
++pub(super) struct ImageTarget {
++    key: EntryKey,
++    index: usize,
++    request: Request,
++}
++
++#[derive(Default)]
++pub(super) struct ImageZoom {
++    pub(super) pressed: Option<ImageTarget>,
++    // Resolved by the first layout that contains the new size, since decoding is asynchronous.
++    pub(super) reveal: Option<ImageTarget>,
++}
++
++/// Rows of border above, and below, the picture.
++fn borders(request: &Request) -> u16 {
++    use crate::transcript_image::PreviewKind;
++    u16::from(matches!(
++        request.kind,
++        PreviewKind::Inspected | PreviewKind::Attached
++    ))
++}
++
++impl TranscriptView {
++    pub(super) fn image_at(&self, column: u16, row: u16) -> Option<ImageTarget> {
++        if self.is_select_mode() || !self.area.contains((column, row).into()) {
++            return None;
++        }
++        let visible = self.visible.get(usize::from(row - self.area.y))?;
++        let (index, request) =
++            images::image_at(&visible.layout, visible.row, column - self.area.x)?;
++        Some(ImageTarget {
++            key: visible.key,
++            index,
++            request: request.clone(),
++        })
++    }
++
++    pub(crate) fn has_image_at(&self, column: u16, row: u16) -> bool {
++        self.image_at(column, row).is_some()
++    }
++
++    /// The visible part of the bordered card whose picture is under the pointer.
++    pub(crate) fn image_card_at(&self, point: ratatui::layout::Position) -> Option<Rect> {
++        let target = self.image_at(point.x, point.y)?;
++        if borders(&target.request) == 0 {
++            return None;
++        }
++        let visible = self.visible.get(usize::from(point.y - self.area.y))?;
++        let region = images::placed(&visible.layout).nth(target.index)?;
++        let above = (visible.row + 1).saturating_sub(region.row) as u16;
++        let bottom = (region.row + usize::from(region.image.rows)).saturating_sub(visible.row);
++        let top = point.y.saturating_sub(above).max(self.area.y);
++        let bottom = (point.y + bottom as u16 + 1).min(self.area.bottom());
++        Some(Rect::new(
++            (self.area.x + region.indent).saturating_sub(1),
++            top,
++            region.image.columns + 2,
++            bottom - top,
++        ))
++    }
++
++    pub(super) fn toggle_image(&mut self, target: ImageTarget) {
++        // Leave a row for the prompt header and one of surrounding text, and the card's borders.
++        let rows = self.area.height.saturating_sub(2 + 2 * borders(&target.request)).max(1);
++        self.cache.images.toggle_expanded(&target.request, rows);
++        self.cache.invalidate(&target.request.reply);
++        self.disclosure.clamp_after_collapse = true;
++        self.image_zoom.reveal = Some(target);
++    }
++
++    /// Call before choosing the first painted row, with the cells of the held snapshot, if any.
++    pub(super) fn reveal_resized_image(&mut self, cells: &[Arc<dyn HistoryCell>]) {
++        if self
++            .image_zoom
++            .reveal
++            .as_ref()
++            .is_none_or(|target| self.cache.images.is_expanding(&target.request))
++        {
++            return;
++        }
++        let Some(target) = self.image_zoom.reveal.take() else {
++            return;
++        };
++        if self.selection.is_some() || self.search.is_active() {
++            return;
++        }
++        let Some(index) = cells
++            .iter()
++            .position(|cell| EntryKey::cell(cell) == target.key)
++        else {
++            return;
++        };
++        let Some(layout) = self.layout(cells, index) else {
++            return;
++        };
++        let same_file = |region: &images::Region<'_>| {
++            region
++                .request
++                .is_some_and(|request| request.path == target.request.path)
++        };
++        let region = images::placed(&layout)
++            .nth(target.index)
++            .filter(same_file)
++            .or_else(|| images::placed(&layout).find(same_file));
++        let borders = usize::from(borders(&target.request));
++        let Some((first, rows)) = region.map(|region| {
++            let rows = usize::from(region.image.rows) + 2 * borders;
++            (region.row.saturating_sub(borders), rows)
++        }) else {
++            return;
++        };
++        let start = self.start(cells);
++        // The pinned prompt can take the first row.
++        let inset = self.area.height.saturating_sub(2) as isize;
++        let last = (index, first + rows.saturating_sub(1));
++        let mut top = start;
++        if last > self.move_rows(cells, start.0, start.1, inset) {
++            top = self.move_rows(cells, last.0, last.1, -inset);
++        }
++        let top = top.min((index, first));
++        if top >= self.bottom_start(cells) {
++            self.position = Position::Latest;
++            self.release_live_reading();
++        } else if top != start
++            && let Some(layout) = self.layout(cells, top.0)
++        {
++            self.read_from_row(cells, top.0, top.1, &layout);
++        }
++    }
++}
+diff --git a/codex-rs/tui/src/transcript_view/input.rs b/codex-rs/tui/src/transcript_view/input.rs
+index a60ae3d..59e1b9a 100644
+--- a/codex-rs/tui/src/transcript_view/input.rs
++++ b/codex-rs/tui/src/transcript_view/input.rs
+@@ -512,6 +512,23 @@ impl TranscriptView {
+             MouseEventKind::Up(MouseButton::Left) if dragging => {
+                 // Open only a stationary click. Dragging back to the origin is still selection,
+                 // and wheel scrolling clears the pointer even when it cannot move the viewport.
++                let pressed_image = self.image_zoom.pressed.take();
++                if mode == MouseMode::Interactive
++                    && inside
++                    && event.modifiers.is_empty()
++                    && self.selection.as_ref().is_some_and(|selection| {
++                        !selection.moved
++                            && selection.pointer
++                                == Some(ScreenPosition::new(event.column, event.row))
++                    })
++                    && let Some(image) = pressed_image
++                    && self.image_at(event.column, event.row).as_ref() == Some(&image)
++                {
++                    self.end_drag();
++                    self.end_selection(cells);
++                    self.toggle_image(image);
++                    return Some(ViewAction::Changed);
++                }
+                 let link = if mode == MouseMode::Interactive {
+                     self.selection.as_mut().and_then(|selection| {
+                         (inside
+@@ -633,6 +650,7 @@ impl TranscriptView {
+         cells: &[Arc<dyn HistoryCell>],
+         mode: MouseMode<'_>,
+     ) -> Option<ViewAction> {
++        self.image_zoom.pressed = None;
+         let was_following = self.is_following();
+         if event.modifiers.is_empty() && self.toggle_disclosure_at(cells, event.column, event.row) {
+             // Keep the patch anchored for inspection, then follow again when the prompt closes.
+@@ -663,6 +681,16 @@ impl TranscriptView {
+             }
+             return Some(ViewAction::Changed);
+         }
++        if mode == MouseMode::Interactive
++            && event.modifiers.is_empty()
++            && let Some(image) = self.image_at(event.column, event.row)
++        {
++            // Every click toggles the image, so two quick ones are not a word selection.
++            self.last_click = None;
++            self.begin_selection(cells, event.column, event.row, /*clicks*/ 1);
++            self.image_zoom.pressed = Some(image);
++            return Some(ViewAction::Changed);
++        }
+         let clicks =
+             crate::text_selection::click_count(&mut self.last_click, event.column, event.row);
+         if clicks >= 2 {
+diff --git a/codex-rs/tui/src/transcript_view/layout.rs b/codex-rs/tui/src/transcript_view/layout.rs
+index a3ba63e..169f13b 100644
+--- a/codex-rs/tui/src/transcript_view/layout.rs
++++ b/codex-rs/tui/src/transcript_view/layout.rs
+@@ -184,6 +184,58 @@ pub(super) struct CellPresentation {
+     disclosure: bool,
+     detailed: bool,
+     image_protocol: Option<crate::pets::ImageProtocol>,
++    viewed: Option<ViewedRun>,
++}
++
++/// Miso: consecutive viewed images share one row of cards, under the caption of the last one.
++#[derive(Clone, Copy, PartialEq, Eq)]
++struct ViewedRun {
++    /// Pictures of the cells above that this cell shows, or passes on, with its own.
++    earlier: usize,
++    /// The next cell shows them all.
++    passed_on: bool,
++}
++
++/// Pictures shown by one cell. A longer run continues in another set of cards.
++const MAX_VIEWED_RUN: usize = 12;
++
++fn viewed_run(
++    cells: &[Arc<dyn HistoryCell>],
++    index: usize,
++    full_content: bool,
++) -> Option<(ViewedRun, Vec<std::path::PathBuf>)> {
++    let viewed = |cell: &&Arc<dyn HistoryCell>| {
++        cell.as_any()
++            .is::<crate::history_cell::ViewImageHistoryCell>()
++    };
++    // Reasoning that takes no rows does not part two pictures.
++    let shown = |cell: &&Arc<dyn HistoryCell>| {
++        full_content || !crate::thread_transcript::is_hidden_activity_detail(cell)
++    };
++    let cell = cells.get(index).filter(viewed)?;
++    let above: Vec<_> = cells[..index]
++        .iter()
++        .rev()
++        .filter(shown)
++        .take_while(viewed)
++        .collect();
++    let earlier = above.len() % MAX_VIEWED_RUN;
++    let passed_on = earlier + 1 < MAX_VIEWED_RUN
++        && cells[index + 1..]
++            .iter()
++            .find(shown)
++            .is_some_and(|next| viewed(&next));
++    let mut paths = Vec::new();
++    if !passed_on {
++        for cell in above[..earlier].iter().rev().copied().chain([cell]) {
++            if let Some(path) = cell.image_path().map(|path| path.as_path().to_path_buf())
++                && !paths.contains(&path)
++            {
++                paths.push(path);
++            }
++        }
++    }
++    Some((ViewedRun { earlier, passed_on }, paths))
+ }
+ 
+ impl TranscriptView {
+@@ -199,7 +251,14 @@ impl TranscriptView {
+         mode: HistoryRenderMode,
+     ) -> CellPresentation {
+         let ids = cell.activity_ids();
+-        let disclosure = !self.detailed && mode == HistoryRenderMode::Rich && !ids.is_empty();
++        let viewed_image = cell
++            .as_any()
++            .is::<crate::history_cell::ViewImageHistoryCell>();
++        // A viewed image shows at once: it has nothing left to open.
++        let disclosure = !self.detailed
++            && mode == HistoryRenderMode::Rich
++            && !ids.is_empty()
++            && !viewed_image;
+         // A file diff stays folded until the reader opens it, except at the detailed level,
+         // which opens each one once so that a later manual fold sticks.
+         if disclosure
+@@ -218,9 +277,7 @@ impl TranscriptView {
+         let reveal_image = ids.is_empty()
+             || manually_expanded
+             || self.detailed
+-            || cell
+-                .as_any()
+-                .is::<crate::history_cell::ViewImageHistoryCell>();
++            || viewed_image;
+         if manually_expanded {
+             self.disclosure.expanded.extend(ids);
+         }
+@@ -234,6 +291,7 @@ impl TranscriptView {
+             disclosure,
+             detailed: full_content,
+             image_protocol: self.rich_image_protocol(mode).filter(|_| reveal_image),
++            viewed: None,
+         }
+     }
+ 
+@@ -268,7 +326,7 @@ impl TranscriptView {
+         };
+         request.cell_size = self.cache.cell_size();
+         let image = if held.width > 2 {
+-            self.cache.images.fitted(&request, held.width - 2)
++            self.cache.images.fitted(&mut request, held.width - 2)
+         } else {
+             None
+         };
+@@ -443,6 +501,15 @@ impl TranscriptView {
+             index > 0 && !cell.is_stream_continuation() && !shares_prompt_background;
+         presentation.shares_prompt_background = shares_prompt_background;
+         presentation.turn_tip_space = self.turn_tip_key == Some(EntryKey::cell(cell));
++        let mut viewed_images = Vec::new();
++        if presentation.image_protocol.is_some()
++            && let Some((run, paths)) = viewed_run(cells, index, full_content)
++        {
++            presentation.viewed = Some(run);
++            // The captions of a run stay together above its cards.
++            presentation.separated &= run.earlier == 0;
++            viewed_images = paths;
++        }
+         Some(self.cache.get(cell, width, presentation, || {
+             let mut layout =
+                 cell_content_layout(cell, width, mode, presentation, shortcut, dot_cell_size);
+@@ -452,6 +519,7 @@ impl TranscriptView {
+             if let Some(label) = turn_header {
+                 layout = layout.with_turn_disclosure(label);
+             }
++            layout.viewed_images = viewed_images;
+             layout
+         }))
+     }
+@@ -544,29 +612,25 @@ impl LayoutCache {
+         if !presentation.summarized
+             && let Some(protocol) = presentation.image_protocol
+             && width > 2
+-            && let Some(path) = cell.image_path()
+-        {
+-            use crate::transcript_image::PreviewKind;
+-            let kind = if cell
++            // A viewed image gets a card below, like the pictures of a message.
++            && cell
+                 .as_any()
+                 .is::<crate::history_cell::ImageGenerationHistoryCell>()
+-            {
+-                PreviewKind::Generated
+-            } else {
+-                PreviewKind::Inspected
+-            };
+-            let request = image_requests::Request {
++            && let Some(path) = cell.image_path()
++        {
++            let mut request = image_requests::Request {
+                 reply: source.clone(),
+                 path: path.as_path().into(),
+                 // Refit the widest useful tool preview across viewport changes.
+                 columns: u16::MAX,
+-                kind,
++                kind: crate::transcript_image::PreviewKind::Generated,
+                 protocol,
+                 cell_size: self.cell_size(),
++                expanded: None,
+             };
+-            layout.image = self.images.fitted(&request, width - 2);
++            layout.image = self.images.fitted(&mut request, width - 2);
+             layout.tool_image = Some(Box::new(request));
+-            layout.image_left_aligned = kind == PreviewKind::Generated;
++            layout.image_left_aligned = true;
+         }
+         if let Some(protocol) = presentation.image_protocol
+             && cell.as_any().is::<crate::history_cell::AgentMarkdownCell>()
+@@ -631,6 +695,11 @@ impl LayoutCache {
+         self.get(cell, width, presentation, render).row_count() > 0
+     }
+ 
++    /// Miso: lay out this cell again after one of its images changes size.
++    pub(super) fn invalidate(&mut self, source: &Weak<dyn HistoryCell>) {
++        self.entries.retain(|entry| !entry.source.ptr_eq(source));
++    }
++
+     pub(super) fn clear_summaries(&mut self) {
+         self.entries.retain(|entry| !entry.presentation.summarized);
+     }
+diff --git a/codex-rs/tui/src/transcript_view/layout_tests.rs b/codex-rs/tui/src/transcript_view/layout_tests.rs
+index 98756a9..101502a 100644
+--- a/codex-rs/tui/src/transcript_view/layout_tests.rs
++++ b/codex-rs/tui/src/transcript_view/layout_tests.rs
+@@ -61,6 +61,7 @@ fn layouts_refresh_for_width_animation_geometry_and_mutable_frames() {
+                     disclosure: false,
+                     detailed: false,
+                     image_protocol: None,
++                    viewed: None,
+                 },
+                 || TextLayout::new(history.transcript_hyperlink_lines(width), width),
+             )
+@@ -146,6 +147,7 @@ fn recent_entries_are_reused_and_old_entries_are_evicted() {
+                 disclosure: false,
+                 detailed: false,
+                 image_protocol: None,
++                viewed: None,
+             },
+             || {
+                 TextLayout::new(
+@@ -171,6 +173,7 @@ fn recent_entries_are_reused_and_old_entries_are_evicted() {
+                 disclosure: false,
+                 detailed: false,
+                 image_protocol: None,
++                viewed: None,
+             },
+             || {
+                 TextLayout::new(
+@@ -432,7 +435,7 @@ async fn fullscreen_image_previews_follow_layout_without_entering_text_surfaces(
+         )),
+     ];
+     let area = Rect::new(
+-        /*x*/ 0, /*y*/ 0, /*width*/ 140, /*height*/ 40,
++        /*x*/ 0, /*y*/ 0, /*width*/ 140, /*height*/ 44,
+     );
+     let frame = |buf: &Buffer| {
+         let uri = url::Url::from_file_path(&path).unwrap().to_string();
+@@ -451,29 +454,25 @@ async fn fullscreen_image_previews_follow_layout_without_entering_text_surfaces(
+     view.sync_turn_details(&cells, /*enabled*/ true, /*active*/ None);
+     view.render(area, &mut buf, &cells);
+     let (frames, mut rx) = crate::tui::FrameRequester::test_channel();
+-    view.request_visible_images(&frames, async { true });
+-    rx.recv().await.unwrap();
+-    view.render(area, &mut buf, &cells);
++    // The pictures load one after the other, each with its redraw.
++    for _ in 0..2 {
++        view.request_visible_images(&frames, async { true });
++        tokio::time::timeout(std::time::Duration::from_secs(/*secs*/ 5), rx.recv())
++            .await
++            .unwrap()
++            .unwrap();
++        view.render(area, &mut buf, &cells);
++    }
+     let collapsed = frame(&buf);
+     let collapsed_areas: Vec<_> = view.image_placements().iter().map(|p| p.area).collect();
+-    assert_eq!(collapsed_areas.len(), 1);
++    // A viewed image is not folded with the tool calls: it shows like a generated one.
++    assert_eq!(collapsed_areas.len(), 2);
+     assert!(
+         collapsed.find("Here is the image.").unwrap() < collapsed.find("Generated image").unwrap()
+     );
+-    assert_eq!(collapsed_areas[0].x, area.x + 2);
+-    assert!(collapsed_areas[0].height > 6);
++    assert!(collapsed_areas.iter().all(|area| area.height > 3));
+     view.sync_turn_details(&cells, /*enabled*/ false, /*active*/ None);
+     view.render(area, &mut buf, &cells);
+-    // Find may request full text, but only manual expansion may reveal inspected pixels.
+-    assert!(
+-        view.entry_layout(&cells, /*index*/ 0, /*full_content*/ true)
+-            .unwrap()
+-            .image
+-            .is_none()
+-    );
+-
+-    // An inspected image only appears after its existing activity control is expanded.
+-    assert!(view.toggle_disclosure_at(&cells, /*column*/ 4, /*row*/ 1));
+     view.image_protocol = None;
+     view.render(area, &mut buf, &cells);
+     let text: Vec<_> = (0..cells.len())
+@@ -481,14 +480,11 @@ async fn fullscreen_image_previews_follow_layout_without_entering_text_surfaces(
+         .collect();
+     view.image_protocol = Some(ImageProtocol::Kitty);
+     view.render(area, &mut buf, &cells);
+-    view.request_visible_images(&frames, async { true });
+-    rx.recv().await.unwrap();
+-    view.render(area, &mut buf, &cells);
+     let expanded_areas: Vec<_> = view.image_placements().iter().map(|p| p.area).collect();
+     insta::assert_snapshot!(
+         "fullscreen_image_artifact_rows",
+         format!(
+-            "Collapsed inspection / generated output\n{collapsed}\nGraphics: {collapsed_areas:?}\n\nExpanded inspection / generated output\n{}\nGraphics: {expanded_areas:?}",
++            "Folded turn\n{collapsed}\nGraphics: {collapsed_areas:?}\n\nPlain rows\n{}\nGraphics: {expanded_areas:?}",
+             frame(&buf)
+         )
+     );
+@@ -497,10 +493,10 @@ async fn fullscreen_image_previews_follow_layout_without_entering_text_surfaces(
+         let layout = view.layout(&cells, index).unwrap();
+         assert_eq!(layout.text(), expected);
+         let pinned_narrow = layout.rewrap(/*width*/ 8);
+-        assert!(pinned_narrow.visible_image().is_none());
++        assert_eq!(images::placed(&pinned_narrow).count(), 0);
+         let pinned_restored = pinned_narrow.rewrap(area.width);
+         assert_eq!(pinned_restored.row_count(), layout.row_count());
+-        assert!(pinned_restored.visible_image().is_some());
++        assert_eq!(images::placed(&pinned_restored).count(), 1);
+     }
+     // Short, inset viewports may begin in an image. Its placement stays inside the viewport.
+     let short = Rect::new(
+@@ -519,13 +515,12 @@ async fn fullscreen_image_previews_follow_layout_without_entering_text_surfaces(
+     );
+ 
+     view.render(area, &mut buf, &cells);
+-    let control_row = view
+-        .visible
+-        .iter()
+-        .position(|visible| visible.layout.disclosure_row() == Some(visible.row))
+-        .unwrap() as u16;
+-    assert!(view.toggle_disclosure_at(&cells, /*column*/ 4, control_row));
+-    view.render(area, &mut buf, &cells);
++    // A viewed image has nothing to open, so it carries no control.
++    assert!(
++        view.visible
++            .iter()
++            .all(|visible| visible.layout.disclosure_row().is_none())
++    );
+ 
+     // Raw mode and unsupported terminals reserve no rows, even after rich previews were cached.
+     view.jump_to_latest();
+@@ -560,6 +555,79 @@ async fn fullscreen_image_previews_follow_layout_without_entering_text_surfaces(
+     assert!(view.image_placements().is_empty());
+ }
+ 
++#[tokio::test]
++async fn consecutive_viewed_images_share_a_row_of_cards() {
++    use crate::history_cell::new_view_image_tool_call;
++    use crate::pets::ImageProtocol;
++    use codex_utils_path_uri::LegacyAppPathString;
++
++    let dir = tempfile::tempdir().unwrap();
++    let view_image = |name: &str, width, height| -> Arc<dyn HistoryCell> {
++        let path = dir.path().join(name);
++        image::RgbImage::new(width, height).save(&path).unwrap();
++        Arc::new(new_view_image_tool_call(
++            name.to_string(),
++            LegacyAppPathString::from_string(path.to_string_lossy().into_owned()),
++        ))
++    };
++    let mut cells = vec![view_image("first.png", 1600, 900)];
++    let area = Rect::new(0, 0, 80, 40);
++    let mut view = TranscriptView {
++        image_protocol: Some(ImageProtocol::Kitty),
++        ..Default::default()
++    };
++    let (frames, mut rx) = crate::tui::FrameRequester::test_channel();
++    let mut buf = Buffer::empty(area);
++    async fn load(
++        view: &mut TranscriptView,
++        cells: &[Arc<dyn HistoryCell>],
++        buf: &mut Buffer,
++        count: usize,
++        frames: &crate::tui::FrameRequester,
++        rx: &mut tokio::sync::mpsc::UnboundedReceiver<std::time::Instant>,
++    ) {
++        let area = buf.area;
++        *buf = Buffer::empty(area);
++        view.render(area, buf, cells);
++        for _ in 0..count {
++            view.request_visible_images(frames, async { true });
++            tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
++                .await
++                .unwrap()
++                .unwrap();
++            *buf = Buffer::empty(area);
++            view.render(area, buf, cells);
++        }
++    }
++    load(&mut view, &cells, &mut buf, 1, &frames, &mut rx).await;
++    assert_eq!(view.image_placements().len(), 1);
++
++    // The next picture joins the first one's row; a third that does not fit starts another.
++    cells.push(view_image("second.png", 900, 900));
++    cells.push(view_image("third.png", 3000, 900));
++    load(&mut view, &cells, &mut buf, 3, &frames, &mut rx).await;
++    let placements: Vec<_> = view.image_placements().iter().map(|p| p.area).collect();
++    insta::assert_snapshot!(
++        "consecutive_viewed_images",
++        format!(
++            "{}\nGraphics: {placements:?}",
++            crate::transcript_view::tests::text(&buf).trim_end()
++        )
++    );
++    // The card under the pointer is the whole border, not the row of cards.
++    let second = placements[1];
++    assert_eq!(
++        view.image_card_at((second.x + 1, second.y + 2).into()),
++        Some(Rect::new(
++            second.x - 1,
++            second.y - 1,
++            second.width + 2,
++            second.height + 2
++        ))
++    );
++    assert_eq!(view.image_card_at((0, 0).into()), None);
++}
++
+ #[tokio::test]
+ async fn closed_find_keeps_expanded_tool_text_when_sixel_geometry_changes() {
+     use crate::history_cell::new_image_generation_call;
+@@ -945,10 +1013,10 @@ mod user_images {
+         // What is selected and copied is the message, as without the picture.
+         assert_eq!(layout.text(), baseline.text());
+         let placement = scene.view.image_placements().remove(0);
+-        // One caption row, then the preview, which stays small.
+-        assert!(placement.area.height <= 12, "{:?}", placement.area);
+-        assert_eq!(placement.area.x, 2);
+-        assert_eq!(layout.row_count(), baseline.row_count() + 1 + usize::from(placement.area.height));
++        // The preview stays small, inside its border.
++        assert!(placement.area.height <= 8, "{:?}", placement.area);
++        assert_eq!(placement.area.x, 3);
++        assert_eq!(layout.row_count(), baseline.row_count() + 2 + usize::from(placement.area.height));
+         let background = |y: u16| scene.buf[(59, y)].style().bg;
+         let message_row = placement.area.y - 2;
+         for y in message_row..placement.area.bottom() + 1 {
+@@ -971,14 +1039,14 @@ mod user_images {
+         let vanishing = picture(dir.path(), "vanishing.png", 10, 10);
+         let late = user(message, vec![first.clone(), vanishing.clone(), second.clone()]);
+         std::fs::remove_file(&vanishing).unwrap();
+-        let mut scene = Scene::new(vec![Arc::new(late)], 70);
++        let mut scene = Scene::new(vec![Arc::new(late)], 90);
+         scene.load(2).await;
+         let placements = scene.view.image_placements();
+         assert_eq!(placements.len(), 2);
+-        assert!(placements[0].area.y < placements[1].area.y);
++        // Side by side, in the order of the message.
++        assert_eq!(placements[0].area.y, placements[1].area.y);
++        assert_eq!(placements[0].area.right() + 3, placements[1].area.x);
+         let shown = scene.shown(dir.path());
+-        assert!(shown.find("first.png").unwrap() < shown.find("second.png").unwrap());
+-        assert!(!shown.contains("vanishing.png"));
+         insta::assert_snapshot!("user_images_in_order", shown);
+     }
+ 
+@@ -1057,7 +1125,142 @@ mod user_images {
+             scene.render();
+             let after = scene.view.image_placements().remove(0).area;
+             assert!(after.right() <= 30 && after.width <= before.width, "{detailed}: {after:?}");
+-            assert_eq!(after.x, 2);
++            assert_eq!(after.x, 3);
++        }
++    }
++
++    /// Click the image, then paint until its new size has been decoded.
++    async fn click_image(
++        view: &mut TranscriptView,
++        cells: &[Arc<dyn HistoryCell>],
++        area: Rect,
++        (column, row): (u16, u16),
++    ) {
++        use crossterm::event::MouseButton;
++        use crossterm::event::MouseEventKind;
++
++        for kind in [
++            MouseEventKind::Down(MouseButton::Left),
++            MouseEventKind::Up(MouseButton::Left),
++        ] {
++            assert!(matches!(
++                view.handle_mouse(
++                    crossterm::event::MouseEvent {
++                        kind,
++                        column,
++                        row,
++                        modifiers: crossterm::event::KeyModifiers::NONE,
++                    },
++                    cells,
++                ),
++                Some(crate::transcript_view::input::ViewAction::Changed)
++            ));
++        }
++        paint_images(view, cells, area).await;
++    }
++
++    async fn paint_images(view: &mut TranscriptView, cells: &[Arc<dyn HistoryCell>], area: Rect) {
++        let (frames, mut rx) = crate::tui::FrameRequester::test_channel();
++        let mut buf = Buffer::empty(area);
++        view.render(area, &mut buf, cells);
++        loop {
++            view.request_visible_images(&frames, async { true });
++            // Nothing left to decode once no frame is requested.
++            let frame = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv()).await;
++            view.render(area, &mut buf, cells);
++            if frame.is_err() {
++                return;
++            }
++        }
++    }
++
++    #[tokio::test]
++    async fn clicking_an_image_enlarges_it_and_clicking_again_restores_it() {
++        use crate::history_cell::AgentMarkdownCell;
++        use crate::history_cell::new_view_image_tool_call;
++        use crate::pets::ImageProtocol;
++        use codex_utils_path_uri::LegacyAppPathString;
++
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().join("screen.png");
++        image::RgbaImage::from_pixel(1600, 900, image::Rgba([10, 110, 200, 255]))
++            .save(&path)
++            .unwrap();
++        let prose = |label: &str| {
++            (0..30)
++                .map(|i| format!("{label} {i}\n\n"))
++                .collect::<String>()
++        };
++        let reply: Arc<dyn HistoryCell> = Arc::new(AgentMarkdownCell::new(
++            format!("{}![Screen](screen.png)\n\nDone.", prose("before")),
++            dir.path(),
++        ));
++        let prompt: Arc<dyn HistoryCell> = Arc::new(user("[Image #1] Look", vec![path.clone()]));
++        let tool: Arc<dyn HistoryCell> = Arc::new(new_view_image_tool_call(
++            "view-call".to_string(),
++            LegacyAppPathString::from_string(path.to_string_lossy().into_owned()),
++        ));
++        let text: Arc<dyn HistoryCell> = Arc::new(AgentMarkdownCell::new(prose("after"), dir.path()));
++        let area = Rect::new(3, 4, 100, 30);
++        for (name, cell, detailed) in [
++            ("reply", reply, false),
++            ("prompt", prompt, false),
++            ("tool", tool, true),
++        ] {
++            for protocol in [ImageProtocol::Kitty, ImageProtocol::Sixel] {
++                // Following the latest output, and reading with more text below.
++                for below in [false, true] {
++                    let mut cells = vec![Arc::clone(&cell)];
++                    if below {
++                        cells.push(Arc::clone(&text));
++                    }
++                    let mut view = TranscriptView {
++                        image_protocol: Some(protocol),
++                        cell_size: Some((10, 20)),
++                        detailed,
++                        ..Default::default()
++                    };
++                    view.cache.dot_test_size = Some(Some((10, 20)));
++                    view.render(area, &mut Buffer::empty(area), &cells);
++                    if below {
++                        // Leave the image at the bottom edge of the viewport.
++                        let rows = view.layout(&cells, 0).unwrap().row_count() as isize;
++                        view.jump_to_entry(&cells, 0);
++                        view.render(area, &mut Buffer::empty(area), &cells);
++                        view.scroll(&cells, (rows - 20).max(0));
++                    }
++                    paint_images(&mut view, &cells, area).await;
++                    let context = format!("{name} {protocol:?} below={below}");
++                    let small = view.image_placements();
++                    assert_eq!(small.len(), 1, "{context}");
++                    // It can start partly below the viewport; both sizes end up fully visible.
++                    let small = Rect {
++                        height: small[0].image.rows,
++                        ..small[0].area
++                    };
++                    assert!(view.has_image_at(small.x, small.y));
++                    let following = view.is_following();
++
++                    click_image(&mut view, &cells, area, (small.x, small.y)).await;
++                    let placements = view.image_placements();
++                    let large = placements.last().unwrap();
++                    assert!(large.area.width > small.width * 3 / 2, "{context}");
++                    assert!(large.area.height > small.height, "{context}");
++                    assert_eq!(
++                        large.area.height, large.image.rows,
++                        "{context}: fully visible"
++                    );
++                    assert!(large.area.height < area.height, "{context}");
++                    assert!(!view.has_selection_range());
++
++                    let inside = (large.area.x + 1, large.area.bottom() - 1);
++                    click_image(&mut view, &cells, area, inside).await;
++                    let restored = view.image_placements();
++                    assert_eq!(restored.len(), 1, "{context}");
++                    assert_eq!(restored[0].area.as_size(), small.as_size(), "{context}");
++                    assert_eq!(view.is_following(), following, "{context}");
++                }
++            }
+         }
+     }
+ }
+diff --git a/codex-rs/tui/src/transcript_view/miso_attachments.rs b/codex-rs/tui/src/transcript_view/miso_attachments.rs
+index 026dc45..89f3578 100644
+--- a/codex-rs/tui/src/transcript_view/miso_attachments.rs
++++ b/codex-rs/tui/src/transcript_view/miso_attachments.rs
+@@ -1,35 +1,37 @@
+-//! Miso: the pictures of a user message, previewed in the transcript under its text.
++//! Miso: the pictures of a user message, and the ones an agent viewed, in cards under the text.
+ //!
+-//! The cell lists its local pictures (`HistoryCell::attached_images`). Each one is loaded off the
+-//! draw thread by the same requests as a viewed image, in a larger size. Once its pixels are
+-//! there the layout gets a caption row and the rows the picture covers, inside the message's
+-//! background block and before its closing blank row. The rows are presentation only: they have
+-//! no source text, so selecting and copying the message gains nothing. A picture that cannot
+-//! be read leaves the layout as it was.
++//! A user message lists its local pictures (`HistoryCell::attached_images`); consecutive viewed
++//! images are gathered under the last one (`TextLayout::viewed_images`). Each picture is loaded
++//! off the draw thread. Once its pixels are there it gets a card with a rounded border, side by
++//! side with the others while the width allows. The cards of a message are inside its background
++//! block and before its closing blank row. An enlarged picture grows its card and lights its
++//! border. The rows are presentation only: they have no source text, so selecting and copying the
++//! message gains nothing. A picture that cannot be read leaves the layout as it was.
+ 
+ use super::*;
+ use crate::history_cell::HistoryCell;
+-use crate::miso_kitty::caption::Caption;
+ use crate::pets::ImageProtocol;
+ use crate::transcript_image::PreviewKind;
+ use crate::transcript_image::TranscriptImage;
+ use crate::transcript_view::image_requests::Request;
+ use crate::transcript_view::image_requests::TranscriptImages;
+ 
+-/// Left of the caption and the picture: under the text of the message, after its `› `.
++/// Left of the cards: under the text of the message, after its `› `.
+ const INDENT: usize = 2;
+ /// Narrower than this there is no room for a useful preview.
+ const MIN_WIDTH: u16 = 10;
++/// The two side borders of a card.
++const BORDERS: u16 = 2;
++/// Between two cards of a row.
++const GAP: u16 = 1;
+ 
+ #[derive(Clone)]
+ pub(in crate::transcript_view) struct Attachment {
+     request: Request,
+-    url: Option<String>,
+-    size: Option<(u32, u32)>,
+     image: Option<Arc<TranscriptImage>>,
+-    /// First row of the picture (under its caption) as a distance from the end of the layout,
+-    /// so a leading separator, which shifts every row, leaves it in place.
+-    region: Option<usize>,
++    /// First row of the picture (inside its border) as a distance from the end of the layout, so
++    /// a leading separator, which shifts every row, leaves it in place; then its first column.
++    region: Option<(usize, u16)>,
+ }
+ 
+ pub(in crate::transcript_view) fn attach(
+@@ -39,27 +41,33 @@ pub(in crate::transcript_view) fn attach(
+     cell_size: Option<(u32, u32)>,
+     cache: &mut TranscriptImages,
+ ) {
+-    let attached = cell.attached_images();
+-    if attached.is_empty() || layout.width < MIN_WIDTH {
++    let viewed = std::mem::take(&mut layout.viewed_images);
++    let (kind, paths) = if viewed.is_empty() {
++        let attached = cell.attached_images().iter();
++        let paths = attached.map(|attached| attached.path.clone()).collect();
++        (PreviewKind::Attached, paths)
++    } else {
++        (PreviewKind::Inspected, viewed)
++    };
++    if paths.is_empty() || layout.width < MIN_WIDTH {
+         return;
+     }
+     let columns = available_columns(layout.width);
+-    let items = attached
++    let items = paths
+         .iter()
+-        .map(|attached| {
+-            let request = Request {
++        .map(|path| {
++            let mut request = Request {
+                 reply: Arc::downgrade(cell),
+-                path: attached.path.as_path().into(),
++                path: path.as_path().into(),
+                 // Load the widest useful preview once and refit it to the viewport.
+                 columns: u16::MAX,
+-                kind: PreviewKind::Attached,
++                kind,
+                 protocol,
+                 cell_size,
++                expanded: None,
+             };
+             Attachment {
+-                image: cache.fitted(&request, columns),
+-                size: cache.source_size(&request),
+-                url: attached.url.clone(),
++                image: cache.fitted(&mut request, columns),
+                 request,
+                 region: None,
+             }
+@@ -69,8 +77,8 @@ pub(in crate::transcript_view) fn attach(
+ }
+ 
+ fn available_columns(width: u16) -> u16 {
+-    // The indent, and a column of right margin like the message text.
+-    width.saturating_sub(INDENT as u16 + 1)
++    // The indent, a column of right margin like the message text, and the borders of the card.
++    width.saturating_sub(INDENT as u16 + 1 + BORDERS)
+ }
+ 
+ /// Put the rows of every loaded picture into a layout that has none.
+@@ -97,36 +105,52 @@ pub(in crate::transcript_view) fn replace(layout: &mut TextLayout, mut items: Ve
+         .rows
+         .get(at)
+         .map_or(layout.text.len(), |row| row.source.start);
+-    let style = crate::style::history_prompt_style();
+-    let cwd = crate::miso_kitty::links::cwd();
+-    let home = dirs::home_dir();
+-    let mut index = at;
+-    let mut regions = Vec::new();
++    // Only a user message has a background to continue.
++    let style = if items
++        .iter()
++        .any(|item| item.request.kind == PreviewKind::Attached)
++    {
++        crate::style::history_prompt_style()
++    } else {
++        ratatui::style::Style::default()
++    };
++    // Cards fill a row from the left, then start another one.
++    let mut groups: Vec<Vec<Card>> = Vec::new();
++    let mut next = 0;
+     for (position, item) in items.iter_mut().enumerate() {
+         item.region = None;
+         let Some(image) = &item.image else { continue };
+         if layout.width < MIN_WIDTH || !image.fits(columns, item.request.cell_size) {
+             continue;
+         }
+-        let caption = Caption::new(
+-            &item.request.path,
+-            cwd.as_deref(),
+-            home.as_deref(),
+-            /*page*/ None,
+-            item.size,
+-            item.url.clone(),
+-        );
+-        let line = caption_row(&caption, layout.width, style);
+-        layout
+-            .rows
+-            .insert(index, text_row(layout.width, offset, line));
+-        index += 1;
+-        regions.push((position, index));
+-        for _ in 0..image.rows {
+-            let blank = HyperlinkLine::new(Line::from("").style(style));
+-            layout
+-                .rows
+-                .insert(index, text_row(layout.width, offset, blank));
++        if groups.is_empty() || next + image.columns > columns {
++            groups.push(Vec::new());
++            next = 0;
++        }
++        if let Some(group) = groups.last_mut() {
++            group.push(Card {
++                position,
++                column: next,
++                columns: image.columns,
++                rows: image.rows,
++                enlarged: item.request.expanded.is_some(),
++            });
++        }
++        next += image.columns + BORDERS + GAP;
++    }
++    let mut index = at;
++    let mut regions = Vec::new();
++    for group in &groups {
++        let rows = group.iter().map(|card| card.rows).max().unwrap_or(0) + 2;
++        for card in group {
++            regions.push((card.position, index + 1, INDENT as u16 + card.column + 1));
++        }
++        for row in 0..rows {
++            let line = Line::from(card_row(group, row)).style(style);
++            layout.rows.insert(
++                index,
++                text_row(layout.width, offset, HyperlinkLine::new(line)),
++            );
+             index += 1;
+         }
+     }
+@@ -138,8 +162,8 @@ pub(in crate::transcript_view) fn replace(layout: &mut TextLayout, mut items: Ve
+         control.row += inserted;
+     }
+     let end = layout.rows.len();
+-    for (position, first) in regions {
+-        items[position].region = Some(end - first);
++    for (position, first, column) in regions {
++        items[position].region = Some((end - first, column));
+     }
+     layout.attachments = items;
+ }
+@@ -151,22 +175,38 @@ fn text_row(width: u16, offset: usize, line: HyperlinkLine) -> TextRow {
+     row
+ }
+ 
+-fn caption_row(caption: &Caption, width: u16, style: Style) -> HyperlinkLine {
++/// A picture's place in a row of cards, without its borders.
++struct Card {
++    /// Its index among the attachments.
++    position: usize,
++    column: u16,
++    columns: u16,
++    rows: u16,
++    enlarged: bool,
++}
++
++/// One row of the borders of a group of cards.
++fn card_row(group: &[Card], row: u16) -> Vec<ratatui::text::Span<'static>> {
+     let mut spans = vec![" ".repeat(INDENT).into()];
+-    spans.extend(caption.line().spans);
+-    let line = Line::from(spans).style(style);
+-    let line = truncate_line_with_ellipsis_if_overflow(line, usize::from(width).saturating_sub(1));
+-    let end = line_width(&line);
+-    let mut row = HyperlinkLine::new(line);
+-    // The whole caption after its `▣ ` mark opens the picture, as for a viewed image.
+-    let start = INDENT + display_width("▣ ");
+-    if let Some(url) = &caption.url
+-        && start < end
+-    {
+-        row.hyperlinks
+-            .push(TerminalHyperlink::kitty_file(start..end, url.clone()));
++    for (index, card) in group.iter().enumerate() {
++        if index > 0 {
++            spans.push(" ".repeat(usize::from(GAP)).into());
++        }
++        let (left, fill, right) = match row {
++            0 => ("╭", "─", "╮"),
++            r if r == card.rows + 1 => ("╰", "─", "╯"),
++            r if r <= card.rows => ("│", " ", "│"),
++            _ => (" ", " ", " "),
++        };
++        let fill = fill.repeat(usize::from(card.columns));
++        let border = format!("{left}{fill}{right}");
++        spans.push(if card.enlarged {
++            border.into()
++        } else {
++            border.dim()
++        });
+     }
+-    row
++    spans
+ }
+ 
+ /// Rows were added after the pictures (a turn's control): they are further from the end now.
+@@ -176,7 +216,7 @@ pub(in crate::transcript_view) fn tail_changed(layout: &mut TextLayout, rows_bef
+         return;
+     }
+     for attachment in &mut layout.attachments {
+-        if let Some(distance) = &mut attachment.region {
++        if let Some((distance, _)) = &mut attachment.region {
+             *distance = (*distance as isize + delta).max(0) as usize;
+         }
+     }
+@@ -189,12 +229,15 @@ pub(in crate::transcript_view) fn requests(layout: &TextLayout) -> impl Iterator
+         .map(|attachment| &attachment.request)
+ }
+ 
+-pub(in crate::transcript_view) fn regions(
+-    layout: &TextLayout,
+-) -> impl Iterator<Item = (usize, u16, &Arc<TranscriptImage>)> {
++pub(super) fn placed(layout: &TextLayout) -> impl Iterator<Item = images::Region<'_>> {
+     layout.attachments.iter().filter_map(|attachment| {
+-        let row = layout.rows.len().checked_sub(attachment.region?)?;
+-        Some((row, INDENT as u16, attachment.image.as_ref()?))
++        let (distance, indent) = attachment.region?;
++        Some(images::Region {
++            row: layout.rows.len().checked_sub(distance)?,
++            indent,
++            image: attachment.image.as_ref()?,
++            request: Some(&attachment.request),
++        })
+     })
+ }
+ 
+diff --git a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__consecutive_viewed_images.snap b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__consecutive_viewed_images.snap
+new file mode 100644
+index 0000000..780cacf
+--- /dev/null
++++ b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__consecutive_viewed_images.snap
+@@ -0,0 +1,28 @@
++---
++source: tui/src/transcript_view/layout_tests.rs
++expression: "format!(\"{}\\nGraphics: {placements:?}\",\ncrate::transcript_view::tests::text(&buf).trim_end())"
++---
++• Viewed image first.png
++• Viewed image second.png
++• Viewed image third.png
++  ╭─────────────────────────────╮ ╭────────────────╮
++  │                             │ │                │
++  │                             │ │                │
++  │                             │ │                │
++  │                             │ │                │
++  │                             │ │                │
++  │                             │ │                │
++  │                             │ │                │
++  │                             │ │                │
++  ╰─────────────────────────────╯ ╰────────────────╯
++  ╭────────────────────────────────────────────────╮
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  ╰────────────────────────────────────────────────╯
++Graphics: [Rect { x: 3, y: 4, width: 29, height: 8 }, Rect { x: 35, y: 4, width: 16, height: 8 }, Rect { x: 3, y: 14, width: 48, height: 8 }]
+diff --git a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__fullscreen_image_artifact_rows.snap b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__fullscreen_image_artifact_rows.snap
+index 704649a..aaa4cb1 100644
+--- a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__fullscreen_image_artifact_rows.snap
++++ b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__fullscreen_image_artifact_rows.snap
+@@ -1,10 +1,19 @@
+ ---
+ source: tui/src/transcript_view/layout_tests.rs
+-assertion_line: 239
+-expression: "format!(\"Collapsed inspection / generated output\\n{collapsed}\\nGraphics: {collapsed_areas:?}\\n\\nExpanded inspection / generated output\\n{}\\nGraphics: {expanded_areas:?}\",\nframe(&buf))"
++expression: "format!(\"Folded turn\\n{collapsed}\\nGraphics: {collapsed_areas:?}\\n\\nPlain rows\\n{}\\nGraphics: {expanded_areas:?}\",\nframe(&buf))"
+ ---
+-Collapsed inspection / generated output
+-    ▸ Viewed image /workspace/artifact.png
++Folded turn
++• Viewed image artifact.png
++  ╭────────────────────────────────────────────────╮
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  ╰────────────────────────────────────────────────╯
+ 
+ • Here is the image.
+ 
+@@ -36,17 +45,20 @@ Collapsed inspection / generated output
+ 
+ 
+   Worked for 2s
+-Graphics: [Rect { x: 2, y: 5, width: 50, height: 25 }]
+-
+-Expanded inspection / generated output
+-• Viewed image /workspace/artifact.png
+-    − Hide details
+-
+-
+-
+-
+-
+-
++Graphics: [Rect { x: 3, y: 2, width: 48, height: 8 }, Rect { x: 2, y: 15, width: 50, height: 25 }]
++
++Plain rows
++• Viewed image artifact.png
++  ╭────────────────────────────────────────────────╮
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  ╰────────────────────────────────────────────────╯
+ 
+ • Here is the image.
+ 
+@@ -78,4 +90,4 @@ Expanded inspection / generated output
+ 
+ 
+   Worked for 2s
+-Graphics: [Rect { x: 52, y: 2, width: 36, height: 6 }, Rect { x: 2, y: 12, width: 50, height: 25 }]
++Graphics: [Rect { x: 3, y: 2, width: 48, height: 8 }, Rect { x: 2, y: 15, width: 50, height: 25 }]
+diff --git a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_12.snap b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_12.snap
+index 80381bf..7b2fa81 100644
+--- a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_12.snap
++++ b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_12.snap
+@@ -1,8 +1,10 @@
+ ---
+ source: tui/src/transcript_view/layout_tests.rs
+-expression: scene.shown()
++expression: scene.shown(dir.path())
+ ---
+ 
+   [Image
+   #1]
+-  ▣ wide.p…
++  ╭───────╮
++  │       │
++  ╰───────╯
+diff --git a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_24.snap b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_24.snap
+index 16b3d2d..c33c2a9 100644
+--- a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_24.snap
++++ b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_24.snap
+@@ -1,7 +1,11 @@
+ ---
+ source: tui/src/transcript_view/layout_tests.rs
+-expression: scene.shown()
++expression: scene.shown(dir.path())
+ ---
+ 
+   [Image #1]
+-  ▣ wide.png  /tmp/.tm…
++  ╭───────────────────╮
++  │                   │
++  │                   │
++  │                   │
++  ╰───────────────────╯
+diff --git a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_60.snap b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_60.snap
+index aacab62..3314e80 100644
+--- a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_60.snap
++++ b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_only_60.snap
+@@ -4,4 +4,11 @@ expression: scene.shown(dir.path())
+ ---
+ 
+   [Image #1]
+-  ▣ wide.png  /pics/wide.png · 800×200
++  ╭────────────────────────────────────────────────╮
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  │                                                │
++  ╰────────────────────────────────────────────────╯
+diff --git a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_preview.snap b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_preview.snap
+index 2955505..1c9c7ee 100644
+--- a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_preview.snap
++++ b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_image_preview.snap
+@@ -6,4 +6,13 @@ expression: scene.shown(dir.path())
+   [Image #1]
+ 
+ › [Image #1] what do you read?
+-  ▣ shot.png  /pics/shot.png · 640×480
++  ╭──────────────────────╮
++  │                      │
++  │                      │
++  │                      │
++  │                      │
++  │                      │
++  │                      │
++  │                      │
++  │                      │
++  ╰──────────────────────╯
+diff --git a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_images_in_order.snap b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_images_in_order.snap
+index da3f490..7efed50 100644
+--- a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_images_in_order.snap
++++ b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__user_images__user_images_in_order.snap
+@@ -8,17 +8,13 @@ expression: shown
+   [Image #3]
+ 
+ › [Image #1] [Image #2] [Image #3] compare
+-  ▣ first.png  /pics/first.png · 200×200
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-
+-  ▣ second.png  /pics/second.png · 400×100
++  ╭────────────────╮ ╭────────────────────────────────────────────────╮
++  │                │ │                                                │
++  │                │ │                                                │
++  │                │ │                                                │
++  │                │ │                                                │
++  │                │ │                                                │
++  │                │ │                                                │
++  │                │ ╰────────────────────────────────────────────────╯
++  │                │
++  ╰────────────────╯
+diff --git a/codex-rs/tui/src/transcript_view/text.rs b/codex-rs/tui/src/transcript_view/text.rs
+index b415155..d2be369 100644
+--- a/codex-rs/tui/src/transcript_view/text.rs
++++ b/codex-rs/tui/src/transcript_view/text.rs
+@@ -64,6 +64,8 @@ pub(crate) struct TextLayout {
+     inline_images: Vec<images::InlineImage>,
+     /// Miso: pictures previewed under a user message, in rows of their own.
+     attachments: Vec<attachments::Attachment>,
++    /// Miso: the viewed images to show in cards, until the layout cache attaches them.
++    pub(super) viewed_images: Vec<std::path::PathBuf>,
+     // Embedded images occupy presentation rows. Their distance from the end
+     // stays fixed when a leading separator or disclosure is inserted.
+     pub(crate) embedded_images: Vec<(usize, u16, Arc<crate::transcript_image::TranscriptImage>)>,
+@@ -1281,6 +1283,7 @@ impl TextLayout {
+             has_markdown_images: false,
+             inline_images: Vec::new(),
+             attachments: Vec::new(),
++            viewed_images: Vec::new(),
+             embedded_images: Vec::new(),
+             dot_source: None,
+             dot_frame: None,
+diff --git a/codex-rs/tui/src/transcript_view/text_images.rs b/codex-rs/tui/src/transcript_view/text_images.rs
+index 0acd421..96c7e5a 100644
+--- a/codex-rs/tui/src/transcript_view/text_images.rs
++++ b/codex-rs/tui/src/transcript_view/text_images.rs
+@@ -54,17 +54,18 @@ pub(in crate::transcript_view) fn attach(
+                 continue;
+             }
+             let columns = available_width(line, layout.width);
+-            let request = Request {
++            let mut request = Request {
+                 reply: Arc::downgrade(reply),
+                 path: Arc::clone(&marker.path),
+                 columns,
+                 kind: PreviewKind::Inline,
+                 protocol,
+                 cell_size,
++                expanded: None,
+             };
+             images.push(InlineImage {
+                 label,
+-                image: cache.fitted(&request, columns),
++                image: cache.fitted(&mut request, columns),
+                 request,
+                 region: None,
+             });
+@@ -94,36 +95,77 @@ pub(in crate::transcript_view) fn visible_requests(
+         .chain(super::attachments::requests(layout))
+ }
+ 
+-pub(in crate::transcript_view) fn regions(
+-    layout: &TextLayout,
+-) -> impl Iterator<Item = (usize, u16, &Arc<TranscriptImage>)> {
++/// An image's first row and column in its layout. Only images with a request can be enlarged.
++pub(in crate::transcript_view) struct Region<'a> {
++    pub(in crate::transcript_view) row: usize,
++    pub(in crate::transcript_view) indent: u16,
++    pub(in crate::transcript_view) image: &'a Arc<TranscriptImage>,
++    pub(in crate::transcript_view) request: Option<&'a Request>,
++}
++
++pub(in crate::transcript_view) fn placed(layout: &TextLayout) -> impl Iterator<Item = Region<'_>> {
+     let trailing = layout.visible_image().map(|image| {
+         let indent = if layout.image_left_aligned {
+             2
+         } else {
+             (layout.width - image.columns) / 2
+         };
+-        (layout.rows.len(), indent, image)
++        Region {
++            row: layout.rows.len(),
++            indent,
++            image,
++            request: layout.tool_image.as_deref(),
++        }
+     });
+     layout
+         .inline_images
+         .iter()
+         .filter_map(|inline| {
+             let (distance, indent) = inline.region?;
+-            let row = layout.rows.len().checked_sub(distance)?;
+-            Some((row, indent, inline.image.as_ref()?))
++            Some(Region {
++                row: layout.rows.len().checked_sub(distance)?,
++                indent,
++                image: inline.image.as_ref()?,
++                request: Some(&inline.request),
++            })
+         })
+         .chain(
+             layout
+                 .embedded_images
+                 .iter()
+                 .filter_map(|(distance, indent, image)| {
+-                    let row = layout.rows.len().checked_sub(*distance)?;
+-                    Some((row, *indent, image))
++                    Some(Region {
++                        row: layout.rows.len().checked_sub(*distance)?,
++                        indent: *indent,
++                        image,
++                        request: None,
++                    })
+                 }),
+         )
+         .chain(trailing)
+-        .chain(super::attachments::regions(layout))
++        .chain(super::attachments::placed(layout))
++}
++
++pub(in crate::transcript_view) fn regions(
++    layout: &TextLayout,
++) -> impl Iterator<Item = (usize, u16, &Arc<TranscriptImage>)> {
++    placed(layout).map(|region| (region.row, region.indent, region.image))
++}
++
++/// The image under a cell of the layout, with its position among the layout's images.
++pub(in crate::transcript_view) fn image_at(
++    layout: &TextLayout,
++    row: usize,
++    column: u16,
++) -> Option<(usize, &Request)> {
++    placed(layout).enumerate().find_map(|(index, region)| {
++        let columns = region.indent..region.indent + region.image.columns;
++        let rows = region.row..region.row + usize::from(region.image.rows);
++        if !columns.contains(&column) || !rows.contains(&row) {
++            return None;
++        }
++        Some((index, region.request?))
++    })
+ }
+ 
+ /// Dragging past a preview's first row includes its label, even for a one-row image.
+diff --git a/codex-rs/tui/src/transcript_view/turn_details.rs b/codex-rs/tui/src/transcript_view/turn_details.rs
+index f8b57cd..1c99ac6 100644
+--- a/codex-rs/tui/src/transcript_view/turn_details.rs
++++ b/codex-rs/tui/src/transcript_view/turn_details.rs
+@@ -324,8 +324,12 @@ impl TurnDetails {
+             {
+                 self.pending.push((start + index, tool.clone()));
+             }
+-            // Keep the patch's inline diff disclosure available for approval.
+-            if calls.is_empty() || any.is::<crate::history_cell::PatchHistoryCell>() {
++            // Keep the patch's inline diff disclosure available for approval, and a viewed
++            // picture in sight: folded into a group it would not show at all.
++            if calls.is_empty()
++                || any.is::<crate::history_cell::PatchHistoryCell>()
++                || any.is::<crate::history_cell::ViewImageHistoryCell>()
++            {
+                 group.finish(rows, cells);
+             } else {
+                 if let Some(exec) = any.downcast_ref::<crate::exec_cell::ExecCell>()
+-- 
+2.56.1
+
+
+From 5921ac7262bd0f5e7a2302460e22cfd12b952263 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 03:49:00 +0100
+Subject: [PATCH 46/46] feat(tui): name pictures on their cards and browse them
+ by key
+
+---
+ codex-rs/tui/src/app/history_ui.rs            |   8 +-
+ codex-rs/tui/src/app/link_hover.rs            |  10 +-
+ codex-rs/tui/src/history_cell/patches.rs      |  29 +++-
+ codex-rs/tui/src/miso_kitty/caption.rs        |   5 +
+ codex-rs/tui/src/transcript_view.rs           |   1 +
+ codex-rs/tui/src/transcript_view/footer.rs    |  25 ++++
+ .../tui/src/transcript_view/image_requests.rs |   6 +
+ .../tui/src/transcript_view/image_zoom.rs     | 138 +++++++++++++++++-
+ codex-rs/tui/src/transcript_view/input.rs     |   7 +
+ codex-rs/tui/src/transcript_view/layout.rs    |  33 +++--
+ .../src/transcript_view/miso_attachments.rs   |  71 +++++++--
+ ...out__tests__consecutive_viewed_images.snap |  10 +-
+ codex-rs/tui/src/transcript_view/text.rs      |   2 +-
+ 13 files changed, 299 insertions(+), 46 deletions(-)
+
+diff --git a/codex-rs/tui/src/app/history_ui.rs b/codex-rs/tui/src/app/history_ui.rs
+index d634ce9..ddea297 100644
+--- a/codex-rs/tui/src/app/history_ui.rs
++++ b/codex-rs/tui/src/app/history_ui.rs
+@@ -22,9 +22,13 @@ impl App {
+         if let Some(image) = cell
+             .as_any_mut()
+             .downcast_mut::<history_cell::ViewImageHistoryCell>()
+-            && local_files
+         {
+-            image.link_local_image();
++            if local_files {
++                image.link_local_image();
++            } else if !crate::terminal_capabilities::is_ssh_session() {
++                // Miso: the server is another process of this machine.
++                image.find_pdf_page();
++            }
+         } else if let Some(user) = cell
+             .as_any_mut()
+             .downcast_mut::<history_cell::UserHistoryCell>()
+diff --git a/codex-rs/tui/src/app/link_hover.rs b/codex-rs/tui/src/app/link_hover.rs
+index 59dcd30..250604d 100644
+--- a/codex-rs/tui/src/app/link_hover.rs
++++ b/codex-rs/tui/src/app/link_hover.rs
+@@ -332,10 +332,12 @@ fn painted_link_area(buf: &Buffer, point: Position) -> Option<Rect> {
+ pub(super) fn light_card_border(area: Rect, buf: &mut Buffer) {
+     let area = area.intersection(buf.area);
+     for point in area.positions() {
+-        let side = point.x == area.x || point.x + 1 == area.right();
+-        let cell = &mut buf[point];
+-        if side || matches!(cell.symbol(), "─") {
+-            cell.modifier.remove(Modifier::DIM);
++        if point.x == area.x
++            || point.x + 1 == area.right()
++            || point.y == area.y
++            || point.y + 1 == area.bottom()
++        {
++            buf[point].modifier.remove(Modifier::DIM);
+         }
+     }
+ }
+diff --git a/codex-rs/tui/src/history_cell/patches.rs b/codex-rs/tui/src/history_cell/patches.rs
+index e20649a..871117d 100644
+--- a/codex-rs/tui/src/history_cell/patches.rs
++++ b/codex-rs/tui/src/history_cell/patches.rs
+@@ -208,13 +208,25 @@ impl ViewImageHistoryCell {
+         self.link = self
+             .image_path()
+             .and_then(|path| TerminalHyperlink::viewed_image(start..end, path.as_path()));
++        self.find_pdf_page();
++        self.caption = self.link.is_some().then(|| self.local_caption()).flatten();
++    }
++
++    /// Miso: `miso serve` renders the pages of a PDF an agent read and notes their origin.
++    pub(crate) fn find_pdf_page(&mut self) {
+         if self.pdf_page.is_none() {
+-            // Miso: `miso serve` renders the pages of a PDF an agent read and notes their origin.
+             self.pdf_page = self
+                 .image_path()
+                 .and_then(|path| crate::miso_kitty::caption::PdfPage::of_rendered(path.as_path()));
+         }
+-        self.caption = self.link.is_some().then(|| self.local_caption()).flatten();
++    }
++
++    /// Miso: the name on the picture's card. The page comes first: a narrow card cuts the end.
++    pub(crate) fn title(&self) -> String {
++        match &self.pdf_page {
++            Some(page) => format!("p. {} · {}", page.page, page.pdf_name()),
++            None => self.filename.replace(['\n', '\r', '\t'], " "),
++        }
+     }
+ 
+     /// Miso: a rendered page of `pdf`, captioned with the PDF and the page.
+@@ -260,11 +272,14 @@ impl HistoryCell for ViewImageHistoryCell {
+                 width as usize,
+             )];
+         }
+-        let line = vec![
+-            "• ".dim(),
+-            "Viewed image ".bold(),
+-            self.filename.replace(['\n', '\r', '\t'], " ").dim(),
+-        ]
++        let line = match &self.pdf_page {
++            Some(page) => vec![
++                "• ".dim(),
++                "Viewed ".bold(),
++                format!("{} · page {}", page.pdf_name(), page.page).dim(),
++            ],
++            None => vec!["• ".dim(), "Viewed image ".bold(), self.title().dim()],
++        }
+         .into();
+         vec![truncate_line_with_ellipsis_if_overflow(
+             line,
+diff --git a/codex-rs/tui/src/miso_kitty/caption.rs b/codex-rs/tui/src/miso_kitty/caption.rs
+index 5cce85d..55fb344 100644
+--- a/codex-rs/tui/src/miso_kitty/caption.rs
++++ b/codex-rs/tui/src/miso_kitty/caption.rs
+@@ -88,6 +88,11 @@ pub(crate) struct PdfPage {
+ }
+ 
+ impl PdfPage {
++    pub(crate) fn pdf_name(&self) -> String {
++        let name = self.pdf.file_name().unwrap_or(self.pdf.as_os_str());
++        name.to_string_lossy().replace(['\n', '\r', '\t'], " ")
++    }
++
+     /// The origin noted beside a rendered page: `<png>.source` holds the page, then the path.
+     pub(crate) fn of_rendered(png: &Path) -> Option<Self> {
+         let mut source = png.as_os_str().to_owned();
+diff --git a/codex-rs/tui/src/transcript_view.rs b/codex-rs/tui/src/transcript_view.rs
+index 781881c..df3a4cd 100644
+--- a/codex-rs/tui/src/transcript_view.rs
++++ b/codex-rs/tui/src/transcript_view.rs
+@@ -774,6 +774,7 @@ impl TranscriptView {
+             || self.selection.is_some()
+             || self.search.is_active()
+             || self.is_activity_focused()
++            || self.is_image_focused()
+     }
+ 
+     pub(crate) fn is_detailed(&self) -> bool {
+diff --git a/codex-rs/tui/src/transcript_view/footer.rs b/codex-rs/tui/src/transcript_view/footer.rs
+index 539f10a..3c4fb90 100644
+--- a/codex-rs/tui/src/transcript_view/footer.rs
++++ b/codex-rs/tui/src/transcript_view/footer.rs
+@@ -205,6 +205,31 @@ impl TranscriptView {
+         if self.is_activity_focused() && !pending {
+             return self.disclosure_footer(width);
+         }
++        if self.is_image_focused() && self.selection.is_none() && !pending {
++            let hint = |spans: &[(&'static str, &'static str)]| {
++                let mut line = Vec::new();
++                for (key, label) in spans {
++                    if !line.is_empty() {
++                        line.push(" · ".dim());
++                    }
++                    line.push((*key).bold());
++                    line.push(format!(" {label}").dim());
++                }
++                Line::from(line)
++            };
++            return Some(TranscriptFooter {
++                text: first_fitting_line(
++                    [
++                        hint(&[("←/→", "other pictures"), ("esc", "reduce")]),
++                        hint(&[("esc", "reduce")]),
++                    ],
++                    width,
++                )
++                .into(),
++                cursor_column: None,
++                is_interactive: true,
++            });
++        }
+         // Selection can pause following without hiding the current final row.
+         let can_return =
+             self.selection.is_none() && self.can_return_to_latest() && !self.tail_visible;
+diff --git a/codex-rs/tui/src/transcript_view/image_requests.rs b/codex-rs/tui/src/transcript_view/image_requests.rs
+index 53daadd..3a66b80 100644
+--- a/codex-rs/tui/src/transcript_view/image_requests.rs
++++ b/codex-rs/tui/src/transcript_view/image_requests.rs
+@@ -96,6 +96,12 @@ impl TranscriptImages {
+             .map(|image| image.rows)
+     }
+ 
++    /// Whether this image was tried and has no preview.
++    pub(super) fn is_unreadable(&self, request: &Request) -> bool {
++        self.get(request)
++            .is_some_and(|pixels| pixels.preview.is_none())
++    }
++
+     /// Whether an enlarged rendition was requested but has not been decoded yet.
+     pub(super) fn is_expanding(&self, request: &Request) -> bool {
+         self.expanded_rows(request).is_some_and(|rows| {
+diff --git a/codex-rs/tui/src/transcript_view/image_zoom.rs b/codex-rs/tui/src/transcript_view/image_zoom.rs
+index 99ac776..eb73520 100644
+--- a/codex-rs/tui/src/transcript_view/image_zoom.rs
++++ b/codex-rs/tui/src/transcript_view/image_zoom.rs
+@@ -1,5 +1,9 @@
+ //! Miso: click an image to enlarge it inside the transcript, and click it again to restore its preview.
+-//! The view scrolls only as far as needed to show the resized image.
++//! The view scrolls only as far as needed to show the resized image. While an enlarged image is on
++//! screen, the left and right arrows enlarge the previous or next one instead, and Escape restores it.
++
++use crossterm::event::KeyCode;
++use crossterm::event::KeyEvent;
+ 
+ use super::image_requests::Request;
+ use super::*;
+@@ -17,6 +21,22 @@ pub(super) struct ImageZoom {
+     pub(super) pressed: Option<ImageTarget>,
+     // Resolved by the first layout that contains the new size, since decoding is asynchronous.
+     pub(super) reveal: Option<ImageTarget>,
++    /// The enlarged image the arrows start from, until another key or click.
++    pub(super) focused: Option<ImageTarget>,
++}
++
++/// Cells worth a layout when looking for the next image.
++fn may_have_images(cell: &Arc<dyn HistoryCell>) -> bool {
++    use crate::history_cell::*;
++    let any = cell.as_any();
++    any.is::<ViewImageHistoryCell>()
++        || any.is::<ImageGenerationHistoryCell>()
++        || !cell.attached_images().is_empty()
++        || (any.is::<AgentMarkdownCell>()
++            && cell
++                .raw_lines()
++                .iter()
++                .any(|line| line.to_string().contains("![")))
+ }
+ 
+ /// Rows of border above, and below, the picture.
+@@ -73,9 +93,125 @@ impl TranscriptView {
+         self.cache.images.toggle_expanded(&target.request, rows);
+         self.cache.invalidate(&target.request.reply);
+         self.disclosure.clamp_after_collapse = true;
++        self.image_zoom.focused = self
++            .cache
++            .images
++            .expanded_rows(&target.request)
++            .map(|_| target.clone());
+         self.image_zoom.reveal = Some(target);
+     }
+ 
++    /// Whether the arrows and Escape act on an enlarged image: only while it is on screen.
++    pub(crate) fn is_image_focused(&self) -> bool {
++        self.image_zoom.focused.as_ref().is_some_and(|target| {
++            self.cache.images.expanded_rows(&target.request).is_some()
++                && self.visible.iter().any(|row| row.key == target.key)
++        })
++    }
++
++    pub(super) fn is_image_key(key: KeyEvent) -> bool {
++        key.modifiers.is_empty() && matches!(key.code, KeyCode::Left | KeyCode::Right | KeyCode::Esc)
++    }
++
++    pub(super) fn handle_image_key(
++        &mut self,
++        key: KeyEvent,
++        cells: &[Arc<dyn HistoryCell>],
++    ) -> Option<ViewAction> {
++        if !self.is_image_focused() || !Self::is_image_key(key) {
++            // Any other key resumes composing.
++            self.image_zoom.focused = None;
++            return None;
++        }
++        let target = self.image_zoom.focused.clone()?;
++        if key.code == KeyCode::Esc {
++            self.toggle_image(target);
++            return Some(ViewAction::Changed);
++        }
++        let snapshot = self.snapshot_cells();
++        let cells = snapshot.as_deref().unwrap_or(cells);
++        let Some((index, next)) = self.next_image(cells, &target, key.code == KeyCode::Right) else {
++            return Some(ViewAction::Changed);
++        };
++        self.toggle_image(target);
++        if self.cache.images.expanded_rows(&next.request).is_none() {
++            self.toggle_image(next.clone());
++        }
++        // Bring it on screen, since only visible images are loaded.
++        if let Some(layout) = self.layout(cells, index) {
++            let row = images::placed(&layout)
++                .find(|region| {
++                    region
++                        .request
++                        .is_some_and(|request| request.path == next.request.path)
++                })
++                .map_or(0, |region| {
++                    region.row.saturating_sub(usize::from(borders(&next.request)))
++                });
++            self.jump_to_entry(cells, index);
++            self.read_from_row(cells, index, row, &layout);
++        }
++        self.image_zoom.reveal = Some(next.clone());
++        self.image_zoom.focused = Some(next);
++        Some(ViewAction::Changed)
++    }
++
++    fn next_image(
++        &mut self,
++        cells: &[Arc<dyn HistoryCell>],
++        from: &ImageTarget,
++        forward: bool,
++    ) -> Option<(usize, ImageTarget)> {
++        let current = cells
++            .iter()
++            .position(|cell| EntryKey::cell(cell) == from.key)?;
++        let others: Vec<usize> = if forward {
++            (current + 1..cells.len()).collect()
++        } else {
++            (0..current).rev().collect()
++        };
++        for index in std::iter::once(current).chain(others) {
++            if !may_have_images(&cells[index]) {
++                continue;
++            }
++            let Some(layout) = self.layout(cells, index) else {
++                continue;
++            };
++            let mut requests: Vec<Request> = Vec::new();
++            for request in images::visible_requests(&layout, 0..layout.text_row_count()) {
++                if !requests.iter().any(|known| known.path == request.path)
++                    && !self.cache.images.is_unreadable(request)
++                {
++                    requests.push(request.clone());
++                }
++            }
++            if !forward {
++                requests.reverse();
++            }
++            let skip = if index == current {
++                let here = requests
++                    .iter()
++                    .position(|request| request.path == from.request.path);
++                here.map_or(requests.len(), |here| here + 1)
++            } else {
++                0
++            };
++            if let Some(request) = requests.into_iter().nth(skip) {
++                let position = images::placed(&layout)
++                    .position(|region| region.request.is_some_and(|r| r.path == request.path));
++                return Some((
++                    index,
++                    ImageTarget {
++                        key: EntryKey::cell(&cells[index]),
++                        index: position.unwrap_or(0),
++                        request,
++                    },
++                ));
++            }
++        }
++        None
++    }
++
+     /// Call before choosing the first painted row, with the cells of the held snapshot, if any.
+     pub(super) fn reveal_resized_image(&mut self, cells: &[Arc<dyn HistoryCell>]) {
+         if self
+diff --git a/codex-rs/tui/src/transcript_view/input.rs b/codex-rs/tui/src/transcript_view/input.rs
+index 59e1b9a..41bc038 100644
+--- a/codex-rs/tui/src/transcript_view/input.rs
++++ b/codex-rs/tui/src/transcript_view/input.rs
+@@ -270,6 +270,9 @@ impl TranscriptView {
+         if self.is_select_mode() {
+             return true;
+         }
++        if self.is_image_focused() && Self::is_image_key(key) {
++            return true;
++        }
+         if self.selection.is_some() {
+             return crate::text_selection::is_copy_key(key)
+                 || code == KeyCode::Esc
+@@ -324,6 +327,9 @@ impl TranscriptView {
+                 .handle_select_mode_key(key, cells)
+                 .or(Some(ViewAction::Changed));
+         }
++        if let Some(action) = self.handle_image_key(key, cells) {
++            return Some(action);
++        }
+         if let Some(action) = self.handle_disclosure_key(key, cells) {
+             return Some(action);
+         }
+@@ -651,6 +657,7 @@ impl TranscriptView {
+         mode: MouseMode<'_>,
+     ) -> Option<ViewAction> {
+         self.image_zoom.pressed = None;
++        self.image_zoom.focused = None;
+         let was_following = self.is_following();
+         if event.modifiers.is_empty() && self.toggle_disclosure_at(cells, event.column, event.row) {
+             // Keep the patch anchored for inspection, then follow again when the prompt closes.
+diff --git a/codex-rs/tui/src/transcript_view/layout.rs b/codex-rs/tui/src/transcript_view/layout.rs
+index 169f13b..2b2cb6b 100644
+--- a/codex-rs/tui/src/transcript_view/layout.rs
++++ b/codex-rs/tui/src/transcript_view/layout.rs
+@@ -187,12 +187,12 @@ pub(super) struct CellPresentation {
+     viewed: Option<ViewedRun>,
+ }
+ 
+-/// Miso: consecutive viewed images share one row of cards, under the caption of the last one.
++/// Miso: consecutive viewed images share one caption and one row of cards, in the last cell.
+ #[derive(Clone, Copy, PartialEq, Eq)]
+ struct ViewedRun {
+     /// Pictures of the cells above that this cell shows, or passes on, with its own.
+     earlier: usize,
+-    /// The next cell shows them all.
++    /// The next cell shows them all, so this one takes no row.
+     passed_on: bool,
+ }
+ 
+@@ -203,11 +203,9 @@ fn viewed_run(
+     cells: &[Arc<dyn HistoryCell>],
+     index: usize,
+     full_content: bool,
+-) -> Option<(ViewedRun, Vec<std::path::PathBuf>)> {
+-    let viewed = |cell: &&Arc<dyn HistoryCell>| {
+-        cell.as_any()
+-            .is::<crate::history_cell::ViewImageHistoryCell>()
+-    };
++) -> Option<(ViewedRun, Vec<(std::path::PathBuf, String)>)> {
++    use crate::history_cell::ViewImageHistoryCell;
++    let viewed = |cell: &&Arc<dyn HistoryCell>| cell.as_any().is::<ViewImageHistoryCell>();
+     // Reasoning that takes no rows does not part two pictures.
+     let shown = |cell: &&Arc<dyn HistoryCell>| {
+         full_content || !crate::thread_transcript::is_hidden_activity_detail(cell)
+@@ -225,17 +223,18 @@ fn viewed_run(
+             .iter()
+             .find(shown)
+             .is_some_and(|next| viewed(&next));
+-    let mut paths = Vec::new();
++    let mut images: Vec<(std::path::PathBuf, String)> = Vec::new();
+     if !passed_on {
+         for cell in above[..earlier].iter().rev().copied().chain([cell]) {
+-            if let Some(path) = cell.image_path().map(|path| path.as_path().to_path_buf())
+-                && !paths.contains(&path)
++            if let Some(image) = cell.as_any().downcast_ref::<ViewImageHistoryCell>()
++                && let Some(path) = image.image_path().map(|path| path.as_path().to_path_buf())
++                && !images.iter().any(|(known, _)| *known == path)
+             {
+-                paths.push(path);
++                images.push((path, image.title()));
+             }
+         }
+     }
+-    Some((ViewedRun { earlier, passed_on }, paths))
++    Some((ViewedRun { earlier, passed_on }, images))
+ }
+ 
+ impl TranscriptView {
+@@ -503,14 +502,16 @@ impl TranscriptView {
+         presentation.turn_tip_space = self.turn_tip_key == Some(EntryKey::cell(cell));
+         let mut viewed_images = Vec::new();
+         if presentation.image_protocol.is_some()
+-            && let Some((run, paths)) = viewed_run(cells, index, full_content)
++            && let Some((run, images)) = viewed_run(cells, index, full_content)
+         {
+             presentation.viewed = Some(run);
+-            // The captions of a run stay together above its cards.
+-            presentation.separated &= run.earlier == 0;
+-            viewed_images = paths;
++            presentation.separated &= !run.passed_on;
++            viewed_images = images;
+         }
+         Some(self.cache.get(cell, width, presentation, || {
++            if presentation.viewed.is_some_and(|run| run.passed_on) {
++                return TextLayout::new(Vec::new(), width);
++            }
+             let mut layout =
+                 cell_content_layout(cell, width, mode, presentation, shortcut, dot_cell_size);
+             if shares_prompt_background {
+diff --git a/codex-rs/tui/src/transcript_view/miso_attachments.rs b/codex-rs/tui/src/transcript_view/miso_attachments.rs
+index 89f3578..0b30016 100644
+--- a/codex-rs/tui/src/transcript_view/miso_attachments.rs
++++ b/codex-rs/tui/src/transcript_view/miso_attachments.rs
+@@ -29,6 +29,8 @@ const GAP: u16 = 1;
+ pub(in crate::transcript_view) struct Attachment {
+     request: Request,
+     image: Option<Arc<TranscriptImage>>,
++    /// Written on the border, when one caption stands for several pictures.
++    title: Option<String>,
+     /// First row of the picture (inside its border) as a distance from the end of the layout, so
+     /// a leading separator, which shifts every row, leaves it in place; then its first column.
+     region: Option<(usize, u16)>,
+@@ -42,20 +44,24 @@ pub(in crate::transcript_view) fn attach(
+     cache: &mut TranscriptImages,
+ ) {
+     let viewed = std::mem::take(&mut layout.viewed_images);
+-    let (kind, paths) = if viewed.is_empty() {
++    let (kind, pictures) = if viewed.is_empty() {
+         let attached = cell.attached_images().iter();
+-        let paths = attached.map(|attached| attached.path.clone()).collect();
+-        (PreviewKind::Attached, paths)
++        let pictures = attached.map(|attached| (attached.path.clone(), None));
++        (PreviewKind::Attached, pictures.collect::<Vec<_>>())
+     } else {
+-        (PreviewKind::Inspected, viewed)
++        let several = viewed.len() > 1;
++        let pictures = viewed
++            .into_iter()
++            .map(|(path, title)| (path, several.then_some(title)));
++        (PreviewKind::Inspected, pictures.collect())
+     };
+-    if paths.is_empty() || layout.width < MIN_WIDTH {
++    if pictures.is_empty() {
+         return;
+     }
+     let columns = available_columns(layout.width);
+-    let items = paths
+-        .iter()
+-        .map(|path| {
++    let items: Vec<_> = pictures
++        .into_iter()
++        .map(|(path, title)| {
+             let mut request = Request {
+                 reply: Arc::downgrade(cell),
+                 path: path.as_path().into(),
+@@ -69,13 +75,37 @@ pub(in crate::transcript_view) fn attach(
+             Attachment {
+                 image: cache.fitted(&mut request, columns),
+                 request,
++                title,
+                 region: None,
+             }
+         })
+         .collect();
++    if items.iter().any(|item| item.title.is_some()) {
++        *layout = TextLayout::new(shared_caption(&items, layout.width), layout.width);
++    }
+     replace(layout, items);
+ }
+ 
++/// `• Viewed 3 images`, then the names that are not on a card (yet).
++fn shared_caption(items: &[Attachment], width: u16) -> Vec<HyperlinkLine> {
++    let mut spans = vec![format!("Viewed {} images", items.len()).bold()];
++    let shown = |item: &&Attachment| item.image.is_some() && width >= MIN_WIDTH;
++    let names: Vec<_> = items
++        .iter()
++        .filter(|item| !shown(item))
++        .filter_map(|item| item.title.as_deref())
++        .collect();
++    if !names.is_empty() {
++        spans.push(format!(" {}", names.join(", ")).dim());
++    }
++    crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
++        &[HyperlinkLine::new(Line::from(spans))],
++        crate::wrapping::RtOptions::new(usize::from(width.max(1)))
++            .initial_indent("• ".dim().into())
++            .subsequent_indent("  ".into()),
++    )
++}
++
+ fn available_columns(width: u16) -> u16 {
+     // The indent, a column of right margin like the message text, and the borders of the card.
+     width.saturating_sub(INDENT as u16 + 1 + BORDERS)
+@@ -134,6 +164,7 @@ pub(in crate::transcript_view) fn replace(layout: &mut TextLayout, mut items: Ve
+                 columns: image.columns,
+                 rows: image.rows,
+                 enlarged: item.request.expanded.is_some(),
++                title: item.title.clone(),
+             });
+         }
+         next += image.columns + BORDERS + GAP;
+@@ -183,6 +214,24 @@ struct Card {
+     columns: u16,
+     rows: u16,
+     enlarged: bool,
++    title: Option<String>,
++}
++
++/// The columns of a card's top border between its corners: `─ name ─────`.
++fn top_border(card: &Card) -> String {
++    let columns = usize::from(card.columns);
++    let title = card
++        .title
++        .as_deref()
++        .filter(|_| columns >= 6)
++        .map(|title| {
++            let line = Line::from(title.to_string());
++            let line = truncate_line_with_ellipsis_if_overflow(line, columns - 4);
++            format!("─ {line} ")
++        })
++        .unwrap_or_default();
++    let rest = columns.saturating_sub(crate::width::display_width(&title));
++    title + &"─".repeat(rest)
+ }
+ 
+ /// One row of the borders of a group of cards.
+@@ -198,7 +247,11 @@ fn card_row(group: &[Card], row: u16) -> Vec<ratatui::text::Span<'static>> {
+             r if r <= card.rows => ("│", " ", "│"),
+             _ => (" ", " ", " "),
+         };
+-        let fill = fill.repeat(usize::from(card.columns));
++        let fill = if row == 0 {
++            top_border(card)
++        } else {
++            fill.repeat(usize::from(card.columns))
++        };
+         let border = format!("{left}{fill}{right}");
+         spans.push(if card.enlarged {
+             border.into()
+diff --git a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__consecutive_viewed_images.snap b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__consecutive_viewed_images.snap
+index 780cacf..b31b072 100644
+--- a/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__consecutive_viewed_images.snap
++++ b/codex-rs/tui/src/transcript_view/snapshots/codex_tui__transcript_view__layout__tests__consecutive_viewed_images.snap
+@@ -2,10 +2,8 @@
+ source: tui/src/transcript_view/layout_tests.rs
+ expression: "format!(\"{}\\nGraphics: {placements:?}\",\ncrate::transcript_view::tests::text(&buf).trim_end())"
+ ---
+-• Viewed image first.png
+-• Viewed image second.png
+-• Viewed image third.png
+-  ╭─────────────────────────────╮ ╭────────────────╮
++• Viewed 3 images
++  ╭─ first.png ─────────────────╮ ╭─ second.png ───╮
+   │                             │ │                │
+   │                             │ │                │
+   │                             │ │                │
+@@ -15,7 +13,7 @@ expression: "format!(\"{}\\nGraphics: {placements:?}\",\ncrate::transcript_view:
+   │                             │ │                │
+   │                             │ │                │
+   ╰─────────────────────────────╯ ╰────────────────╯
+-  ╭────────────────────────────────────────────────╮
++  ╭─ third.png ────────────────────────────────────╮
+   │                                                │
+   │                                                │
+   │                                                │
+@@ -25,4 +23,4 @@ expression: "format!(\"{}\\nGraphics: {placements:?}\",\ncrate::transcript_view:
+   │                                                │
+   │                                                │
+   ╰────────────────────────────────────────────────╯
+-Graphics: [Rect { x: 3, y: 4, width: 29, height: 8 }, Rect { x: 35, y: 4, width: 16, height: 8 }, Rect { x: 3, y: 14, width: 48, height: 8 }]
++Graphics: [Rect { x: 3, y: 2, width: 29, height: 8 }, Rect { x: 35, y: 2, width: 16, height: 8 }, Rect { x: 3, y: 12, width: 48, height: 8 }]
+diff --git a/codex-rs/tui/src/transcript_view/text.rs b/codex-rs/tui/src/transcript_view/text.rs
+index d2be369..5274fb1 100644
+--- a/codex-rs/tui/src/transcript_view/text.rs
++++ b/codex-rs/tui/src/transcript_view/text.rs
+@@ -65,7 +65,7 @@ pub(crate) struct TextLayout {
+     /// Miso: pictures previewed under a user message, in rows of their own.
+     attachments: Vec<attachments::Attachment>,
+     /// Miso: the viewed images to show in cards, until the layout cache attaches them.
+-    pub(super) viewed_images: Vec<std::path::PathBuf>,
++    pub(super) viewed_images: Vec<(std::path::PathBuf, String)>,
+     // Embedded images occupy presentation rows. Their distance from the end
+     // stays fixed when a leading separator or disclosure is inserted.
+     pub(crate) embedded_images: Vec<(usize, u16, Arc<crate::transcript_image::TranscriptImage>)>,
 -- 
 2.56.1
 
