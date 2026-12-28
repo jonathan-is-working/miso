@@ -8,12 +8,12 @@
 [![Rust 1.88+](https://img.shields.io/badge/Rust-1.88%2B-b7410e)](#quick-start)
 [![License: MIT or Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue)](#license)
 
-The Codex CLI draws the screen. Miso plugs in behind it and decides which of your agents does the work,
+Miso plugs into the Codex CLI: you keep its interface, and Miso decides which of your agents does the work,
 with your remaining quota in mind.
 
-![The Codex CLI connected to Miso: Claude fixes a bug, Codex reviews the change and accepts it, in one conversation](assets/screenshots/codex.png)
+![A Miso conversation: Claude Sonnet fixes a bug, then Codex is called as the judge of the change](assets/screenshots/conversation.png)
 
-<sub>The stock Codex CLI, started with `miso` on the `high` tier: Claude fixes the bug, then Codex reviews the change.</sub>
+<sub>Miso on the `high` tier: it gives the bug to Claude Sonnet, then has Codex review the change.</sub>
 
 </div>
 
@@ -24,6 +24,14 @@ Codex CLI (the interface)  ->  Miso (routing, context, review)  ->  claude | cod
 ```
 
 `miso` starts a local server that speaks the Codex app-server protocol, then opens the Codex CLI on it. You keep the Codex interface; each prompt runs in the official CLI of the agent Miso picked, on the subscription you are already signed in to.
+
+`/model` lets Miso choose, or pins a model of Claude, Codex or Antigravity yourself:
+
+| Pick a family | Or a Miso tier |
+| :---: | :---: |
+| ![The model picker: Miso, Claude, Codex, Agy and other models](assets/screenshots/models.png) | ![The Miso tiers: standard, high, max and eco](assets/screenshots/tiers.png) |
+
+The screenshots show the [Miso build of the Codex interface](docs/guide.md#miso-tui) (`scripts/build-tui.sh`). Without it, `miso` opens the Codex CLI you have installed.
 
 ## What Miso adds
 
@@ -64,7 +72,7 @@ miso
 
 Miso is an independent project, not affiliated with any of these.
 
-- **GitHub HydraFusion and Copilot Fusion** gave the routing its shape: the single, cascade and critique patterns, the standard, high and max tiers, and keeping the main conversation on one model to reuse its cache. Miso applies them across separate CLIs and subscriptions.
+- **GitHub HydraFusion and Copilot Fusion** are where the ideas of the Miso router come from: the single, cascade and critique patterns, the standard, high and max tiers, and keeping the main conversation on one model to reuse its cache. Miso applies them across separate CLIs and subscriptions.
   - [Project HydraFusion: frontier quality via multi-model orchestration](https://github.blog/ai-and-ml/github-copilot/project-hydrafusion-frontier-quality-via-multi-model-orchestration/)
   - [About GitHub Copilot Fusion](https://docs.github.com/en/copilot/concepts/models/copilot-fusion)
   - [Copilot Fusion announcement](https://github.blog/changelog/2026-10-28-route-and-orchestrate-models-with-github-copilot-fusion)
