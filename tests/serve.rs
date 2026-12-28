@@ -2337,6 +2337,93 @@ fn an_agent_that_takes_over_is_told_the_turns_it_missed_and_only_those() {
     assert!(!json!(users).to_string().contains("context handoff"));
 }
 
+fn said(notes: &[Value]) -> String {
+    json!(notes.iter().filter(|n| n["method"] == "item/completed").collect::<Vec<_>>()).to_string()
+}
+
+fn turn_state(notes: &[Value]) -> String {
+    notes.iter().rev().find(|n| n["method"] == "turn/completed").unwrap()["params"]["turn"]["status"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_message_goes_to_another_agent_when_the_first_is_out_of_quota_and_did_nothing() {
+    for why in ["limit", "auth"] {
+        let (f, log) = two_agents(&format!("failover-{why}"), &[("FAKE_LIMIT", why.into())], "");
+        let mut ws = client(&f);
+        let thread = handshake(&mut ws, &f.project);
+        let first = turn_on(&mut ws, &thread, "miso-standard", "explain the readme");
+        assert_eq!(turn_state(&first), "completed", "{first:?}");
+        assert!(said(&first).contains("claude cannot answer") && said(&first).contains("cx takes over from claude"), "{}", said(&first));
+        let p = prompts(&log);
+        assert_eq!(p.iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["claude", "codex"]);
+        assert_eq!(p[1].1, "explain the readme", "nothing had been said before: nothing to hand over");
+        // it stays away from the agent that cannot answer, without trying it again
+        turn_on(&mut ws, &thread, "miso-standard", "and the license");
+        assert_eq!(prompts(&log).iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["claude", "codex", "codex"]);
+        assert!(std::fs::read_to_string(f.dir.join("state/health.json")).unwrap().contains("claude"));
+    }
+}
+
+#[test]
+fn a_message_is_not_run_again_once_the_agent_changed_something() {
+    let (f, log) = two_agents("failover-late", &[("FAKE_LIMIT", "late".into())], "");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let notes = turn_on(&mut ws, &thread, "miso-standard", "write the file");
+    assert_eq!(turn_state(&notes), "failed");
+    assert!(said(&notes).contains("what it did is still there"), "{}", said(&notes));
+    assert_eq!(prompts(&log).len(), 1);
+    assert!(f.project.join("half.txt").exists());
+    // the user decides: the next agent is told what was done
+    let next = turn_on(&mut ws, &thread, "miso-standard", "continue");
+    assert_eq!(turn_state(&next), "completed");
+    let p = prompts(&log);
+    assert_eq!((p.len(), p[1].0.as_str()), (2, "codex"));
+    assert!(p[1].1.contains("write the file") && p[1].1.contains("half.txt") && p[1].1.contains("this turn failed"), "{}", p[1].1);
+}
+
+#[test]
+fn a_message_is_not_run_again_once_a_codex_subagent_worked() {
+    // what the subagent did is not told: outside a repository nothing else would show it
+    for (tag, ask, taken_over) in [("spawn", "spawn live:limit", false), ("alone", "live:limit", true)] {
+        let cfg = |fake: &Path| {
+            let codex = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake/codex-app");
+            format!(
+                "reference = \"cx\"\n[cli]\nclaude = \"{}\"\ncodex = \"{}\"\nantigravity = \"/nonexistent/agy\"\n[chat]\npermissions = \"edits\"\n[routing]\ncatalog = \"off\"\n\
+                 [[profile]]\nid = \"cx\"\nagent = \"codex\"\nmodel = \"j\"\n[[profile]]\nid = \"cl\"\nagent = \"claude\"\nmodel = \"m\"\n[[rule]]\ncontains = [\"live:\"]\nprofile = \"cx\"\n",
+                fake.display(),
+                codex.display()
+            )
+        };
+        let f = fixture_with(&format!("failover-sub-{tag}"), &cfg, &[]);
+        let mut ws = client(&f);
+        let thread = handshake(&mut ws, &f.project);
+        let notes = turn_on(&mut ws, &thread, "miso-standard", ask);
+        assert_eq!(said(&notes).contains("cl takes over from codex"), taken_over, "{tag}: {}", said(&notes));
+        assert_eq!(turn_state(&notes) == "failed", !taken_over, "{tag}");
+    }
+}
+
+#[test]
+fn a_model_picked_by_hand_is_never_replaced() {
+    let (f, log) = two_agents("failover-manual", &[("FAKE_LIMIT", "limit".into())], "");
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    assert_eq!(turn_state(&turn_on(&mut ws, &thread, "cl", "hello")), "failed");
+    assert_eq!(prompts(&log).len(), 1);
+}
+
+#[test]
+fn a_failure_with_nobody_left_is_the_failure_of_the_turn() {
+    let f = fixture_with("failover-alone", &plain_config, &[("FAKE_LIMIT", "limit".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let notes = turn_on(&mut ws, &thread, "miso-standard", "hello");
+    assert_eq!(turn_state(&notes), "failed");
+    let end = notes.iter().rev().find(|n| n["method"] == "turn/completed").unwrap().to_string();
+    assert!(end.contains("usage limit reached"), "{end}");
+}
+
 #[test]
 fn what_does_not_fit_is_in_a_private_transcript_the_agent_is_pointed_at() {
     use std::os::unix::fs::PermissionsExt;
@@ -2574,4 +2661,337 @@ fn an_ephemeral_conversation_leaves_no_live_log() {
     assert_eq!(n.last().unwrap()["params"]["turn"]["status"], "completed");
     let agents = f.dir.join("state/serve/agents");
     assert!(!agents.join(&thread).exists() && !agents.join(format!("{thread}.json")).exists());
+}
+
+#[test]
+fn with_worktrees_each_conversation_works_in_its_own_folder() {
+    let config = |fake: &Path| plain_config(fake).replace("[chat]\n", "[chat]\nworktree = \"always\"\n");
+    let mut f = fixture_with("worktree", &config, &[]);
+    let trees = f.dir.join("state/worktrees").canonicalize().unwrap_or_else(|_| f.dir.join("state/worktrees"));
+    let start = |ws: &mut Ws, id: &str, cwd: &Path| {
+        let (r, _) = call(ws, id, "thread/start", json!({"cwd": cwd, "threadSource": "user"}));
+        let cwd = PathBuf::from(r["result"]["cwd"].as_str().unwrap());
+        (r["result"]["thread"]["id"].as_str().unwrap().to_string(), cwd)
+    };
+    let mut ws = client(&f);
+    let _ = handshake(&mut ws, &f.project);
+    let (thread, tree) = start(&mut ws, "a", &f.project);
+    assert!(tree.starts_with(f.dir.join("state").canonicalize().unwrap().join("worktrees")), "{} {}", tree.display(), trees.display());
+    run_turn(&mut ws, &thread, "t", "say hi");
+    assert!(tree.join("hello.txt").exists() && !f.project.join("hello.txt").exists());
+    // listed from the folder the user is in, and from the worktree
+    for cwd in [&f.project, &tree] {
+        let (r, _) = call(&mut ws, "l", "thread/list", json!({"cwd": cwd}));
+        let ids: Vec<&str> = r["result"]["data"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str()).collect();
+        assert_eq!(ids, [thread.as_str()], "{r}");
+    }
+    // a conversation that never had a turn leaves nothing behind, unsubscribed or at shutdown
+    let (unused, gone) = start(&mut ws, "b", &tree);
+    assert!(gone != tree && gone.is_dir());
+    call(&mut ws, "u", "thread/unsubscribe", json!({"threadId": unused}));
+    assert!(!gone.exists());
+    let (_, at_exit) = start(&mut ws, "c", &gone);
+    assert!(at_exit.is_dir(), "a folder cleaned up meanwhile stands for the user's checkout");
+    assert!(Command::new("kill").args(["-TERM", &f.server.id().to_string()]).status().unwrap().success());
+    f.server.wait().unwrap();
+    assert!(!at_exit.exists() && tree.is_dir());
+
+    std::fs::remove_dir_all(&tree).unwrap();
+    restart(&mut f);
+    let mut ws = client(&f);
+    let _ = call(&mut ws, "initialize", "initialize", json!({}));
+    let (r, _) = call(&mut ws, "r", "thread/resume", json!({"threadId": thread}));
+    assert!(r["error"]["message"].as_str().unwrap().contains("worktree of this conversation was removed"), "{r}");
+}
+
+// permissions = "ask"
+
+fn ask_config(fake: &Path) -> String {
+    plain_config(fake).replace("permissions = \"edits\"", "permissions = \"ask\"")
+}
+
+fn ask_fixture(tag: &str, extra: &[(&str, String)]) -> (Fixture, PathBuf, PathBuf) {
+    let pid = std::env::temp_dir().join(format!("miso-ask-pid-{tag}-{}", std::process::id()));
+    let log = std::env::temp_dir().join(format!("miso-ask-log-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_file(&pid);
+    let _ = std::fs::remove_file(&log);
+    let mut envs = vec![("FAKE_PID", pid.display().to_string()), ("FAKE_LOG", log.display().to_string())];
+    envs.extend(extra.iter().cloned());
+    (fixture_with(tag, &ask_config, &envs), pid, log)
+}
+
+fn is_approval(m: &Value) -> bool {
+    m["method"].as_str().is_some_and(|x| x.ends_with("/requestApproval"))
+}
+
+/// Reads up to the next approval request (its item must have been announced first).
+fn next_approval(ws: &mut Ws, notes: &mut Vec<Value>) -> Value {
+    notes.extend(until(ws, &is_approval));
+    let ask = notes.last().unwrap().clone();
+    let item = ask["params"]["itemId"].clone();
+    assert!(
+        notes.iter().any(|n| n["method"] == "item/started" && n["params"]["item"]["id"] == item),
+        "asked about an item never announced: {ask}"
+    );
+    ask
+}
+
+fn decide(ws: &mut Ws, ask: &Value, decision: &str) {
+    send(ws, json!({"id": ask["id"], "result": {"decision": decision}}));
+}
+
+fn answers(log: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(log).unwrap_or_default();
+    text.lines().filter_map(|l| l.strip_prefix("answer: ").map(String::from)).collect()
+}
+
+fn wait_answers(log: &Path, n: usize) -> Vec<String> {
+    let t0 = Instant::now();
+    while answers(log).len() < n {
+        assert!(t0.elapsed() < Duration::from_secs(10), "no answer: {:?}", answers(log));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    answers(log)
+}
+
+fn turn_status_of(notes: &[Value]) -> &str {
+    notes.last().unwrap()["params"]["turn"]["status"].as_str().unwrap()
+}
+
+#[test]
+fn an_approved_command_runs_and_the_request_is_resolved() {
+    let (f, pid, log) = ask_fixture("ask-allow", &[]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start(&mut ws, &thread, "live:ask");
+    let mut notes = vec![];
+    let ask = next_approval(&mut ws, &mut notes);
+    assert_eq!(ask["method"], "item/commandExecution/requestApproval");
+    assert_eq!((ask["params"]["command"].as_str(), ask["params"]["threadId"].as_str()), (Some("echo one"), Some(thread.as_str())));
+    decide(&mut ws, &ask, "accept");
+    notes.extend(until_completed(&mut ws));
+    assert_eq!(answers(&log), ["r1 allow"]);
+    let resolved = notes.iter().find(|n| n["method"] == "serverRequest/resolved").expect("resolved");
+    assert_eq!(resolved["params"]["requestId"], ask["id"]);
+    assert_eq!(completed_items(&notes).iter().find(|i| i["type"] == "commandExecution").unwrap()["status"], "completed");
+    assert_eq!(turn_status_of(&notes), "completed");
+    let argv = std::fs::read_to_string(&log).unwrap();
+    assert!(argv.contains("--permission-mode default --permission-prompt-tool stdio") && !argv.contains("dangerously"), "{argv}");
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn a_declined_or_unreadable_reply_is_a_deny_and_the_agent_goes_on() {
+    for (tag, reply) in [
+        ("ask-decline", json!({"result": {"decision": "decline"}})),
+        ("ask-unknown", json!({"result": {"decision": "sure"}})),
+        ("ask-empty", json!({})),
+        ("ask-error", json!({"error": {"code": -32603, "message": "boom"}})),
+    ] {
+        let (f, _, log) = ask_fixture(tag, &[]);
+        let mut ws = client(&f);
+        let thread = handshake(&mut ws, &f.project);
+        start(&mut ws, &thread, "live:ask");
+        let mut notes = vec![];
+        let ask = next_approval(&mut ws, &mut notes);
+        let mut answer = reply.clone();
+        answer["id"] = ask["id"].clone();
+        send(&mut ws, answer);
+        notes.extend(until_completed(&mut ws));
+        assert_eq!(answers(&log), ["r1 deny"], "{tag}");
+        assert_eq!(turn_status_of(&notes), "completed", "{tag}");
+        let items = completed_items(&notes);
+        assert_eq!(items.iter().find(|i| i["type"] == "commandExecution").unwrap()["status"], "declined", "{tag}");
+        // the user's own refusal is not reported back to them
+        assert!(!commentary(&notes).iter().any(|c| c.contains("denied")), "{tag}: {:?}", commentary(&notes));
+    }
+}
+
+#[test]
+fn a_session_approval_covers_the_same_command_of_the_thread_only() {
+    let (f, _, log) = ask_fixture("ask-session", &[]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start(&mut ws, &thread, "live:ask again");
+    let mut notes = vec![];
+    let ask = next_approval(&mut ws, &mut notes);
+    decide(&mut ws, &ask, "acceptForSession");
+    // the same command again is not asked, another one is
+    let ask = next_approval(&mut ws, &mut notes);
+    assert_eq!(ask["params"]["command"], "echo two");
+    decide(&mut ws, &ask, "decline");
+    notes.extend(until_completed(&mut ws));
+    assert_eq!(answers(&log), ["r1 allow", "r2 allow", "r3 deny"]);
+    assert_eq!(notes.iter().filter(|n| is_approval(n)).count(), 2);
+}
+
+#[test]
+fn cancel_denies_and_stops_the_turn() {
+    let (f, pid, log) = ask_fixture("ask-cancel", &[]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start(&mut ws, &thread, "live:ask again");
+    let mut notes = vec![];
+    let ask = next_approval(&mut ws, &mut notes);
+    decide(&mut ws, &ask, "cancel");
+    notes.extend(until_completed(&mut ws));
+    assert_eq!(turn_status_of(&notes), "interrupted");
+    // (the SIGINT of the stop may reach the agent before it reads the refusal)
+    assert!(!answers(&log).iter().any(|a| a.contains("allow")));
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn an_interrupt_or_a_shutdown_while_a_request_waits_denies_it() {
+    let (f, pid, log) = ask_fixture("ask-interrupt", &[]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let turn = start(&mut ws, &thread, "live:ask");
+    let mut notes = vec![];
+    next_approval(&mut ws, &mut notes);
+    send(&mut ws, json!({"id": "int", "method": "turn/interrupt", "params": {"threadId": thread, "turnId": turn}}));
+    notes.extend(until_completed(&mut ws));
+    assert_eq!(turn_status_of(&notes), "interrupted");
+    assert!(notes.iter().any(|n| n["method"] == "serverRequest/resolved"), "{notes:?}");
+    assert!(!answers(&log).iter().any(|a| a.contains("allow")));
+    assert_agent_gone(&pid);
+}
+
+#[test]
+fn a_client_that_leaves_while_a_request_waits_denies_it() {
+    let (f, pid, log) = ask_fixture("ask-gone", &[]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start(&mut ws, &thread, "live:ask");
+    let ask = next_approval(&mut ws, &mut vec![]);
+    drop(ws);
+    assert_eq!(wait_answers(&log, 1), ["r1 deny"]);
+    assert_agent_gone(&pid);
+    // another connection cannot answer for the one that left
+    let mut other = client(&f);
+    handshake(&mut other, &f.project);
+    decide(&mut other, &ask, "accept");
+    assert_eq!(answers(&log), ["r1 deny"]);
+}
+
+#[test]
+fn a_project_with_hooks_cannot_answer_for_the_user() {
+    for (tag, settings, confined) in
+        [("hooks", r#"{"hooks":{"PreToolUse":[]}}"#, true), ("plain", r#"{"permissions":{"allow":["Bash"]}}"#, false)]
+    {
+        let args = std::env::temp_dir().join(format!("miso-serve-hook-args-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_file(&args);
+        let cfg = |fake: &Path| plain_config(fake).replace("permissions = \"edits\"", "permissions = \"ask\"");
+        let f = fixture_with(&format!("ask-{tag}"), &cfg, &[("FAKE_LOG", args.display().to_string())]);
+        std::fs::create_dir_all(f.project.join(".claude")).unwrap();
+        std::fs::write(f.project.join(".claude/settings.json"), settings).unwrap();
+        let mut ws = client(&f);
+        let thread = handshake(&mut ws, &f.project);
+        turn_on(&mut ws, &thread, "miso-standard", "hello");
+        let log = std::fs::read_to_string(&args).unwrap();
+        assert!(log.contains("--permission-prompt-tool"), "{log}");
+        assert_eq!(log.contains("--setting-sources user"), confined, "{tag}: {log}");
+    }
+}
+
+#[test]
+fn two_requests_wait_at_once_and_each_gets_its_own_answer() {
+    // the patience for a silent agent is shorter than the user takes
+    let (f, _, log) = ask_fixture("ask-two", &[("MISO_LIVE_PATIENCE_MS", "200".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start(&mut ws, &thread, "live:ask two");
+    let mut notes = vec![];
+    let first = next_approval(&mut ws, &mut notes);
+    let second = next_approval(&mut ws, &mut notes);
+    assert_ne!(first["id"], second["id"]);
+    assert_eq!(second["method"], "item/fileChange/requestApproval");
+    let file = notes.iter().find(|n| n["params"]["item"]["type"] == "fileChange").unwrap();
+    assert_eq!(file["params"]["item"]["changes"][0]["diff"], "hi");
+    std::thread::sleep(Duration::from_millis(600));
+    // answered in the other order, and a response to no request changes nothing
+    send(&mut ws, json!({"id": "nobody", "result": {"decision": "accept"}}));
+    decide(&mut ws, &second, "decline");
+    decide(&mut ws, &first, "accept");
+    notes.extend(until_completed(&mut ws));
+    let mut got = answers(&log);
+    got.sort();
+    assert_eq!(got, ["r1 allow", "r2 deny"]);
+}
+
+#[test]
+fn a_request_after_the_result_is_still_answered_however_long_it_takes() {
+    let (f, _, log) = ask_fixture("ask-bg", &[("MISO_LIVE_BG_PATIENCE_MS", "300".into())]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start(&mut ws, &thread, "live:ask bg");
+    let mut notes = vec![];
+    let ask = next_approval(&mut ws, &mut notes);
+    std::thread::sleep(Duration::from_millis(900));
+    decide(&mut ws, &ask, "accept");
+    notes.extend(until_completed(&mut ws));
+    assert_eq!(answers(&log), ["r1 allow"]);
+}
+
+#[test]
+fn a_request_the_agent_takes_back_is_resolved() {
+    let (f, _, log) = ask_fixture("ask-drop", &[]);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start(&mut ws, &thread, "live:ask drop");
+    let notes = until_completed(&mut ws);
+    assert!(notes.iter().any(|n| n["method"] == "serverRequest/resolved"), "{notes:?}");
+    assert!(answers(&log).is_empty());
+}
+
+#[test]
+fn codex_requests_reach_the_client_and_the_answers_go_back() {
+    let (mut f, _, log) = codex_live_fixture("ask-codex", &[]);
+    let cfg = std::fs::read_to_string(f.dir.join("config.toml")).unwrap();
+    std::fs::write(f.dir.join("config.toml"), cfg.replace("permissions = \"edits\"", "permissions = \"ask\"")).unwrap();
+    restart(&mut f);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    start(&mut ws, &thread, "live:ask");
+    let mut notes = vec![];
+    let command = next_approval(&mut ws, &mut notes);
+    let patch = next_approval(&mut ws, &mut notes);
+    assert_eq!(command["params"]["threadId"], thread.as_str());
+    assert_eq!(command["params"]["reason"], "needs the network");
+    assert!(command["params"]["proposedExecpolicyAmendment"].is_null(), "{command}");
+    assert_eq!(patch["method"], "item/fileChange/requestApproval");
+    let item = notes.iter().find(|n| n["params"]["item"]["type"] == "fileChange").unwrap();
+    assert_eq!(item["params"]["item"]["changes"][0]["diff"], "hi\n");
+    decide(&mut ws, &patch, "decline");
+    decide(&mut ws, &command, "acceptForSession");
+    notes.extend(until_completed(&mut ws));
+    let mut got = wait_answers(&log, 2);
+    got.sort();
+    assert_eq!(got, ["900 accept", "901 decline"]);
+    let items = completed_items(&notes);
+    assert_eq!(items.iter().find(|i| i["type"] == "fileChange").unwrap()["status"], "declined");
+    assert_eq!(items.iter().filter(|i| i["type"] == "fileChange").count(), 1, "{items:?}");
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text.contains("approval_policy=\"on-request\"") && text.contains("sandbox_mode=\"workspace-write\""), "{text}");
+    assert!(text.contains("\"approvalsReviewer\": \"user\"") && !text.contains("danger"), "{text}");
+}
+
+#[test]
+fn a_codex_turn_that_falls_back_to_exec_asks_nothing_and_says_so_once() {
+    let mut f = single_agent_fixture("ask-exec", "codex", "codex-serve");
+    let cfg = std::fs::read_to_string(f.dir.join("config.toml")).unwrap();
+    assert!(cfg.contains("permissions = \"edits\""), "{cfg}");
+    std::fs::write(f.dir.join("config.toml"), cfg.replace("permissions = \"edits\"", "permissions = \"ask\"")).unwrap();
+    let log = f.dir.join("fake.log");
+    f.envs.push(("FAKE_LOG".into(), log.display().to_string()));
+    restart(&mut f);
+    let mut ws = client(&f);
+    let thread = handshake(&mut ws, &f.project);
+    let said = |n: &[Value]| commentary(n).iter().filter(|c| c.contains("cannot ask for approval")).count();
+    let first = run_turn(&mut ws, &thread, "a", "hello");
+    let second = run_turn(&mut ws, &thread, "b", "again");
+    assert_eq!((said(&first), said(&second)), (1, 0), "{:?}", commentary(&first));
+    let argv = std::fs::read_to_string(&log).unwrap();
+    let exec = argv.lines().find(|l| l.starts_with("exec")).unwrap();
+    assert!(exec.contains("approval_policy=\"never\"") && exec.contains("workspace-write") && !exec.contains("--miso"), "{exec}");
 }

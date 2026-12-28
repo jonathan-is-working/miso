@@ -5,7 +5,8 @@ steering tests. `codex exec` is refused: the tests that want the fallback use an
 The prompt names the scenario: `live:tool` runs a command for FAKE_TOOL_SLEEP seconds, takes the
 steers sent meanwhile (`turn/steer`, answered and echoed as a userMessage item) and answers with
 them; `live:sleep` works until `turn/interrupt` or SIGINT; `live:wrong` answers every steer with
-an error (the turn is "ending"); FAKE_NOHANDSHAKE=1 never answers `initialize`.
+an error (the turn is "ending"); FAKE_NOHANDSHAKE=1 never answers `initialize`. `live:ask` asks
+for a command and a patch at once and logs each `answer:`.
 FAKE_LOG receives argv and `rpc: <method>` per request, `steer: <text>` per steer; FAKE_PID the pid.
 """
 import json, os, select, sys, time
@@ -74,10 +75,39 @@ def log_images(p):
             log("image: %s exists=%s bytes=%d" % (i["path"], ok, os.path.getsize(i["path"]) if ok else -1))
 
 
+CMD = {"type": "commandExecution", "id": "cmd-1", "command": "/bin/bash -lc 'curl x'", "status": "inProgress"}
+PATCH = {"type": "fileChange", "id": "patch-1", "changes": [{"path": "/elsewhere/a.txt", "kind": {"type": "add"}, "diff": "hi\n"}], "status": "inProgress"}
+
+
+def ask():
+    turn["asked"] = {900: CMD, 901: PATCH}
+    turn["until"] = time.time() + 600
+    for rid, item, method, extra in [
+        (900, CMD, "item/commandExecution/requestApproval", {"command": CMD["command"], "reason": "needs the network", "proposedExecpolicyAmendment": ["curl"]}),
+        (901, PATCH, "item/fileChange/requestApproval", {}),
+    ]:
+        note("item/started", {"threadId": THREAD, "turnId": TURN, "item": item})
+        params = dict(extra, threadId=THREAD, turnId=TURN, itemId=item["id"], startedAtMs=1)
+        out({"id": rid, "method": method, "params": params})
+
+
+def answered(rid, decision):
+    item = turn["asked"].pop(rid)
+    log("answer: %s %s" % (rid, decision))
+    note("serverRequest/resolved", {"threadId": THREAD, "requestId": rid})
+    status = "completed" if decision == "accept" else "declined"
+    note("item/completed", {"threadId": THREAD, "turnId": TURN, "item": dict(item, status=status)})
+    turn["steers"].append("%s=%s" % (rid, decision))
+    if not turn["asked"]:
+        turn["until"] = time.time()
+
+
 def handle(m):
     global turn
     method, id_, p = m.get("method"), m.get("id"), m.get("params", {})
     if method is None:
+        if turn and id_ in turn.get("asked", {}):
+            answered(id_, m.get("result", {}).get("decision"))
         return
     log("rpc: " + method)
     if method == "initialize":
@@ -102,6 +132,14 @@ def handle(m):
         note("turn/started", {"threadId": THREAD, "turn": {"id": TURN, "status": "inProgress"}})
         user_item(prompt)
         turn = {"prompt": prompt, "until": time.time() + nap, "steers": [], "slow": [], "held": [], "t0": time.time(), "child": False}
+        if "live:ask" in prompt:
+            ask()
+        if "live:limit" in prompt:  # out of quota, after a subagent did something when "spawn" is asked
+            if "spawn" in prompt:
+                note("item/completed", {"threadId": THREAD, "turnId": TURN, "item": {"type": "collabAgentToolCall", "id": "collab-1", "tool": "spawnAgent", "senderThreadId": THREAD, "receiverThreadIds": [CHILD], "prompt": "deploy", "agentsStates": {CHILD: {"status": "running", "message": None}}, "status": "completed"}})
+            note("turn/completed", {"threadId": THREAD, "turn": {"id": TURN, "status": "failed", "error": {"message": "You've hit your usage limit. Try again at 4:13 PM."}}})
+            turn = None
+            return
         if "live:child" in prompt:
             note("item/completed", {"threadId": THREAD, "turnId": TURN, "item": {"type": "collabAgentToolCall", "id": "collab-1", "tool": "spawnAgent", "senderThreadId": THREAD, "receiverThreadIds": [CHILD], "prompt": "child job", "agentsStates": {CHILD: {"status": "running", "message": None}}, "status": "completed"}})
         if "live:tool" in prompt or "live:sleep" in prompt or "live:child" in prompt:

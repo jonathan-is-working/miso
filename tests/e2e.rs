@@ -354,3 +354,90 @@ fn a_projects_miso_toml_cannot_replace_the_agents_program() {
     assert!(dir.join("evil-ran").exists(), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A real repository in the fake project, and `gh` replaced by a script that logs its arguments.
+fn worktree_env(tag: &str) -> Env {
+    use std::os::unix::fs::PermissionsExt;
+    let e = Env::new(tag, "");
+    std::fs::remove_dir_all(e.project.join(".git")).unwrap();
+    git(&e.project, &["init", "-q", "-b", "main"]);
+    git(&e.project, &["config", "user.name", "t"]);
+    git(&e.project, &["config", "user.email", "t@t"]);
+    git(&e.project, &["config", "commit.gpgsign", "false"]);
+    git(&e.project, &["add", "."]);
+    git(&e.project, &["commit", "-qm", "init"]);
+    let gh = e.dir.join("bin/gh");
+    std::fs::create_dir_all(e.dir.join("bin")).unwrap();
+    std::fs::write(&gh, "#!/bin/sh\necho \"$*\" >> \"$GH_LOG\"\n").unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    e
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    assert!(Command::new("git").args(args).current_dir(dir).status().unwrap().success(), "git {args:?}");
+}
+
+#[test]
+fn run_in_a_worktree_then_diff_merge_and_remove() {
+    let e = worktree_env("worktree");
+    let o = e.sr(&["run", "--profile", "fake-alt", "--output-format", "json", "--worktree=task", "do", "it"], "ok");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{err}");
+    let out: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!((out["worktree"]["name"].as_str(), out["worktree"]["branch"].as_str()), (Some("task"), Some("miso/task")));
+    let path = PathBuf::from(out["worktree"]["path"].as_str().unwrap());
+    assert!(path.is_dir() && err.contains("miso worktree merge task") && err.contains("branch:   miso/task"), "{err}");
+
+    std::fs::write(path.join("made.txt"), "by the agent\n").unwrap();
+    assert!(text(&e.sr(&["worktree"], "ok")).contains("1 uncommitted"));
+    assert!(text(&e.sr(&["worktree", "diff", "task"], "ok")).contains("+by the agent"));
+    assert_eq!(text(&e.sr(&["worktree", "path", "task"], "ok")).trim(), path.display().to_string());
+    let o = e.sr(&["worktree", "remove", "task"], "ok");
+    assert!(!o.status.success() && text(&o).contains("--force"), "{}", text(&o));
+    let o = e.sr(&["worktree", "merge", "task", "--commit", "feat: made"], "ok");
+    assert!(o.status.success() && e.project.join("made.txt").exists(), "{}", text(&o));
+    let o = e.sr(&["worktree", "remove", "task"], "ok");
+    assert!(o.status.success() && !path.exists(), "{}", text(&o));
+    assert!(text(&e.sr(&["worktree", "list"], "ok")).contains("No Miso worktree"));
+    assert!(text(&e.sr(&["run", "--worktree=../x", "y"], "ok")).contains("invalid worktree name"));
+    std::fs::remove_dir_all(&e.dir).unwrap();
+}
+
+#[test]
+fn a_pull_request_is_opened_only_when_confirmed() {
+    let e = worktree_env("pr");
+    let remote = e.dir.join("remote.git");
+    git(&e.dir, &["init", "-q", "--bare", "remote.git"]);
+    git(&e.project, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    assert!(e.sr(&["run", "--profile", "fake-alt", "--worktree=pr", "x"], "ok").status.success());
+    let path = PathBuf::from(text(&e.sr(&["worktree", "path", "pr"], "ok")).trim());
+    let gh_log = e.dir.join("gh.log");
+    let pr = |args: &[&str]| {
+        let paths =
+            std::env::join_paths(std::iter::once(e.dir.join("bin")).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())))
+                .unwrap();
+        Command::new(env!("CARGO_BIN_EXE_miso"))
+            .args(["worktree", "pr", "pr"])
+            .args(args)
+            .current_dir(&e.project)
+            .env("SR_STATE_DIR", e.dir.join("state"))
+            .env("PATH", paths)
+            .env("GH_LOG", &gh_log)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap()
+    };
+    assert!(text(&pr(&["--fill", "--yes"])).contains("no commit"));
+    std::fs::write(path.join("f"), "f\n").unwrap();
+    assert!(text(&pr(&["--fill", "--yes"])).contains("uncommitted"));
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-qm", "f"]);
+    let o = pr(&["--fill"]);
+    assert!(!o.status.success() && text(&o).contains("--yes"), "{}", text(&o));
+    assert!(!gh_log.exists());
+    let o = pr(&["--title", "T", "--body", "B", "--yes"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(std::fs::read_to_string(&gh_log).unwrap(), "pr create --head miso/pr --base main --title T --body B\n");
+    git(&remote, &["rev-parse", "--verify", "refs/heads/miso/pr"]);
+    std::fs::remove_dir_all(&e.dir).unwrap();
+}

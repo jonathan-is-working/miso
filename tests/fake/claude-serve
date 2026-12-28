@@ -14,6 +14,7 @@ case "$*" in
     prompt=$(printf '%s' "$first" | python3 -c 'import json,sys; c=json.load(sys.stdin)["message"]["content"]; print(c if isinstance(c,str) else "".join(b.get("text","") for b in c),end="")')
     export FAKE_FIRST_UUID=$(printf '%s' "$first" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("uuid",""),end="")')
     export FAKE_FIRST_LINE="$first"
+    export FAKE_ARGV="$*"
     case "$first" in *'"type":"image"'*) exec python3 "$(dirname "$0")/claude-live.py" "$prompt" ;; esac
     case "$prompt" in *"live:"*) exec python3 "$(dirname "$0")/claude-live.py" "$prompt" ;; esac
     echo "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":$(printf '%s' "$prompt" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')}]},\"parent_tool_use_id\":null,\"uuid\":\"$FAKE_FIRST_UUID\"}" ;;
@@ -22,7 +23,18 @@ esac
 [ -n "$FAKE_PROMPTS" ] && printf '%s' "$prompt" | python3 -c 'import json,sys; print(json.dumps(["claude", sys.argv[1], sys.stdin.read()]))' "$*" >> "$FAKE_PROMPTS"
 [ -n "$FAKE_PID" ] && echo $$ > "$FAKE_PID"
 sid="fake-serve-session"
+# FAKE_LIMIT: out of quota (limit), logged out (auth), or out of quota once a file was written (late)
+fail() { echo "{\"type\":\"result\",\"subtype\":\"error\",\"is_error\":true,\"result\":\"$1\",\"session_id\":\"$sid\"}"; exit 1; }
 echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$sid\",\"model\":\"fake-model\"}"
+case "$FAKE_LIMIT" in
+  limit) fail "Claude AI usage limit reached|$(( $(date +%s) + 3600 ))" ;;
+  auth) fail "Not logged in · Please run /login" ;;
+  late)
+    echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"w0","name":"Write","input":{"file_path":"half.txt","content":"half"}}]}}'
+    echo half > half.txt
+    echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"w0","content":"ok"}]}}'
+    fail "Claude AI usage limit reached|$(( $(date +%s) + 3600 ))" ;;
+esac
 echo "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"unifiedWindows\":{\"five_hour\":{\"utilization\":0.31,\"resetsAt\":$(( $(date +%s) + 3600 ))},\"seven_day\":{\"utilization\":0.09,\"resetsAt\":$(( $(date +%s) + 86400 ))}}}}"
 echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Looking "}}}'
 echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"around."}}}'
