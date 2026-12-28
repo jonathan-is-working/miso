@@ -2,7 +2,10 @@
 # Fake claude / codex / agy for the effort tests: records its argv in $FAKE_LOG and answers in
 # the three streaming formats (each adapter ignores the lines of the others).
 case "$*" in models|*"/quota"*|*"/usage"*|"-p /model"|"app-server"*|*"--version"*) exit 1 ;; esac
-IN=$(timeout 2 cat 2>/dev/null | tr '\n' ' ')
+# the stdin can stay open: stop after 2 s of silence (macOS has no `timeout`)
+IN=
+while IFS= read -r -t 2 line; do IN="$IN$line "; done
+IN="$IN$line"
 echo "ARGV $* STDIN:$IN" >> "${FAKE_LOG:-/dev/null}"
 echo '{"type":"system","subtype":"init","session_id":"s1"}'
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}'
