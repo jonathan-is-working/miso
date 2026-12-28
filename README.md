@@ -40,9 +40,7 @@ The screenshots show the [Miso build of the Codex interface](docs/guide.md#miso-
 - **Cross-review** - on the `high` and `max` tiers, a model from another vendor reads the change. A rejected draft is put back and a stronger agent takes over.
 - **Failover** - when an agent hits a limit or crashes before writing anything, another one takes the turn.
 - **Worktrees** - a conversation can work in its own git worktree, then you review and merge.
-- **Every quota at once** - `miso dash` shows what is left on Claude, Codex and Antigravity.
-
-![The Miso dashboard: live quota gauges for each agent, model usage and routing stats](assets/screenshots/dash.png)
+- **One dashboard** - `/dashboard` shows, without leaving the conversation, the quota left on Claude, Codex and Antigravity, what each model did this week and how the reviews went.
 
 ## Quick Start
 
