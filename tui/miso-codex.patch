@@ -22018,3 +22018,243 @@ index d411479..f2c082b 100644
 -- 
 2.56.1
 
+From bd650a49ac026324a55e31ced10e535c31a62731 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 09:30:46 +0100
+Subject: [PATCH] fix(tui): show every reset time in one format
+
+---
+ codex-rs/tui/src/miso_dashboard.rs | 34 ++++++++++-------
+ codex-rs/tui/src/miso_usage.rs     | 59 +++++++++++++++++-------------
+ codex-rs/tui/src/slash_command.rs  |  4 +-
+ 3 files changed, 56 insertions(+), 41 deletions(-)
+
+diff --git a/codex-rs/tui/src/miso_dashboard.rs b/codex-rs/tui/src/miso_dashboard.rs
+index bfe8215..06198b8 100644
+--- a/codex-rs/tui/src/miso_dashboard.rs
++++ b/codex-rs/tui/src/miso_dashboard.rs
+@@ -117,7 +117,10 @@ fn dashboard_lines(
+     let activity: Option<Activity> = at
+         .and_then(|i| snaps.remove(i).limit_name)
+         .and_then(|json| serde_json::from_str(&json).ok());
+-    let mut out = vec![Line::from(""), section("Quota left", "")];
++    let mut out = vec![
++        Line::from(""),
++        section("Quota left", "↻ time before the reset"),
++    ];
+     out.extend(quota_lines(snaps, width, now));
+     let Some(a) = activity else {
+         out.push(Line::from(""));
+@@ -130,20 +133,23 @@ fn dashboard_lines(
+     out.push(Line::from(""));
+     out.push(section("Models", &period));
+     if a.turns == 0 {
+-        out.push(Line::from("  no turn yet".dim()));
++        out.push(Line::from("  no request yet".dim()));
+         return out;
+     }
+     out.extend(a.models.iter().map(|m| model_line(m, a.models[0].turns)));
+     if a.other_turns > 0 {
+         out.push(Line::from(
+-            format!("  + {} with other models", turns(a.other_turns)).dim(),
++            format!("  + {} with other models", requests(a.other_turns)).dim(),
+         ));
+     }
+     out.push(Line::from(""));
+     out.push(section("Miso", ""));
+     out.push(miso_line(&a));
+     out.push(Line::from(""));
+-    out.push(section("Last turns", ""));
++    out.push(section(
++        "Last requests",
++        "your latest messages and the agent that answered",
++    ));
+     out.extend(a.recent.iter().map(|r| recent_line(r, width, now)));
+     out
+ }
+@@ -156,8 +162,8 @@ fn section(title: &str, note: &str) -> Line<'static> {
+     Line::from(spans)
+ }
+ 
+-fn turns(n: usize) -> String {
+-    format!("{n} turn{}", if n == 1 { "" } else { "s" })
++fn requests(n: usize) -> String {
++    format!("{n} request{}", if n == 1 { "" } else { "s" })
+ }
+ 
+ fn short_duration(secs: u64) -> String {
+@@ -239,9 +245,9 @@ fn model_line(m: &Model, most: usize) -> Line<'static> {
+                 70.. => StatusTone::Attention,
+                 _ => StatusTone::Failure,
+             };
+-            Span::styled(format!("{p:>3}% finished"), status_style(tone))
++            Span::styled(format!("{p:>3}% done"), status_style(tone))
+         }
+-        None => "  stopped    ".dim(),
++        None => "  stopped".dim(),
+     };
+     Line::from(vec![
+         "  ".into(),
+@@ -249,7 +255,7 @@ fn model_line(m: &Model, most: usize) -> Line<'static> {
+         fit(&fit(&m.model, NAME_WIDTH - 9), NAME_WIDTH - 7).into(),
+         "━".repeat(filled).cyan(),
+         " ".repeat(BAR_WIDTH - filled).into(),
+-        format!(" {:>9}  ", turns(m.turns)).into(),
++        format!(" {:>12}  ", requests(m.turns)).into(),
+         finished,
+         format!("  ~{}", short_duration(m.median_secs)).dim(),
+     ])
+@@ -354,18 +360,18 @@ mod tests {
+             text(&dashboard_lines(snaps, 140, 10_000)),
+             vec![
+                 "",
+-                "  Quota left",
+-                "  Claude                       5h    ━━━━━━━───────  50% left  ↻  2 h  0 min   week  ━━━━━━━━━━━━━━ 100% left  ↻  2 h  0 min",
++                "  Quota left  ↻ time before the reset",
++                "  Claude                       5h    ━━━━━━━───────  50% left  ↻ 2 h 00 min    week  ━━━━━━━━━━━━━━ 100% left  ↻ 0 d 02 h",
+                 "  Codex                        not installed",
+                 "",
+                 "  Models  last 7 days, every project",
+-                "  claude opus-5-6              ━━━━━━━━━━━━━━   4 turns  100% finished  ~31 s",
+-                "  + 1 turn with other models",
++                "  claude opus-5-6              ━━━━━━━━━━━━━━   4 requests  100% done  ~31 s",
++                "  + 1 request with other models",
+                 "",
+                 "  Miso",
+                 "  2 reviews (1 accepted, 1 reworked) · 3 context transfers · 0 failovers",
+                 "",
+-                "  Last turns",
++                "  Last requests  your latest messages and the agent that answered",
+                 "  ✓ 2 min ago         acme-api          opus-5-6          36 s     Fixed the leeway",
+             ]
+         );
+diff --git a/codex-rs/tui/src/miso_usage.rs b/codex-rs/tui/src/miso_usage.rs
+index bf72e9e..0fc31ec 100644
+--- a/codex-rs/tui/src/miso_usage.rs
++++ b/codex-rs/tui/src/miso_usage.rs
+@@ -88,12 +88,25 @@ pub(crate) fn countdown(secs: i64) -> String {
+     }
+ }
+ 
+-/// The time to a reset in fixed columns, so that the timers of every provider line up.
+-fn timer(secs: i64) -> String {
+-    match secs {
+-        s if s < 3600 => format!("     {:>2} min", (s / 60).max(1)),
+-        s if s < 86400 => format!("{:>2} h {:>2} min", s / 3600, s % 3600 / 60),
+-        s => format!("{:>2} d {:>2} h", s / 86400, s % 86400 / 3600),
++/// The time before a window's reset. The format depends on the window alone, so that every
++/// provider reads the same: `2 h 05 min` for the 5 h one, `4 d 06 h` for the week.
++fn timer(w: &RateLimitWindow, now: i64) -> String {
++    let mins = w.window_duration_mins.unwrap_or_default();
++    // a window starts with its first message: an unused one without a reset is whole
++    let left = w
++        .resets_at
++        .map(|t| t - now)
++        .filter(|s| *s > 0)
++        .or((w.used_percent == 0 && mins > 0).then_some(mins * 60));
++    timer_text(left, mins)
++}
++
++fn timer_text(secs: Option<i64>, window_mins: i64) -> String {
++    match (secs, window_mins > 1440) {
++        (Some(s), false) => format!("{} h {:02} min", s / 3600, s % 3600 / 60),
++        (Some(s), true) => format!("{} d {:02} h", s / 86400, s % 86400 / 3600),
++        (None, false) => "- h -- min".to_string(),
++        (None, true) => "- d -- h".to_string(),
+     }
+ }
+ 
+@@ -106,11 +119,7 @@ fn bar(left: i32) -> String {
+ pub(crate) fn window_spans(w: &RateLimitWindow, now: i64, width: usize) -> Vec<Span<'static>> {
+     let left = (100 - w.used_percent).clamp(0, 100);
+     let filled = (left as usize * width + 50) / 100;
+-    let reset = w
+-        .resets_at
+-        .map(|t| t - now)
+-        .filter(|s| *s > 0)
+-        .map_or_else(|| "↻  —".to_string(), |s| format!("↻ {}", timer(s)));
++    let reset = format!("↻ {}", timer(w, now));
+     vec![
+         format!("{:<6}", window_label(w.window_duration_mins)).dim(),
+         Span::styled("━".repeat(filled), crate::style::status_style(tone(left))),
+@@ -126,7 +135,7 @@ pub(crate) fn missing_window_spans(mins: i64, width: usize) -> Vec<Span<'static>
+         format!("{:<6}", window_label(Some(mins))).dim(),
+         "─".repeat(width).dim(),
+         "   —  left".dim(),
+-        format!("  {:<16}", "↻  —").dim(),
++        format!("  {:<16}", format!("↻ {}", timer_text(None, mins))).dim(),
+     ]
+ }
+ 
+@@ -148,12 +157,7 @@ fn window_line(w: &RateLimitWindow, now: i64) -> Line<'static> {
+         Span::styled(bar(left), crate::style::status_style(tone(left))),
+         format!(" {left:>3}% left").into(),
+     ];
+-    let reset = w
+-        .resets_at
+-        .map(|t| t - now)
+-        .filter(|s| *s > 0)
+-        .map_or_else(|| " —".to_string(), timer);
+-    spans.push(format!("  resets in {reset}").dim());
++    spans.push(format!("  resets in {}", timer(w, now)).dim());
+     Line::from(spans)
+ }
+ 
+@@ -242,8 +246,8 @@ mod tests {
+             vec![
+                 "• Quota left",
+                 "  Claude",
+-                "    5h    █████░░░░░  52% left  resets in  3 h  2 min",
+-                "    week  █░░░░░░░░░   7% left  resets in  —",
++                "    5h    █████░░░░░  52% left  resets in 3 h 02 min",
++                "    week  █░░░░░░░░░   7% left  resets in - d -- h",
+                 "  Agy",
+                 "    exit 1",
+             ]
+@@ -251,11 +255,16 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn timers_line_up() {
+-        assert_eq!(timer(65), "      1 min");
+-        assert_eq!(timer(3600), " 1 h  0 min");
+-        assert_eq!(timer(2 * 3600 + 58 * 60), " 2 h 58 min");
+-        assert_eq!(timer(6 * 86400 + 16 * 3600), " 6 d 16 h");
++    fn a_window_always_has_the_same_time_format() {
++        let five = |used, secs| timer(&win(used, 300, secs), 0);
++        assert_eq!(five(23, Some(28 * 60)), "0 h 28 min");
++        assert_eq!(five(59, Some(2 * 3600 + 25 * 60)), "2 h 25 min");
++        assert_eq!(five(0, None), "5 h 00 min");
++        assert_eq!(five(5, None), "- h -- min");
++        let week = |used, secs| timer(&win(used, 10080, secs), 0);
++        assert_eq!(week(45, Some(4 * 86400 + 6 * 3600)), "4 d 06 h");
++        assert_eq!(week(60, Some(3 * 3600)), "0 d 03 h");
++        assert_eq!(week(0, None), "7 d 00 h");
+     }
+ 
+     #[test]
+diff --git a/codex-rs/tui/src/slash_command.rs b/codex-rs/tui/src/slash_command.rs
+index f2c082b..d0bf330 100644
+--- a/codex-rs/tui/src/slash_command.rs
++++ b/codex-rs/tui/src/slash_command.rs
+@@ -64,7 +64,7 @@ pub enum SlashCommand {
+     #[strum(to_string = "pwd", serialize = "cwd")]
+     Pwd,
+     Usage,
+-    /// Miso: quotas, models, reviews and last turns on one screen.
++    /// Miso: quotas, models, reviews and last requests on one screen.
+     Dashboard,
+     #[strum(to_string = "refresh-models")]
+     RefreshModels,
+@@ -134,7 +134,7 @@ impl SlashCommand {
+             SlashCommand::Cd => "change the current working directory",
+             SlashCommand::Pwd => "show the current working directory",
+             SlashCommand::Usage => "show the quota left on Claude, Codex and Agy",
+-            SlashCommand::Dashboard => "show quotas, models, reviews and last turns",
++            SlashCommand::Dashboard => "show quotas, models, reviews and last requests",
+             SlashCommand::RefreshModels => "re-read the models every CLI offers",
+             SlashCommand::Open => "view a file here: PDF pages, images, text (path[:page])",
+             SlashCommand::DebugConfig => "show config layers and requirement sources for debugging",
+-- 
+2.56.1
+

@@ -15,7 +15,7 @@ All notable changes to Miso are listed here. The format follows
 
 ### Added
 
-- **`/dashboard` in the Miso TUI.** Quota left, models of the last 7 days, reviews, context transfers, failovers and last turns on one screen, without leaving the conversation.
+- **`/dashboard` in the Miso TUI.** Quota left, models of the last 7 days, reviews, context transfers, failovers and last requests on one screen, without leaving the conversation.
 - **Approvals in the TUI.** `[chat] permissions = "ask"` puts what Claude and Codex need permission for in the approval panel; whatever is not a clear yes is a refusal.
 - **A git worktree per conversation.** `miso --worktree[=NAME]`, `miso run --worktree[=NAME]` or `[chat] worktree = "always"`: a folder and a branch `miso/<name>` that every agent of the conversation shares. `miso worktree` lists, diffs, merges and removes them, and opens a pull request; nothing uncommitted or unmerged is lost without `--force`.
 - **A message goes to another agent when the first one cannot answer (Miso TUI).** Out of quota, logged out or crashed: as long as nothing was changed, the next agent takes the message over with the conversation, up to two times, so each subscription gets its chance. Once files were changed, or for a model picked by hand, nothing is run again. These failures now keep the agent out of the routing for a while, as `miso run` already did.
