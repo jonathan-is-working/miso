@@ -31,6 +31,10 @@ Codex CLI (the interface)  ->  Miso (routing, context, review)  ->  claude | cod
 | :---: | :---: |
 | ![The model picker: Miso, Claude, Codex, Agy and other models](assets/screenshots/models.png) | ![The Miso tiers: standard, high, max and eco](assets/screenshots/tiers.png) |
 
+`/dashboard` shows what is left and what each model did:
+
+![The /dashboard screen: quota left and reset times of Claude, Codex and Agy, models used this week and Miso activity](assets/screenshots/dashboard.png)
+
 The screenshots show the [Miso build of the Codex interface](docs/guide.md#miso-tui) (`scripts/build-tui.sh`). Without it, `miso` opens the Codex CLI you have installed.
 
 ## What Miso adds
