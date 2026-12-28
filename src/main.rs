@@ -86,7 +86,7 @@ fn apply_routing(cfg: &mut Config, eco: bool, tier: Option<&str>) -> Result<(), 
     if tier.is_eco() {
         cfg.routing.mode = "eco".into();
     } else {
-        cfg.routing.mode = "fusion".into();
+        cfg.routing.mode = "miso".into();
         cfg.routing.tier = tier.to_string();
     }
     Ok(())
@@ -96,7 +96,7 @@ fn apply_routing(cfg: &mut Config, eco: bool, tier: Option<&str>) -> Result<(), 
 enum Cmd {
     /// New task: pick a configuration, then run the agent
     #[command(
-        after_long_help = "Review at the fusion tiers: with `--tier high|max` on the command line (or `[routing] headless_review = true`), a run\nthat wrote files in a git repository is read by a judge or by critics, then escalated or revised, as in the chat.\nA configured `tier = \"high\"` alone routes accordingly but never reviews. If a rejected draft is put back, its snapshot\nand the `git restore` command that brings it back are printed on stderr.\n\nExit codes:\n  0    finished: accepted, nothing to review, or only remarks (nit, low; medium beside an accept)\n  1    the main run failed\n  3    actionable issues (a reject, a revise of medium or more, or any critical or high) remain: no revision or escalation ran or finished\n  130  interrupted (Ctrl-C)"
+        after_long_help = "Review at the miso tiers: with `--tier high|max` on the command line (or `[routing] headless_review = true`), a run\nthat wrote files in a git repository is read by a judge or by critics, then escalated or revised, as in the chat.\nA configured `tier = \"high\"` alone routes accordingly but never reviews. If a rejected draft is put back, its snapshot\nand the `git restore` command that brings it back are printed on stderr.\n\nExit codes:\n  0    finished: accepted, nothing to review, or only remarks (nit, low; medium beside an accept)\n  1    the main run failed\n  3    actionable issues (a reject, a revise of medium or more, or any critical or high) remain: no revision or escalation ran or finished\n  130  interrupted (Ctrl-C)"
     )]
     Run {
         /// Explicit profile (no selector call)

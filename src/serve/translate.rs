@@ -1165,7 +1165,7 @@ mod tests {
         // commentary after the answer (a review summary): the client must not draw the answer again
         let mut t = Translator::new("th", "turnturn-2", Path::new("/w"), Box::new(NoDiff));
         t.event(Event::Text("rejected draft".into()));
-        t.say("◆ fusion·high summary", "commentary");
+        t.say("◆ miso·high summary", "commentary");
         assert_eq!(completed(&t.finish("completed", None)).as_array().unwrap().len(), 0);
         // a later pass's answer is the one it carries
         t.event(Event::Text("escalated answer".into()));

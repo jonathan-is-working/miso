@@ -524,9 +524,9 @@ fn a_cascade_at_tier_high_shows_the_judge_and_accepts() {
     let notes = run_turn(&mut ws, &thread, "t1", "write the greeting");
     let lines = commentary(&notes);
     let all = lines.join("\n---\n");
-    assert!(lines.iter().any(|l| l.starts_with("◆ fusion·high · cascade — ") && l.contains("judge judge-bal, escalate esc-top")), "{all}");
+    assert!(lines.iter().any(|l| l.starts_with("◆ miso·high · cascade — ") && l.contains("judge judge-bal, escalate esc-top")), "{all}");
     assert!(lines.iter().any(|l| l == "◇ judge judge-bal: accept · 0 issues"), "{all}");
-    assert!(lines.iter().any(|l| l.starts_with("◆ fusion·high · cascade · main-fast → judge judge-bal ✓ accept")), "{all}");
+    assert!(lines.iter().any(|l| l.starts_with("◆ miso·high · cascade · main-fast → judge judge-bal ✓ accept")), "{all}");
     assert!(!all.contains("◆ escalate"), "an accepted draft is not escalated: {all}");
     assert_eq!(notes.last().unwrap()["params"]["turn"]["status"], "completed");
     assert_eq!(std::fs::read_to_string(f.project.join("hello.txt")).unwrap(), "hello\n");
@@ -559,7 +559,7 @@ fn a_rejected_draft_is_put_back_and_the_escalation_streams() {
     assert!(at("◇ judge judge-bal") < at("rejected draft put back"));
     assert!(at("rejected draft put back") < at("◆ escalate esc-top"));
     assert!(lines[at("the rejected draft was put back")].contains("git restore --source"), "{all}");
-    assert!(lines[at("◆ fusion·high · cascade · main-fast")].contains("draft put back → escalated to esc-top"), "{all}");
+    assert!(lines[at("◆ miso·high · cascade · main-fast")].contains("draft put back → escalated to esc-top"), "{all}");
     // the escalation answered like a normal pass, as the final message
     let finals: Vec<&str> = notes
         .iter()
@@ -586,7 +586,7 @@ fn interrupting_during_the_review_stops_the_whole_chain() {
     // the main pass is over once the review header is out; the judge then sleeps
     loop {
         let m = read(&mut ws);
-        if m["method"] == "item/completed" && m["params"]["item"]["text"].as_str().is_some_and(|t| t.contains("◆ fusion·high · cascade — "))
+        if m["method"] == "item/completed" && m["params"]["item"]["text"].as_str().is_some_and(|t| t.contains("◆ miso·high · cascade — "))
         {
             break;
         }
@@ -772,7 +772,7 @@ fn a_second_reviewed_turn_in_the_same_repository_runs_without_review() {
     loop {
         let m = read(&mut ws1);
         if m["method"] == "item/completed"
-            && m["params"]["item"]["text"].as_str().is_some_and(|t| t.starts_with("◆ fusion·high · cascade — "))
+            && m["params"]["item"]["text"].as_str().is_some_and(|t| t.starts_with("◆ miso·high · cascade — "))
         {
             break;
         }
@@ -1507,7 +1507,7 @@ fn during_the_review_a_message_is_queued_so_that_no_reviewer_reads_it() {
     notes.extend(more);
     // then the judge runs (it sleeps): the next message is for the next turn
     notes.extend(until(&mut ws, &|m| {
-        m["method"] == "item/completed" && m["params"]["item"]["text"].as_str().is_some_and(|t| t.contains("◆ fusion·high · cascade — "))
+        m["method"] == "item/completed" && m["params"]["item"]["text"].as_str().is_some_and(|t| t.contains("◆ miso·high · cascade — "))
     }));
     let (r, more) = steer(&mut ws, &thread, &turn, "review", "for the next turn");
     notes.extend(more);

@@ -53,11 +53,11 @@ impl Tier {
         self == Tier::Eco
     }
 
-    /// Footer label: `eco` or `fusion·high`.
+    /// Footer label: `eco` or `miso·high`.
     pub fn label(self) -> String {
         match self {
             Tier::Eco => "eco".into(),
-            t => format!("fusion·{t}"),
+            t => format!("miso·{t}"),
         }
     }
 }
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn tier_labels() {
-        assert_eq!(Tier::High.label(), "fusion·high");
+        assert_eq!(Tier::High.label(), "miso·high");
         assert_eq!(Tier::Eco.label(), "eco");
         assert_eq!(Tier::Eco.fusion_or_default(), Tier::Standard);
     }

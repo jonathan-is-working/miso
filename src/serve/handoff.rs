@@ -372,7 +372,7 @@ fn changed_files(turn: &Value) -> Vec<(String, String)> {
 /// The lines of Miso's an agent needs to understand the turn: what was put back, who took over,
 /// what a reviewer found, what went wrong. The others are progress.
 fn worth_telling(line: &str) -> bool {
-    ["↩", "✗", "⚠", "◇", "◆ fusion·", "◆ escalate", "◆ revise"].iter().any(|p| line.starts_with(p))
+    ["↩", "✗", "⚠", "◇", "◆ miso·", "◆ fusion·", "◆ escalate", "◆ revise"].iter().any(|p| line.starts_with(p))
 }
 
 /// How much of a turn is told.
@@ -856,7 +856,7 @@ mod tests {
             file("/w/a.rs", "update"),
             file("/w/b.rs", "delete"),
             agent("fixed"),
-            remark("◆ fusion·high · cascade — 3 lines"),
+            remark("◆ miso·high · cascade — 3 lines"),
             remark("◆ claude picked"),
             remark("◇ judge j: reject · 1 issue (high)\n  - [high] a.rs:1 wrong"),
             remark("↩ rejected draft put back (1 file(s))"),
