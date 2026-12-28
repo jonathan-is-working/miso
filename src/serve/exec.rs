@@ -1,11 +1,14 @@
 //! Execution of one turn: route the request with Miso, run the chosen agent headless in its own
 //! process group and hand every `Event` to a callback (the translator).
 
-use crate::adapters::{self, Adapter, Event, Launch};
+use crate::adapters::{self, Adapter, Answer, Approval, Event, Launch};
 use crate::registry::{AgentKind, Config, Profile};
 use crate::selector::{Decision, ManualChoice, Source};
 use crate::snapshot;
-use crate::{fusion, serve::translate};
+use crate::{
+    fusion,
+    serve::{approvals, translate},
+};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::Stdio;
@@ -111,9 +114,17 @@ pub struct Running {
     review: AtomicBool,
     /// The images of the messages sent while the turn runs.
     copies: std::sync::Mutex<Copies>,
+    /// Who is asked for the permissions of the agents, and the thread it is asked for.
+    client: Option<std::sync::Arc<approvals::Client>>,
+    thread: String,
 }
 
 impl Running {
+    /// A turn of `thread` whose approval requests go to `client`.
+    pub fn for_client(client: Option<std::sync::Arc<approvals::Client>>, thread: &str) -> Running {
+        Running { client, thread: thread.to_string(), ..Running::default() }
+    }
+
     /// Stops the agents: SIGINT to every group now (their loops then wait the grace and kill).
     pub fn stop(&self) {
         self.interrupt.store(true, Ordering::SeqCst);
@@ -238,6 +249,12 @@ impl Running {
         out
     }
 
+    /// Whether [`Running::unanswered`] would report something (nothing is taken).
+    pub fn has_unanswered(&self) -> bool {
+        let l = self.live();
+        !l.pending.is_empty()
+    }
+
     /// The steers written and not echoed by the time the agent stopped (an interrupt, a crash).
     pub fn unanswered(&self) -> Vec<Lost> {
         self.live().pending.drain(..).map(|p| Lost { input: p.input, unknown: p.unknown }).collect()
@@ -335,6 +352,20 @@ fn pipe(r: impl std::io::Read + Send + 'static, tx: mpsc::Sender<Line>, err: boo
     });
 }
 
+/// Whether this launch puts its requests to the user. The last permission mode counts: a review
+/// pass adds `plan` after it.
+fn asks(launch: &Launch) -> bool {
+    let extra = &launch.profile.extra_args;
+    match launch.profile.agent {
+        AgentKind::Claude => {
+            extra.iter().any(|a| a == "--permission-prompt-tool")
+                && extra.iter().rposition(|a| a == "--permission-mode").and_then(|i| extra.get(i + 1)).is_some_and(|m| m == "default")
+        }
+        AgentKind::Codex => extra.iter().any(|a| a == adapters::codex_app::ASK_FLAG),
+        _ => false,
+    }
+}
+
 /// Spawns the agent and feeds `on_event` until it ends. `session` receives the native session id.
 pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Running, on_event: &mut dyn FnMut(Event)) -> RunEnd {
     let mut end = RunEnd::default();
@@ -382,10 +413,21 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
         }
     }
     let live = app.is_none() && adapter.prompt_on_stdin() && adapter.live_input(launch);
+    let asking = asks(launch);
+    if asking && launch.profile.agent == AgentKind::Codex && app.is_none() {
+        // once per thread: `codex exec` runs the turn, in the workspace-write sandbox, asking nothing
+        if run.client.as_ref().is_some_and(|c| c.once(&run.thread, "codex-exec-cannot-ask")) {
+            on_event(Event::Warning(
+                "codex exec cannot ask for approval: codex runs in its workspace-write sandbox, what needs more is refused".into(),
+            ));
+        }
+    }
     let mut steer_rpc = None;
+    let mut answer_rpc = None;
     let mut child = match app {
-        Some((child, steer)) => {
+        Some((child, steer, answer)) => {
             steer_rpc = Some(steer);
+            answer_rpc = Some(answer);
             child
         }
         None => {
@@ -448,6 +490,22 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
     // is closed anyway if nothing more arrives
     let mut waiting: Option<Instant> = None;
     let mut open = OpenSubagents::default();
+    let mut asks = approvals::Asks::new(asking, run.client.clone(), &run.thread);
+    let reply = |a: &Approval, d: Answer, why: &str| match &answer_rpc {
+        Some(answer) => {
+            let word = match d {
+                Answer::Accept | Answer::AcceptForSession => "accept",
+                Answer::Decline => "decline",
+                Answer::Cancel => "cancel",
+            };
+            answer(&a.id, serde_json::json!({"decision": word}));
+        }
+        None => {
+            if let Some(tx) = run.live().tx.clone() {
+                let _ = tx.send(adapters::claude::approval_reply(a, d, why));
+            }
+        }
+    };
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(Line::Out(l)) => {
@@ -462,6 +520,21 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
                             None => continue,
                         },
                         Event::UserText { .. } => continue,
+                        // its stdin is closed already: no answer can reach it, claude refuses itself
+                        Event::Approval(_) if answer_rpc.is_none() && run.live().tx.is_none() => continue,
+                        Event::Approval(a) => {
+                            asks.ask(*a, message_id(), &reply, on_event);
+                            continue;
+                        }
+                        Event::ApprovalCancelled { id } => {
+                            asks.cancelled(&id, on_event);
+                            continue;
+                        }
+                        // the refusals the user just made are no news
+                        Event::Denials(n) => match n.saturating_sub(asks.take_refused()) {
+                            0 => continue,
+                            n => Event::Denials(n),
+                        },
                         ev => ev,
                     };
                     if let Event::Result { ok, detail, .. } = &ev {
@@ -475,7 +548,7 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
                         end.result = Some((*ok, detail.clone()));
                         // the turn is over once every message was answered and no background subagent works
                         if live {
-                            if open.is_empty() && run.close_if_answered() {
+                            if open.is_empty() && asks.is_empty() && run.close_if_answered() {
                                 waiting = None;
                             } else {
                                 waiting = Some(Instant::now());
@@ -494,6 +567,14 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
             Err(mpsc::RecvTimeoutError::Timeout) => on_event(Event::Tick),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
+        // "cancel": the whole turn stops
+        if asks.poll(&reply, on_event) {
+            run.stop();
+        }
+        // a user who has not answered yet is not an agent gone silent
+        if !asks.is_empty() {
+            waiting = waiting.map(|_| Instant::now());
+        }
         if let Some(t) = waiting {
             let patience = live_patience(!open.is_empty());
             if t.elapsed() > patience {
@@ -502,6 +583,7 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
             }
         }
         if run.interrupt.load(Ordering::SeqCst) && interrupt_at.is_none() {
+            asks.deny_all(&reply, on_event);
             run.close_live();
             interrupt_at = Some(Instant::now());
             end.interrupted = true;
@@ -521,6 +603,8 @@ pub fn run_agent(adapter: &dyn Adapter, launch: &Launch, cwd: &Path, run: &Runni
             break;
         }
     }
+    // whatever still waits has nobody to go to
+    asks.deny_all(&reply, on_event);
     // the agent may have exited on the signal before the loop looked at the flag
     if run.interrupt.load(Ordering::SeqCst) {
         end.interrupted = true;
@@ -848,6 +932,8 @@ pub struct Holding {
     pub profile: Option<String>,
     /// Tokens of the previous turn (what another agent would read again).
     pub tokens: Option<u64>,
+    /// Seconds since its last answer.
+    pub idle: Option<u64>,
 }
 
 /// Routes `request`: an explicit profile is a manual choice, otherwise the tier decides. The
@@ -930,6 +1016,7 @@ pub fn route_with_images(
     let input = fusion::Input {
         holder_profile: holding.as_ref().and_then(|h| h.profile.clone()),
         holder_ctx: (holding.as_ref().and_then(|h| h.tokens), None),
+        holder_idle: holding.as_ref().and_then(|h| h.idle),
         ..convo
     };
     let prefer =
@@ -949,6 +1036,9 @@ pub fn headless_profile(cfg: &Config, p: &Profile) -> Profile {
     if p.agent == AgentKind::Codex && cfg.chat.codex_app_server {
         // a turn the user can talk to while it works runs through `codex app-server`
         profile.extra_args.push(adapters::codex_app::APP_FLAG.into());
+    }
+    if p.agent == AgentKind::Codex && cfg.chat.permissions == adapters::ASK {
+        profile.extra_args.push(adapters::codex_app::ASK_FLAG.into());
     }
     profile
 }

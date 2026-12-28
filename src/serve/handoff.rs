@@ -466,6 +466,29 @@ pub fn transcript(turns: &[Value]) -> String {
 
 // ───── the block
 
+/// The default of `[chat] context_chars`: any other value is a limit the user set.
+pub const DEFAULT_CHARS: usize = 24_000;
+/// Tokens of history an agent is given at most when its context has room.
+const HANDOFF_TOKENS: u64 = 16_000;
+/// The context window of a model that did not tell its own.
+const WINDOW_GUESS: u64 = 128_000;
+/// Characters per token, on the low side: code and French take more tokens than English prose.
+const CHARS_PER_TOKEN: u64 = 3;
+/// Even an agent whose context is nearly full is told the last turn or so (its CLI compacts).
+const LEAST_CHARS: usize = 6_000;
+
+/// Characters of history for an agent whose session holds `used` tokens of a `window`: a quarter
+/// of the window (at least 16 000 tokens) stays free for the work itself. `configured`: the
+/// `[chat] context_chars` setting, which is taken as it is when it is not the default.
+pub fn budget(configured: usize, used: Option<u64>, window: Option<u64>) -> usize {
+    if configured != DEFAULT_CHARS {
+        return configured;
+    }
+    let window = window.filter(|w| *w > 0).unwrap_or(WINDOW_GUESS);
+    let room = window.saturating_sub(used.unwrap_or(0)).saturating_sub((window / 4).max(16_000));
+    ((room.min(HANDOFF_TOKENS) * CHARS_PER_TOKEN) as usize).max(LEAST_CHARS)
+}
+
 /// What an agent that saw the first `from` turns missed, in about `budget` characters: the newest
 /// turns, without a gap (in brief when they do not fit otherwise), and the first request of the conversation. `transcript`: where the rest
 /// can be read. None when it missed nothing.
@@ -617,6 +640,19 @@ mod tests {
     }
     fn talk(n: usize, size: usize) -> Vec<Value> {
         (1..=n).map(|i| turn(vec![user(&format!("ask {i}")), agent(&format!("answer {i} {}", "x".repeat(size)))])).collect()
+    }
+
+    #[test]
+    fn the_budget_follows_the_room_of_the_agent_and_a_set_limit_is_kept() {
+        let full = (HANDOFF_TOKENS * CHARS_PER_TOKEN) as usize;
+        assert_eq!(budget(DEFAULT_CHARS, None, None), full);
+        assert_eq!(budget(DEFAULT_CHARS, Some(20_000), Some(200_000)), full);
+        // 200 000 - 145 000 - 50 000 kept free
+        assert_eq!(budget(DEFAULT_CHARS, Some(145_000), Some(200_000)), 15_000);
+        assert_eq!(budget(DEFAULT_CHARS, Some(190_000), Some(200_000)), LEAST_CHARS);
+        assert_eq!(budget(DEFAULT_CHARS, Some(500_000), Some(200_000)), LEAST_CHARS);
+        assert_eq!(budget(600, None, Some(1_000_000)), 600);
+        assert_eq!(budget(0, None, None), 0, "0 turns the handoff off");
     }
 
     #[test]

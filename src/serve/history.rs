@@ -7,6 +7,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
+/// What an agent's native session holds, as its CLI last told.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+pub struct AgentContext {
+    #[serde(default)]
+    pub used: Option<u64>,
+    #[serde(default)]
+    pub window: Option<u64>,
+}
+
 /// What is kept of one thread.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Stored {
@@ -30,6 +39,12 @@ pub struct Stored {
     /// How many of `turns` each agent's native session knows, in the order of `sessions`.
     #[serde(default)]
     pub seen: Vec<usize>,
+    /// The size of each agent's context, in the order of `sessions`.
+    #[serde(default)]
+    pub contexts: Vec<Option<AgentContext>>,
+    /// When the last answer ended (0: not known).
+    #[serde(default)]
+    pub answered: u64,
     /// Turns as the client shows them, items included.
     pub turns: Vec<Value>,
 }
@@ -125,21 +140,36 @@ pub fn is_temp(cwd: &str) -> bool {
     p.starts_with(std::env::temp_dir()) || p.starts_with("/tmp") || p.starts_with("/var/tmp")
 }
 
+/// The folder a thread belongs to: its own, or for one in a Miso worktree (under `worktrees`)
+/// the folder of the user's checkout it stands for.
+pub fn folder_of(worktrees: &Path, cwd: &str) -> String {
+    crate::worktree::origin(worktrees, Path::new(cwd)).map_or_else(|| cwd.to_string(), |p| p.display().to_string())
+}
+
 /// Drops the threads of scratch folders, unless the server itself runs in one.
-pub fn hide_temp(all: &mut Vec<Stored>, server_cwd: &Path) {
-    if !is_temp(&server_cwd.display().to_string()) {
-        all.retain(|t| !is_temp(&t.cwd));
+pub fn hide_temp(all: &mut Vec<Stored>, server_cwd: &Path, worktrees: &Path) {
+    let temp = |cwd: &str| is_temp(&folder_of(worktrees, cwd));
+    if !temp(&server_cwd.display().to_string()) {
+        all.retain(|t| !temp(&t.cwd));
     }
 }
 
 /// A page of threads: filtered by folder and search term, `limit` per page, the cursor being
-/// the offset of the next one.
-pub fn page(all: &[Stored], cwds: &[String], search: Option<&str>, cursor: Option<&str>, limit: usize) -> (Vec<Stored>, Option<String>) {
+/// the offset of the next one. A folder includes the threads of its worktrees.
+pub fn page(
+    all: &[Stored],
+    worktrees: &Path,
+    cwds: &[String],
+    search: Option<&str>,
+    cursor: Option<&str>,
+    limit: usize,
+) -> (Vec<Stored>, Option<String>) {
+    let cwds: Vec<String> = cwds.iter().map(|c| folder_of(worktrees, c)).collect();
     let q = search.map(str::to_lowercase).filter(|s| !s.is_empty());
     let hits: Vec<&Stored> = all
         .iter()
         .filter(|t| !t.turns.is_empty())
-        .filter(|t| cwds.is_empty() || cwds.contains(&t.cwd))
+        .filter(|t| cwds.is_empty() || cwds.contains(&folder_of(worktrees, &t.cwd)))
         .filter(|t| {
             q.as_ref().is_none_or(|q| t.preview.to_lowercase().contains(q) || t.name.as_deref().unwrap_or("").to_lowercase().contains(q))
         })
@@ -169,6 +199,8 @@ mod tests {
             last_profile: None,
             ctx_tokens: None,
             seen: vec![1, 0, 0, 0],
+            contexts: vec![],
+            answered: 0,
             turns: vec![json!({"id": "t", "items": [{"type": "userMessage", "content": [{"type": "text", "text": preview}]}]})],
         }
     }
@@ -238,28 +270,46 @@ mod tests {
             vec![thread("a", "/home/me/proj", 1, "x"), thread("b", "/tmp/claude-1000/s/work", 2, "y"), thread("c", "/var/tmp/z", 3, "z")]
         };
         let mut v = mk();
-        hide_temp(&mut v, Path::new("/home/me/proj"));
+        hide_temp(&mut v, Path::new("/home/me/proj"), Path::new("/nowhere"));
         assert_eq!(v.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a"]);
         let mut v = mk();
-        hide_temp(&mut v, Path::new("/tmp/claude-1000/s/work"));
+        hide_temp(&mut v, Path::new("/tmp/claude-1000/s/work"), Path::new("/nowhere"));
         assert_eq!(v.len(), 3);
     }
 
     #[test]
     fn pages_filter_by_folder_and_search_and_continue_by_cursor() {
+        let no = Path::new("/nowhere");
         let all: Vec<Stored> =
             (0..5).map(|i| thread(&format!("t{i}"), if i % 2 == 0 { "/x" } else { "/y" }, 100 - i, &format!("fix bug {i}"))).collect();
-        let (p, next) = page(&all, &[], None, None, 2);
+        let (p, next) = page(&all, no, &[], None, None, 2);
         assert_eq!((p.len(), next.as_deref()), (2, Some("2")));
-        let (p, next) = page(&all, &[], None, next.as_deref(), 10);
+        let (p, next) = page(&all, no, &[], None, next.as_deref(), 10);
         assert_eq!((p.len(), next), (3, None));
-        let (p, _) = page(&all, &["/x".to_string()], None, None, 10);
+        let (p, _) = page(&all, no, &["/x".to_string()], None, None, 10);
         assert_eq!(p.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["t0", "t2", "t4"]);
-        let (p, _) = page(&all, &[], Some("BUG 3"), None, 10);
+        let (p, _) = page(&all, no, &[], Some("BUG 3"), None, 10);
         assert_eq!(p.len(), 1);
         // a thread without a turn is not worth resuming
         let mut empty = thread("e", "/x", 1, "");
         empty.turns.clear();
-        assert!(page(&[empty], &[], None, None, 10).0.is_empty());
+        assert!(page(&[empty], no, &[], None, None, 10).0.is_empty());
+    }
+
+    #[test]
+    fn a_folder_lists_the_threads_of_its_worktrees_and_keeps_them() {
+        let d = std::env::temp_dir().join(format!("miso-history-wt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("k")).unwrap();
+        std::fs::write(d.join("k/.repo.json"), r#"{"root":"/home/me/proj"}"#).unwrap();
+        let inside = d.join("k/w1").display().to_string();
+        let mut all = vec![thread("a", &inside, 2, "x"), thread("b", "/home/me/other", 1, "y")];
+        hide_temp(&mut all, Path::new("/home/me/proj"), &d);
+        assert_eq!(all.len(), 2, "a worktree under a scratch state folder is not scratch");
+        for cwd in ["/home/me/proj", inside.as_str()] {
+            let (p, _) = page(&all, &d, &[cwd.to_string()], None, None, 10);
+            assert_eq!(p.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a"], "{cwd}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

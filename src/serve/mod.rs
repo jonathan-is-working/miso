@@ -2,11 +2,12 @@
 //! frame) backed by Miso's router, so that the stock Codex TUI (`codex --remote ws://...`) is
 //! the front-end while the turns are executed by the claude / codex / agy CLIs.
 //!
-//! Limits: approvals are not forwarded (agents run headless with `[chat] permissions`), screens
+//! Limits: approvals are forwarded only with `chat.permissions = "ask"` (see [`approvals`]), screens
 //! other than the conversation (plugins, skills, apps...) answer an error or an empty list.
 //! At the fusion tiers a turn is followed by the review chain of `miso run` (see `turn`).
 
 pub mod agents;
+mod approvals;
 pub mod codex_watch;
 pub mod exec;
 mod follow;
@@ -23,6 +24,7 @@ pub mod usage;
 
 use crate::adapters::{short as adapters_short, Event};
 use crate::registry::{AgentKind, Config};
+use crate::worktree;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Write;
@@ -61,6 +63,10 @@ struct Thread {
     /// How many of `turns` each agent's native session knows (while a turn runs, that turn
     /// included as soon as the agent has it).
     seen: [usize; 4],
+    /// The size of each agent's context, as its CLI last told.
+    contexts: [Option<history::AgentContext>; 4],
+    /// When the last answer ended: the prompt cache of the agent holding the thread dates from then.
+    answered: u64,
     running: Option<Arc<exec::Running>>,
     name: Option<String>,
     created: u64,
@@ -74,6 +80,13 @@ struct Thread {
 }
 
 impl Thread {
+    /// Keeps what `agent` said of its context (what it did not say stays as it was).
+    fn note_context(&mut self, agent: AgentKind, used: Option<u64>, window: Option<u64>) {
+        let c = self.contexts[agent as usize].get_or_insert_with(Default::default);
+        c.used = used.or(c.used);
+        c.window = window.or(c.window);
+    }
+
     fn stored(&self, id: &str) -> history::Stored {
         history::Stored {
             id: id.into(),
@@ -88,6 +101,8 @@ impl Thread {
             last_profile: self.last_profile.clone(),
             ctx_tokens: self.ctx_tokens,
             seen: self.seen.to_vec(),
+            contexts: self.contexts.to_vec(),
+            answered: self.answered,
             turns: self.turns.clone(),
         }
     }
@@ -113,6 +128,8 @@ impl Thread {
             last_profile: s.last_profile,
             ctx_tokens: s.ctx_tokens,
             seen,
+            contexts: std::array::from_fn(|i| s.contexts.get(i).copied().flatten()),
+            answered: if s.answered > 0 { s.answered } else { s.updated },
             running: None,
             name: s.name,
             created: s.created,
@@ -239,6 +256,28 @@ pub fn shutdown(sh: &Arc<Shared>) {
         }
         wait(Duration::from_secs(2));
     }
+    // the worktrees made for conversations that never had a turn
+    let unused: Vec<(String, PathBuf)> = lock(&sh.threads)
+        .iter()
+        .filter(|(_, t)| t.turns.is_empty() && t.running.is_none())
+        .map(|(id, t)| (id.clone(), t.cwd.clone()))
+        .collect();
+    for (id, cwd) in unused {
+        worktree::cleanup(&worktrees(sh), &cwd, &id);
+    }
+}
+
+/// Where Miso's git worktrees are: next to the server's state folder.
+fn worktrees(sh: &Shared) -> PathBuf {
+    worktree::home(sh.state_dir.parent().unwrap_or(&sh.state_dir))
+}
+
+/// A conversation whose worktree was removed must not run anywhere else.
+fn worktree_gone(sh: &Shared, cwd: &Path) -> Result<(), (i64, String)> {
+    if !worktree::removed(&worktrees(sh), cwd) {
+        return Ok(());
+    }
+    Err((INVALID_PARAMS, format!("the git worktree of this conversation was removed ({}): start a new conversation", cwd.display())))
 }
 
 /// The longest the shutdown waits for the guard checks of killed reviewers.
@@ -300,6 +339,8 @@ fn connection(stream: TcpStream, sh: Arc<Shared>) {
         return;
     };
     let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(25)));
+    // whatever way this connection ends, what it has not approved is refused
+    let _client = approvals::Connection::enter();
     let (tx, rx): (Sender<Value>, Receiver<Value>) = channel();
     // the steers of this connection, answered one after the other (they wait for the agent) off
     // this thread, so that events and an interrupt are not held back
@@ -385,7 +426,7 @@ pub fn new_token() -> String {
 }
 
 fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, steers: &Sender<(Value, Value)>, v: Value) {
-    let Some(method) = v["method"].as_str() else { return };
+    let Some(method) = v["method"].as_str() else { return approvals::answer(&v) };
     // a notification (initialized...) has no id
     let Some(id) = v.get("id").cloned() else { return };
     if method == "account/rateLimits/read" {
@@ -649,6 +690,7 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
         "thread/start" => {
             let id = new_id(sh);
             let cwd = p["cwd"].as_str().map(PathBuf::from).unwrap_or_else(|| sh.cwd.clone());
+            let cwd = worktree::revive(&worktrees(sh), cwd);
             if !cwd.is_dir() {
                 debug_log(sh, &format!("thread/start refused: {} is not a directory", cwd.display()));
                 return Err((INVALID_PARAMS, format!("cwd {} is not an existing directory", cwd.display())));
@@ -663,6 +705,11 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
             }
             debug_log(sh, &format!("thread/start cwd {}", cwd.display()));
             let title_helper = p["threadSource"] == "thread_title";
+            let (cwd, note) = if sh.cfg.chat.worktree == "always" && !title_helper && p["ephemeral"] != true {
+                worktree::for_thread(&worktrees(sh), &cwd, &id)
+            } else {
+                (cwd, None)
+            };
             let t = Thread {
                 cwd,
                 model: p["model"].as_str().map(String::from),
@@ -673,6 +720,8 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
                 last_profile: None,
                 ctx_tokens: None,
                 seen: [0; 4],
+                contexts: [None; 4],
+                answered: now_secs(),
                 running: None,
                 name: None,
                 created: now_secs(),
@@ -684,8 +733,12 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
             };
             let resp = thread_response(sh, &id, &t, false);
             let started = json!({"method": "thread/started", "params": {"thread": resp["thread"].clone()}});
-            lock(&sh.threads).insert(id, t);
+            lock(&sh.threads).insert(id.clone(), t);
             let _ = tx.send(started);
+            if let Some(note) = note {
+                debug_log(sh, &format!("thread/start worktree: {note}"));
+                let _ = tx.send(translate::note("warning", json!({"threadId": id, "message": note})));
+            }
             // the usage display shows numbers from the first screen on
             if !title_helper {
                 push_rate_limits(sh, tx, false);
@@ -713,6 +766,8 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
                         last_profile: None,
                         ctx_tokens: None,
                         seen: vec![],
+                        contexts: vec![],
+                        answered: 0,
                         turns: vec![],
                     });
                     let mut r = thread_response(sh, &id, &stub, false);
@@ -728,6 +783,7 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
             }
             let t = threads.get(&id).ok_or((INVALID_PARAMS, format!("unknown thread {id}")))?;
             if method == "thread/resume" {
+                worktree_gone(sh, &t.cwd)?;
                 push_rate_limits(sh, tx, false);
             }
             Ok(if method == "thread/read" {
@@ -740,6 +796,10 @@ pub fn dispatch(sh: &Arc<Shared>, tx: &Sender<Value>, method: &str, p: &Value) -
             let id = thread_id()?;
             if let Some(r) = lock(&sh.threads).get(&id).and_then(|t| t.running.clone()) {
                 r.stop();
+            }
+            let unused = lock(&sh.threads).get(&id).filter(|t| t.turns.is_empty() && t.running.is_none()).map(|t| t.cwd.clone());
+            if let Some(cwd) = unused {
+                worktree::cleanup(&worktrees(sh), &cwd, &id);
             }
             let _ = tx.send(translate::note("thread/status/changed", json!({"threadId": id, "status": {"type": "notLoaded"}})));
             let _ = tx.send(translate::note("thread/closed", json!({"threadId": id})));
@@ -863,10 +923,11 @@ fn thread_list(sh: &Shared, p: &Value) -> Value {
         }
     }
     // scratch folders (agents' work areas, smoke runs) are never listed, unless the client is in one
-    history::hide_temp(&mut all, &sh.cwd);
+    let worktrees = worktrees(sh);
+    history::hide_temp(&mut all, &sh.cwd, &worktrees);
     all.sort_by(|a, b| b.updated.cmp(&a.updated).then(b.id.cmp(&a.id)));
     let limit = p["limit"].as_u64().unwrap_or(50) as usize;
-    let (page, next) = history::page(&all, &cwds, p["searchTerm"].as_str(), p["cursor"].as_str(), limit);
+    let (page, next) = history::page(&all, &worktrees, &cwds, p["searchTerm"].as_str(), p["cursor"].as_str(), limit);
     let data: Vec<Value> = page.into_iter().map(|s| thread_json(sh, &s.id.clone(), &Thread::from_stored(s), false)).collect();
     json!({"data": data, "readStates": {}, "nextCursor": next, "backwardsCursor": null})
 }
@@ -1111,13 +1172,14 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
     let (images, bad_images) = crate::adapters::image::collect(&input, &sh.state_dir.join("images"));
     let copies = crate::adapters::image::Copies::of(&images);
     let turn_id = new_id(sh);
-    let run = Arc::new(exec::Running::default());
+    let run = Arc::new(exec::Running::for_client(approvals::current(), &id));
     let (cwd, title_helper) = {
         let mut threads = lock(&sh.threads);
         let t = threads.get_mut(&id).ok_or((INVALID_PARAMS, format!("unknown thread {id}")))?;
         if t.running.is_some() {
             return Err((-32000, "a turn is already running on this thread".into()));
         }
+        worktree_gone(sh, &t.cwd)?;
         if let Some(m) = p["model"].as_str() {
             t.model = Some(m.to_string());
         }
@@ -1174,6 +1236,7 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
                 }
                 t.turns.push(turn_json);
                 t.updated = now_secs();
+                t.answered = t.updated;
                 persist(&sh, &id, t);
             }
             push_rate_limits(&sh, &tx, true);
@@ -1257,6 +1320,8 @@ mod tests {
             last_profile: Some("a".into()),
             ctx_tokens: Some(40_000),
             seen: [1, 0, 0, 0],
+            contexts: [Some(history::AgentContext { used: Some(40_000), window: Some(200_000) }), None, None, None],
+            answered: 5,
             running: None,
             name: None,
             created: 1,
@@ -1269,7 +1334,8 @@ mod tests {
         persist(&sh, "resume-keep", &t);
         let back = Thread::from_stored(history::load(&sh.state_dir, "resume-keep").unwrap());
         assert_eq!((back.last_profile.as_deref(), back.ctx_tokens, back.holder), (Some("a"), Some(40_000), Some(AgentKind::Claude)));
-        let holding = exec::Holding { agent: back.holder.unwrap(), profile: back.last_profile.clone(), tokens: back.ctx_tokens };
+        let holding =
+            exec::Holding { agent: back.holder.unwrap(), profile: back.last_profile.clone(), tokens: back.ctx_tokens, idle: None };
         let pick = exec::Pick::Tier(crate::fusion::Tier::from_config(&sh.cfg.routing));
         let (d, notes) = exec::route(&sh.cfg, &sh.cwd, "continue", &pick, None, Some(holding)).unwrap();
         assert!(d.continuity.is_some_and(|c| c.outcome == crate::fusion::continuity::Outcome::Keep), "{notes:?}");

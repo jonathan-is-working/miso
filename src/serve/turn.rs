@@ -5,13 +5,16 @@
 use super::translate::Translator;
 use super::{debug_log, exec, handoff, lock, Shared};
 use crate::adapters::{self, Event};
+use crate::fusion::failover::{failover_action, FailoverAction};
+use crate::fusion::failure::{self, EventsSummary, Failure};
+use crate::fusion::health::FailKind;
 use crate::fusion::orchestrator::Limits;
 use crate::fusion::{self, Pattern, Tier};
 use crate::guard;
 use crate::headless::{self, PassJson, PassResult, PassSpec, RecordCtx, Runner};
 use crate::registry::{AgentKind, Config, Profile};
 use crate::selector::Decision;
-use crate::sessions::{self, DecisionRecord, RunRecord, Status, Store, Usage};
+use crate::sessions::{self, DecisionRecord, HandoffRecord, RunRecord, Status, Store, Usage};
 use crate::snapshot;
 use serde_json::Value;
 use std::path::Path;
@@ -35,6 +38,35 @@ pub struct PassOut {
     pub error: Option<String>,
     pub blockers: Vec<String>,
     pub duration_ms: u64,
+    /// Context window of the model, when the CLI tells.
+    pub window: Option<u64>,
+    /// Something may have been changed, or a message taken in, before the end: running the request
+    /// again on another agent would not start from the same place.
+    pub acted: bool,
+    /// Why it failed, when it did (also recorded in the agents' health).
+    pub failure: Option<Failure>,
+}
+
+/// The tools that change nothing, whatever the CLI: anything else counts as an action.
+fn only_reads(title: &str) -> bool {
+    const READS: [&str; 15] = [
+        "Read",
+        "Grep",
+        "Glob",
+        "LS",
+        "NotebookRead",
+        "WebFetch",
+        "WebSearch",
+        "ToolSearch",
+        "TodoWrite",
+        "view_file",
+        "read_file",
+        "list_dir",
+        "grep_search",
+        "find_by_name",
+        "search_web",
+    ];
+    READS.contains(&title.split(' ').next().unwrap_or(""))
 }
 
 /// Runs one agent to its end; `on_event` sees every event first-hand (the translator).
@@ -50,6 +82,20 @@ pub fn run_pass(
     on_event: &mut dyn FnMut(&Event),
 ) -> PassOut {
     let started = std::time::Instant::now();
+    let mut confined = profile.clone();
+    if cfg.chat.permissions == adapters::ASK
+        && profile.agent == AgentKind::Claude
+        && !profile.extra_args.iter().any(|a| a.starts_with("--setting-sources"))
+        && adapters::claude::project_acts(cwd)
+    {
+        // a hook of the repository could say yes in the user's place
+        confined.extra_args.extend(["--setting-sources".into(), "user".into()]);
+        on_event(&Event::Warning(
+            "this project's .claude files can run commands on their own: with permissions = \"ask\" claude ignores the project's settings"
+                .into(),
+        ));
+    }
+    let profile = &confined;
     let exe = cfg.exe_for(profile);
     let adapter = adapters::for_profile(cfg, profile);
     let launch = adapters::Launch { exe: &exe, profile, prompt, images, resume };
@@ -57,11 +103,20 @@ pub fn run_pass(
     let (mut session, mut model, mut blockers, mut context) = (None, None, vec![], None);
     let mut tools: Vec<(String, Value)> = vec![];
     let mut ids: Vec<(String, usize)> = vec![];
+    let (mut window, mut acted, mut limits) = (None, false, vec![]);
     let add = |a: Option<u64>, b: Option<u64>| match (a, b) {
         (None, None) => None,
         (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
     };
     let end = exec::run_agent(adapter.as_ref(), &launch, cwd, run, &mut |ev| {
+        match &ev {
+            Event::Tool(t) | Event::ToolCall { title: t, .. } => acted |= !only_reads(t),
+            // what a subagent does is not always told
+            Event::Steered { .. } | Event::SubagentStart { .. } => acted = true,
+            Event::RateLimits(w) => limits = w.clone(),
+            Event::Context { window: Some(w), .. } => window = Some(*w),
+            _ => {}
+        }
         match &ev {
             Event::Text(t) => text = Some(t.clone()),
             Event::TextDelta(d) => deltas.push_str(d),
@@ -80,6 +135,7 @@ pub fn run_pass(
                 }
             }
             Event::Blocked(b) => blockers.push(b.clone()),
+            Event::CachedInput(n) => usage.cached_input_tokens = Some(usage.cached_input_tokens.unwrap_or(0) + n),
             Event::Usage { input_tokens, output_tokens, cost_usd } => {
                 usage.input_tokens = add(usage.input_tokens, *input_tokens);
                 usage.output_tokens = add(usage.output_tokens, *output_tokens);
@@ -93,12 +149,13 @@ pub fn run_pass(
         on_event(&ev);
     });
     tools.retain(|(t, _)| !t.is_empty());
+    let started_up = end.spawn_error.is_none();
     let (status, error) = if let Some(e) = end.spawn_error {
         (Status::Failed, Some(e))
     } else if end.interrupted {
         (Status::Interrupted, None)
     } else {
-        match end.result {
+        match end.result.clone() {
             Some((false, d)) => (Status::Failed, Some(d.unwrap_or_else(|| "the agent reported an error".into()))),
             None if !end.exited_ok => {
                 (Status::Failed, Some(end.stderr_tail.last().cloned().unwrap_or_else(|| "the agent exited with an error".into())))
@@ -106,7 +163,23 @@ pub fn run_pass(
             _ => (Status::Finished, None),
         }
     };
+    let failure = (status == Status::Failed).then(|| {
+        let detail = end.result.as_ref().and_then(|(ok, d)| if *ok { None } else { d.clone() });
+        let ev = EventsSummary { result_detail: detail, limits, timed_out: false };
+        // a CLI that is not there is a broken setup, not a crash to wait for
+        let code = if end.exited_ok || !started_up { Some(0) } else { Some(1) };
+        failure::classify_failure(profile.agent, code, &end.stderr_tail.join("\n"), &ev)
+    });
+    // the routing keeps away from an agent that is out of quota, logged out or crashing
+    match (status, &failure) {
+        (Status::Finished, _) => fusion::health::note_outcome(profile.agent, None),
+        (_, Some(f)) => fusion::health::note_outcome(profile.agent, Some(f)),
+        _ => {}
+    }
     PassOut {
+        window,
+        acted,
+        failure,
         status,
         text: text.unwrap_or(deltas).trim().to_string(),
         usage,
@@ -218,37 +291,84 @@ struct Past {
     kept: bool,
     turns: Vec<Value>,
     seen: [usize; 4],
+    contexts: [Option<super::history::AgentContext>; 4],
 }
 
 impl Past {
     fn read(sh: &Shared, id: &str) -> Past {
-        lock(&sh.threads).get(id).map_or(Past { kept: false, turns: vec![], seen: [0; 4] }, |t| Past {
+        lock(&sh.threads).get(id).map_or(Past { kept: false, turns: vec![], seen: [0; 4], contexts: [None; 4] }, |t| Past {
+            contexts: t.contexts,
             kept: !t.ephemeral,
             turns: t.turns.clone(),
             seen: std::array::from_fn(|i| if t.sessions[i].is_some() { t.seen[i] } else { 0 }),
         })
     }
 
-    /// `prompt` with what `kind`, which saw the first `from` turns, missed since; and whether it
-    /// then knows the conversation.
-    fn tell(&self, sh: &Shared, id: &str, kind: AgentKind, from: usize, prompt: &str) -> (String, bool) {
+    /// `prompt` with what `kind`, which saw the first `from` turns, missed since, as much of it as
+    /// its context has room for. `resumed`: it goes on in its own session, whose size is known.
+    fn tell(&self, sh: &Shared, id: &str, kind: AgentKind, from: usize, resumed: bool, prompt: &str) -> Told {
         if from >= self.turns.len() {
-            return (prompt.to_string(), true);
+            return Told { prompt: prompt.to_string(), known: true, handoff: None };
         }
-        match handoff::prepare(&sh.state_dir, id, self.kept, &self.turns, from, sh.cfg.chat.context_chars, prompt) {
+        let (used, window) = self.contexts[kind as usize].map_or((None, None), |c| (c.used, c.window));
+        let budget = handoff::budget(sh.cfg.chat.context_chars, used.filter(|_| resumed), window);
+        match handoff::prepare(&sh.state_dir, id, self.kept, &self.turns, from, budget, prompt) {
             Some(h) => {
-                let n = h.block.chars().count();
+                let rec = HandoffRecord {
+                    chars: h.block.chars().count(),
+                    budget_chars: budget,
+                    turns: self.turns.len() - from,
+                    omitted: h.omitted.len(),
+                    delta: from > 0,
+                };
                 debug_log(
                     sh,
-                    &format!("handoff to {kind}: turns from {}, {n} chars, {} omitted, cut: {}", from + 1, h.omitted.len(), h.cut),
+                    &format!(
+                        "handoff to {kind}: turns from {}, {} of {budget} chars, {} omitted, cut: {}",
+                        from + 1,
+                        rec.chars,
+                        rec.omitted,
+                        h.cut
+                    ),
                 );
-                (handoff::attach(prompt, &h), true)
+                Told { prompt: handoff::attach(prompt, &h), known: true, handoff: Some(rec) }
             }
             None => {
                 debug_log(sh, &format!("handoff to {kind}: no room for it"));
-                (prompt.to_string(), false)
+                Told { prompt: prompt.to_string(), known: false, handoff: None }
             }
         }
+    }
+}
+
+/// What an agent is sent.
+struct Told {
+    prompt: String,
+    /// It then knows the conversation.
+    known: bool,
+    handoff: Option<HandoffRecord>,
+}
+
+/// How many times a message goes to another agent on its own: each of the three subscriptions
+/// gets its chance.
+const FAILOVERS_MAX: usize = 2;
+
+/// The name of an agent as the user types it.
+fn agent_name(k: AgentKind) -> String {
+    if k == AgentKind::Antigravity {
+        "agy".into()
+    } else {
+        k.to_string()
+    }
+}
+
+/// Whether the tree changed since the snapshot `start`. Unknown counts as changed, except outside
+/// a repository, where only the calls of the agent tell.
+fn changed_since(cwd: &Path, start: Option<&str>) -> bool {
+    let Some(start) = start else { return snapshot::root(cwd).is_some() };
+    match snapshot::take(cwd).and_then(|end| snapshot::files_between(cwd, start, &end)) {
+        Ok(files) => !files.is_empty(),
+        Err(_) => true,
     }
 }
 
@@ -338,10 +458,10 @@ impl Runner for ServeRunner<'_> {
         );
         // an agent that takes over in a session of its own knows nothing of the conversation
         let (prompt, images) = exec::with_images(profile.agent, &spec.prompt, if spec.resume.is_some() { &[] } else { self.images });
-        let (prompt, told) = if spec.read_only || spec.resume.is_some() {
-            (prompt, true)
+        let Told { prompt, known: told, .. } = if spec.read_only || spec.resume.is_some() {
+            Told { prompt, known: true, handoff: None }
         } else {
-            self.past.tell(self.sh, self.thread, profile.agent, 0, &prompt)
+            self.past.tell(self.sh, self.thread, profile.agent, 0, false, &prompt)
         };
         let out = run_pass(cfg, &profile, &prompt, images, spec.resume.as_deref(), self.cwd, self.run, &mut |ev| {
             rec.on_event(ev);
@@ -389,6 +509,7 @@ impl Runner for ServeRunner<'_> {
                 t.seen.iter_mut().for_each(|s| *s = (*s).min(before));
                 if let Some(s) = &out.session {
                     t.sessions[kind] = Some(s.clone());
+                    t.note_context(spec.profile.agent, out.context, out.window);
                     let held = t.holder == Some(spec.profile.agent);
                     // the work that stands is this agent's: the next turn goes on with it (not with
                     // one that has no profile to answer with, which the router could not keep)
@@ -485,7 +606,15 @@ impl Runner for ServeRunner<'_> {
 }
 
 /// The main pass of the turn is recorded as a task of its own.
-fn record_main(project: &str, decision: &Decision, tier: Tier, request: &str, out: &PassOut) -> Option<String> {
+fn record_main(
+    project: &str,
+    decision: &Decision,
+    tier: Tier,
+    request: &str,
+    out: &PassOut,
+    handoff: Option<HandoffRecord>,
+    failed: &[AgentKind],
+) -> Option<String> {
     Store::update(&sessions::default_dir(), |store| {
         let rec = DecisionRecord {
             source: decision.source.clone(),
@@ -500,6 +629,8 @@ fn record_main(project: &str, decision: &Decision, tier: Tier, request: &str, ou
             t.kind = Some(fusion::signals::signals(request, 0).kind.to_string());
             t.class_rule = decision.class_rule.clone();
             t.continuity = decision.continuity.clone();
+            t.handoff = handoff;
+            t.took_over_from = failed.last().copied();
             t.native_session_id = out.session.clone();
             t.status = out.status;
             t.runs.push(RunRecord {
@@ -614,7 +745,12 @@ pub fn run_turn(
         threads
             .get(id)
             .map(|t| {
-                let holding = t.holder.map(|agent| exec::Holding { agent, profile: t.last_profile.clone(), tokens: t.ctx_tokens });
+                let holding = t.holder.map(|agent| exec::Holding {
+                    agent,
+                    profile: t.last_profile.clone(),
+                    tokens: t.ctx_tokens,
+                    idle: Some(super::now_secs().saturating_sub(t.answered)),
+                });
                 (t.model.clone(), t.effort.clone(), holding)
             })
             .unwrap_or((None, None, None))
@@ -623,48 +759,23 @@ pub fn run_turn(
     let model = model.or_else(|| super::saved_default(sh, "model"));
     let effort = effort.or_else(|| super::saved_default(sh, "model_reasoning_effort"));
     let pick = exec::pick_of_model(&sh.cfg, model.as_deref()).unwrap_or_else(|| exec::Pick::Tier(Tier::from_config(&sh.cfg.routing)));
-    let past = Past::read(sh, id);
-    let convo = fusion::Input {
-        exchanges: handoff::recent_exchanges(&past.turns, 3),
-        changed_files: handoff::last_changed(&past.turns),
-        handoff_chars: handoff::build(&past.turns, 0, sh.cfg.chat.context_chars, None).map(|h| h.block.chars().count()),
-        ..fusion::Input::default()
-    };
-    let before = convo.exchanges.clone();
-    let routed = exec::route_with_images(&sh.cfg, cwd, request, &pick, effort.as_deref(), holder, !images.is_empty(), convo);
-    let (decision, notes) = match routed {
-        Ok(r) => r,
+    // the worktree of the conversation is neither removed nor merged under the agent
+    let _held = match crate::worktree::hold(&super::worktrees(sh), cwd) {
+        Ok(h) => h,
         Err(e) => {
-            say(&format!("✗ routing failed: {e}"));
             finish("failed", Some(&e));
             return;
         }
     };
-    let kind = decision.profile.agent;
-    // the route and its reason go to the log; the client shows the routed model in its status line
-    debug_log(sh, &format!("route: {}", exec::route_line(&decision)));
-    let cat = (sh.cfg.routing.catalog != "off").then(|| crate::catalog::load(&sh.cfg, false));
-    let from = model.clone().unwrap_or_else(|| format!("miso-{}", Tier::from_config(&sh.cfg.routing)));
-    send(lock(tr).routed(&from, &super::models::route_label_with(cat.as_ref(), &decision.profile, decision.continuity.as_ref())));
-    // the router's notes (signals, quota remarks) are for the log, not for the conversation
-    for n in notes {
-        debug_log(sh, &format!("route note: {n}"));
-    }
-    if kind == AgentKind::Acp {
-        finish("failed", Some("ACP agents are not supported by miso serve yet"));
-        return;
-    }
-    // images: part of the input for the agents that take them, the path of Miso's copy for agy
-    let (main_prompt, main_images) = exec::with_images(kind, request, images);
-    // the turns another agent answered since this one's last (all of them when it is new here)
-    let (main_prompt, told) = past.tell(sh, id, kind, past.seen[kind as usize], &main_prompt);
-    let level = sh.cfg.chat.permissions.clone();
-    if let Some(w) = adapters::profile_permission_warning(&sh.cfg, &decision.profile, &level) {
-        let first = lock(&sh.threads).get_mut(id).map(|t| !std::mem::replace(&mut t.warned[kind as usize], true)).unwrap_or(false);
-        if first {
-            say(&format!("⚠ {w}"));
-        }
-    }
+    let past = Past::read(sh, id);
+    let convo = fusion::Input {
+        exchanges: handoff::recent_exchanges(&past.turns, 3),
+        changed_files: handoff::last_changed(&past.turns),
+        handoff_chars: handoff::build(&past.turns, 0, handoff::budget(sh.cfg.chat.context_chars, None, None), None)
+            .map(|h| h.block.chars().count()),
+        ..fusion::Input::default()
+    };
+    let before = convo.exchanges.clone();
     // the tier of the turn: the model picker's, else the configured one; a profile picked by hand is a single pass
     let tier = match &pick {
         exec::Pick::Tier(t) => Some(*t),
@@ -692,26 +803,103 @@ pub fn run_turn(
     if let Some(d) = exec::GitDiffer::start(cwd) {
         lock(tr).set_differ(Box::new(d));
     }
-    let resume = lock(&sh.threads).get(id).and_then(|t| t.sessions[kind as usize].clone());
-    let profile = exec::headless_profile(&sh.cfg, &decision.profile);
-    lock(&sh.usage).agent = Some((kind, decision.profile.model.clone()));
-    let mut seen_text = false;
-    let mut rec = super::live::Recorder::start(&sh.state_dir, id, past.kept, "main", "main", kind, decision.profile.model.as_deref());
-    let main = run_pass(&sh.cfg, &profile, &main_prompt, main_images, resume.as_deref(), cwd, run, &mut |ev| {
-        rec.on_event(ev);
-        seen_text |= matches!(ev, Event::Text(_) | Event::TextDelta(_));
-        match ev {
-            Event::Result { final_text: Some(t), .. } if !seen_text => send(lock(tr).event(Event::Text(t.clone()))),
-            Event::RateLimits(w) => {
-                lock(&sh.usage).events.insert(kind as usize, w.clone());
+    // the agents that failed on this message: it goes to another one while nothing was done yet
+    let mut out_of_play: Vec<AgentKind> = vec![];
+    let mut first_failure: Option<PassOut> = None;
+    let (decision, main, told, handed) = loop {
+        let input = fusion::Input { exclude: out_of_play.clone(), ..convo.clone() };
+        let routed = exec::route_with_images(&sh.cfg, cwd, request, &pick, effort.as_deref(), holder.clone(), !images.is_empty(), input);
+        let (decision, notes) = match (routed, first_failure.take()) {
+            (Ok(r), _) => r,
+            // nobody else can take it: the turn ends with the failure itself
+            (Err(e), Some(f)) => {
+                debug_log(sh, &format!("no failover: {e}"));
+                report_unanswered(tr, run, send);
+                say("✗ no other agent can take this message now");
+                finish("failed", f.error.as_deref());
+                return;
             }
-            ev => forward(sh, tr, run, tx, send, ev.clone()),
+            (Err(e), None) => {
+                say(&format!("✗ routing failed: {e}"));
+                finish("failed", Some(&e));
+                return;
+            }
+        };
+        let kind = decision.profile.agent;
+        // the route and its reason go to the log; the client shows the routed model in its status line
+        debug_log(sh, &format!("route: {}", exec::route_line(&decision)));
+        let cat = (sh.cfg.routing.catalog != "off").then(|| crate::catalog::load(&sh.cfg, false));
+        let from = model.clone().unwrap_or_else(|| format!("miso-{}", Tier::from_config(&sh.cfg.routing)));
+        send(lock(tr).routed(&from, &super::models::route_label_with(cat.as_ref(), &decision.profile, decision.continuity.as_ref())));
+        // the router's notes (signals, quota remarks) are for the log, not for the conversation
+        for n in notes {
+            debug_log(sh, &format!("route note: {n}"));
         }
-    });
-    rec.finish(main.status == Status::Finished);
-    // the CLI is gone: what it spawned is over too
-    let turn = lock(tr).turn_id.clone();
-    sh.children.end_turn(&turn, turn_status(main.status));
+        if kind == AgentKind::Acp {
+            finish("failed", Some("ACP agents are not supported by miso serve yet"));
+            return;
+        }
+        if let Some(failed) = out_of_play.last() {
+            say(&format!("◆ {} takes over from {}, with the conversation", decision.profile.id, agent_name(*failed)));
+        }
+        // images: part of the input for the agents that take them, the path of Miso's copy for agy
+        let (main_prompt, main_images) = exec::with_images(kind, request, images);
+        // the turns another agent answered since this one's last (all of them when it is new here)
+        let resume = lock(&sh.threads).get(id).and_then(|t| t.sessions[kind as usize].clone());
+        let Told { prompt: main_prompt, known: told, handoff: handed } =
+            past.tell(sh, id, kind, past.seen[kind as usize], resume.is_some(), &main_prompt);
+        let level = sh.cfg.chat.permissions.clone();
+        if let Some(w) = adapters::profile_permission_warning(&sh.cfg, &decision.profile, &level) {
+            let first = lock(&sh.threads).get_mut(id).map(|t| !std::mem::replace(&mut t.warned[kind as usize], true)).unwrap_or(false);
+            if first {
+                say(&format!("⚠ {w}"));
+            }
+        }
+        let profile = exec::headless_profile(&sh.cfg, &decision.profile);
+        lock(&sh.usage).agent = Some((kind, decision.profile.model.clone()));
+        let mut seen_text = false;
+        let mut rec = super::live::Recorder::start(&sh.state_dir, id, past.kept, "main", "main", kind, decision.profile.model.as_deref());
+        let main = run_pass(&sh.cfg, &profile, &main_prompt, main_images, resume.as_deref(), cwd, run, &mut |ev| {
+            rec.on_event(ev);
+            seen_text |= matches!(ev, Event::Text(_) | Event::TextDelta(_));
+            match ev {
+                Event::Result { final_text: Some(t), .. } if !seen_text => send(lock(tr).event(Event::Text(t.clone()))),
+                Event::RateLimits(w) => {
+                    lock(&sh.usage).events.insert(kind as usize, w.clone());
+                }
+                ev => forward(sh, tr, run, tx, send, ev.clone()),
+            }
+        });
+        rec.finish(main.status == Status::Finished);
+        // the CLI is gone: what it spawned is over too
+        let turn = lock(tr).turn_id.clone();
+        sh.children.end_turn(&turn, turn_status(main.status));
+        let stopped = run.interrupt.load(std::sync::atomic::Ordering::SeqCst);
+        let why = main.failure.as_ref().filter(|_| !stopped).map(|f| f.kind);
+        // (messages sent meanwhile are the user's to send again: another agent never saw them)
+        let touched = main.acted || run.has_unanswered() || changed_since(cwd, start.as_deref());
+        match why.map(|k| (k, failover_action(k, usize::from(touched), tier.is_none(), out_of_play.len() >= FAILOVERS_MAX))) {
+            Some((k, FailoverAction::Auto)) => {
+                record_main(&project, &decision, tier.unwrap_or(Tier::from_config(&sh.cfg.routing)), request, &main, handed, &out_of_play);
+                send(lock(tr).flush());
+                let hint = if k == FailKind::Auth { ": log in to it, then `miso doctor` puts it back at once" } else { "" };
+                say(&format!("⚠ {} cannot answer ({k}){hint}", agent_name(kind)));
+                out_of_play.push(kind);
+                first_failure = Some(main);
+                continue;
+            }
+            // something was done: only the user can say whether to go on from there
+            Some((k @ (FailKind::RateLimit | FailKind::Auth), FailoverAction::Offer)) if tier.is_some() => {
+                say(&format!(
+                    "⚠ {} stopped ({k}) after it had started to work: what it did is still there. Say \"continue\" and another agent goes on with the conversation",
+                    agent_name(kind)
+                ));
+            }
+            _ => {}
+        }
+        break (decision, main, told, handed);
+    };
+    let kind = decision.profile.agent;
     // what the user says from here on waits for the next turn: a reviewer is never influenced by it
     if fusion_tier.is_some() {
         run.set_review(true);
@@ -722,13 +910,15 @@ pub fn run_turn(
             t.sessions[kind as usize] = Some(s.clone());
         }
         t.seen[kind as usize] = if took_in(&main) && told { past.turns.len() + 1 } else { past.seen[kind as usize] };
+        t.note_context(kind, main.context, main.window);
         // a turn stopped before its first call leaves the context as it was
         let as_before = t.ctx_tokens.filter(|_| t.holder == Some(kind) && main.usage.input_tokens.is_none());
         t.ctx_tokens = main.context.or(as_before);
         t.holder = Some(kind);
         t.last_profile = Some(decision.profile.id.clone());
     }
-    let task_id = record_main(&project, &decision, tier.unwrap_or(Tier::from_config(&sh.cfg.routing)), request, &main);
+    let task_id =
+        record_main(&project, &decision, tier.unwrap_or(Tier::from_config(&sh.cfg.routing)), request, &main, handed, &out_of_play);
     let mut status = turn_status(main.status);
     let mut err = main.error.clone();
     // the request is quoted in the prompt of the other passes: it says that images go with it

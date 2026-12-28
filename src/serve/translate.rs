@@ -2,10 +2,10 @@
 //! (`item/started`, `item/agentMessage/delta`, `item/completed`, `turn/diff/updated`,
 //! `thread/tokenUsage/updated`, `turn/completed`...). Pure: no I/O besides the [`Differ`].
 
-use crate::adapters::Event;
+use crate::adapters::{Approval, Asked, Event};
 use crate::snapshot;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::agents::{self, Agents};
@@ -115,6 +115,10 @@ pub struct Translator {
     children: Vec<Child>,
     /// The subagents that ended and not yet handed to the caller: thread id and success.
     ended_children: Vec<(String, bool)>,
+    /// Tool calls the user refused: their items end as declined.
+    declined: HashSet<String>,
+    /// Items announced by their approval request only.
+    unlisted: HashSet<String>,
 }
 
 fn now_secs() -> u64 {
@@ -175,6 +179,8 @@ impl Translator {
             spawns: true,
             children: vec![],
             ended_children: vec![],
+            declined: Default::default(),
+            unlisted: Default::default(),
         }
     }
 
@@ -416,6 +422,22 @@ impl Translator {
             Event::SubagentProgress { id, activity, tokens_add, tokens } => {
                 self.agents.progress(&id, activity.as_deref(), tokens_add, tokens).map(|s| self.agents_note(s)).into_iter().collect()
             }
+            Event::Approval(a) => self.approval(&a),
+            Event::ApprovalResolved { request, call, allowed } => {
+                if allowed {
+                    self.declined.remove(&call);
+                } else {
+                    self.declined.insert(call.clone());
+                }
+                let resolved = json!({"threadId": self.thread_id, "requestId": request});
+                let mut out = vec![note("serverRequest/resolved", resolved)];
+                // announced for the question only: no result will come for it
+                if self.unlisted.contains(&call) {
+                    out.extend(self.tool_end(&call, allowed, ""));
+                }
+                out
+            }
+            Event::ApprovalCancelled { .. } => vec![],
             Event::UserText { .. } => vec![],
             Event::Steered { client_id, items } => self.user_message(client_id.as_deref(), &items),
             Event::Tick => self.agents.flush().map(|s| self.agents_note(s)).into_iter().collect(),
@@ -459,7 +481,8 @@ impl Translator {
             }
             Event::Warning(w) => self.say(&format!("⚠ {w}"), "commentary"),
             Event::Blocked(b) => self.say(&format!("✗ {b}"), "commentary"),
-            Event::Denials(n) => self.say(&format!("✗ {n} permission request(s) denied (approvals are not forwarded)"), "commentary"),
+            Event::CachedInput(_) => vec![],
+            Event::Denials(n) => self.say(&format!("✗ {n} permission request(s) denied"), "commentary"),
             // consumed by the caller (session id, model) or irrelevant to the client
             Event::Session(id) => {
                 self.session = Some(id);
@@ -534,7 +557,104 @@ impl Translator {
         self.ended_children.push((child, ok));
     }
 
+    /// The request that puts a permission of the agent to the user, after the item it is about
+    /// (announced here when the agent's stream did not, as for its subagents).
+    fn approval(&mut self, a: &Approval) -> Vec<Value> {
+        let mut out = self.close_message(None);
+        if !self.tools.contains_key(&a.call) {
+            // asked again about a call already closed: it is announced again
+            self.unlisted.remove(&a.call);
+            let (title, input) = match &a.ask {
+                Asked::Tool { name, input, .. } => {
+                    (crate::adapters::claude::tool_summary(&json!({"name": name, "input": input})), input.clone())
+                }
+                Asked::Command { params } => (format!("Shell {}", params["command"].as_str().unwrap_or("")), Value::Null),
+                Asked::Files { changes, .. } => {
+                    let paths: Vec<&str> = changes.iter().filter_map(|c| c["path"].as_str()).collect();
+                    ("apply_patch".to_string(), json!({"paths": paths, "changes": changes}))
+                }
+                Asked::Unsupported => return out,
+            };
+            // no patch to show: a command line names what is asked
+            let title = if title.starts_with("apply_patch") && input["paths"].as_array().is_none_or(|p| p.is_empty()) {
+                "Shell apply a patch".to_string()
+            } else {
+                title
+            };
+            out.extend(self.tool_start(&a.call, &title, &input, None));
+            self.unlisted.insert(a.call.clone());
+        }
+        let Some((_, open)) = self.tools.get(&a.call) else { return out };
+        let (file, item) = match open {
+            Open::File { item, .. } => (true, item["id"].clone()),
+            Open::Command { item } | Open::Image { item } => (false, item["id"].clone()),
+        };
+        let shown = match open {
+            Open::File { item, paths } => paths.first().map(|p| (p.clone(), item["changes"][0]["diff"].as_str().unwrap_or("").to_string())),
+            _ => None,
+        };
+        let mut params = self.with_ids(json!({"itemId": item, "startedAtMs": now_ms()}));
+        let method = if file { "item/fileChange/requestApproval" } else { "item/commandExecution/requestApproval" };
+        match &a.ask {
+            Asked::Tool { name, input, note } => {
+                let mut reason: Vec<String> = note.iter().cloned().collect();
+                if file {
+                    // a notebook edit has no diff to show: its input says what it does
+                    if name == "NotebookEdit" {
+                        reason.push(input.to_string());
+                    }
+                    // the item was drawn when the call was announced: what the user says yes to is
+                    // what the call does now, so any difference is spelled out
+                    if let Some((path, shown)) = shown {
+                        if let Some(real) = pending_diff(&path, name, input).filter(|d| *d != shown) {
+                            let real = if real.is_empty() { "no change".to_string() } else { real };
+                            reason.push(format!("the file changed since the diff above, this call now does:\n{real}"));
+                        }
+                    }
+                } else {
+                    // all of it: the user answers for what is shown
+                    let command = match input["command"].as_str().filter(|_| name == "Bash") {
+                        Some(c) => c.to_string(),
+                        None => format!("{name} {input}"),
+                    };
+                    if input["dangerouslyDisableSandbox"] == true {
+                        reason.push("runs outside the sandbox".into());
+                    }
+                    params["command"] = json!(command);
+                    params["cwd"] = json!(self.cwd.display().to_string());
+                    params["commandActions"] = json!([{"type": "unknown", "command": command}]);
+                }
+                if !reason.is_empty() {
+                    params["reason"] = json!(reason.join(" · "));
+                }
+            }
+            // codex's own words; no policy amendment is forwarded, the client cannot offer one
+            Asked::Command { params: p } | Asked::Files { params: p, .. } => {
+                let keys: &[&str] =
+                    if file { &["reason", "grantRoot"] } else { &["command", "cwd", "commandActions", "reason", "networkApprovalContext"] };
+                for k in keys {
+                    if !p[*k].is_null() {
+                        params[*k] = p[*k].clone();
+                    }
+                }
+            }
+            Asked::Unsupported => return out,
+        }
+        if !file {
+            // told nothing, the client offers yes or stop only
+            let session = super::approvals::session_key(a).is_some();
+            params["availableDecisions"] =
+                if session { json!(["accept", "acceptForSession", "decline", "cancel"]) } else { json!(["accept", "decline", "cancel"]) };
+        }
+        out.push(json!({"id": a.request, "method": method, "params": params}));
+        out
+    }
+
     fn tool_start(&mut self, id: &str, title: &str, input: &Value, early: Option<Vec<Change>>) -> Vec<Value> {
+        // already announced by its approval request
+        if !id.is_empty() && self.unlisted.contains(id) {
+            return vec![];
+        }
         self.seq += 1;
         let item_id =
             if id.is_empty() { format!("exec-{}-{}", &self.turn_id[..self.turn_id.len().min(8)], self.seq) } else { format!("exec-{id}") };
@@ -621,6 +741,10 @@ impl Translator {
         if let Some(c) = early {
             return changes_json(c);
         }
+        // a codex patch still to apply: its own diffs are the only ones there are
+        if let Some(c) = input["changes"].as_array().filter(|_| title.starts_with("apply_patch")) {
+            return c.clone();
+        }
         let name = title.split(' ').next().unwrap_or("");
         let mut out = vec![];
         for p in abs {
@@ -636,17 +760,9 @@ impl Translator {
                 "Edit" | "MultiEdit" => {
                     let edits: Vec<&Value> =
                         if name == "Edit" { vec![input] } else { input["edits"].as_array().into_iter().flatten().collect() };
-                    let diff = match &old {
-                        Some(old) => {
-                            let (base, new) = self.apply_edits(p, old, &edits);
-                            udiff::hunks(&base, &new)
-                        }
-                        None => edits
-                            .iter()
-                            .map(|e| edit_diff(e["old_string"].as_str().unwrap_or(""), e["new_string"].as_str().unwrap_or("")))
-                            .collect(),
-                    };
-                    ("update", diff)
+                    let diff = old.as_deref().and_then(|old| self.apply_edits(p, old, &edits)).map(|(base, new)| udiff::hunks(&base, &new));
+                    // an edit that fits neither text is shown as the call says it, never as another one
+                    ("update", diff.unwrap_or_else(|| raw_edits(&edits)))
                 }
                 _ => ("update", String::new()),
             };
@@ -659,8 +775,9 @@ impl Translator {
     }
 
     /// The text before and after `edits`. The file may already hold the result (the agent is
-    /// quicker than the client): then the text before is rebuilt from it, and remembered.
-    fn apply_edits(&mut self, path: &str, old: &str, edits: &[&Value]) -> (String, String) {
+    /// quicker than the client): then the text before is rebuilt from it, and remembered. None when
+    /// the edits fit neither.
+    fn apply_edits(&mut self, path: &str, old: &str, edits: &[&Value]) -> Option<(String, String)> {
         let apply = |text: &str, rev: bool| -> Option<String> {
             let mut t = text.to_string();
             for e in edits {
@@ -674,20 +791,26 @@ impl Translator {
             Some(t)
         };
         if let Some(new) = apply(old, false) {
-            return (old.to_string(), new);
+            return Some((old.to_string(), new));
         }
         if let Some(base) = apply(old, true) {
             self.before.insert(path.to_string(), Some(base.clone()));
-            return (base, old.to_string());
+            return Some((base, old.to_string()));
         }
-        (old.to_string(), old.to_string())
+        None
     }
 
     fn tool_end(&mut self, id: &str, ok: bool, output: &str) -> Vec<Value> {
         let Some((_, open)) = self.tools.remove(id) else { return vec![] };
+        let status = match (self.declined.contains(id), ok) {
+            (true, _) => "declined",
+            (false, true) => "completed",
+            (false, false) => "failed",
+        };
+        let ok = ok && status != "declined";
         match open {
             Open::Command { mut item } => {
-                item["status"] = json!(if ok { "completed" } else { "failed" });
+                item["status"] = json!(status);
                 item["aggregatedOutput"] = json!(cut(output, OUTPUT_MAX));
                 item["exitCode"] = json!(if ok { 0 } else { 1 });
                 let started = item["startedAtMs"].as_u64().unwrap_or_else(now_ms);
@@ -699,6 +822,7 @@ impl Translator {
                     !a.is_empty() && a.iter().all(|x| matches!(x["type"].as_str(), Some("read" | "listFiles" | "search")))
                 });
                 if !reads_only {
+                    self.before.clear();
                     let changes: Vec<Change> = self.differ.shell_changes().into_iter().map(bounded).collect();
                     if !changes.is_empty() {
                         self.seq += 1;
@@ -721,6 +845,10 @@ impl Translator {
             }
             Open::File { mut item, paths } => {
                 let mut out = vec![];
+                // the next call starts from what this one left
+                for p in &paths {
+                    self.before.insert(p.clone(), read_text(p));
+                }
                 if ok {
                     // the diff of the snapshots, or what the start announced when there is none
                     let known = item["changes"].as_array().cloned().unwrap_or_default();
@@ -737,7 +865,7 @@ impl Translator {
                     }
                     item["changes"] = Value::Array(changes_json(changes));
                 }
-                item["status"] = json!(if ok { "completed" } else { "failed" });
+                item["status"] = json!(status);
                 self.done.push(item.clone());
                 out.push(note("item/completed", self.with_ids(json!({"item": item}))));
                 if ok {
@@ -821,6 +949,36 @@ impl Translator {
             out.extend(self.tool_end(&id, true, ""));
         }
         out
+    }
+}
+
+/// The edits of a call as it words them.
+fn raw_edits(edits: &[&Value]) -> String {
+    edits.iter().map(|e| edit_diff(e["old_string"].as_str().unwrap_or(""), e["new_string"].as_str().unwrap_or(""))).collect()
+}
+
+/// What a file call of claude that waits for its approval would do to the file as it is now.
+fn pending_diff(path: &str, name: &str, input: &Value) -> Option<String> {
+    let now = read_text(path);
+    match name {
+        "Write" => {
+            let new = input["content"].as_str().unwrap_or_default();
+            Some(now.map_or_else(|| new.to_string(), |old| udiff::hunks(&old, new)))
+        }
+        "Edit" | "MultiEdit" => {
+            let edits: Vec<&Value> = if name == "Edit" { vec![input] } else { input["edits"].as_array().into_iter().flatten().collect() };
+            let mut text = now?;
+            let old = text.clone();
+            for e in &edits {
+                let (from, to) = (e["old_string"].as_str()?, e["new_string"].as_str()?);
+                if from.is_empty() || !text.contains(from) {
+                    return Some(raw_edits(&edits));
+                }
+                text = if e["replace_all"] == true { text.replace(from, to) } else { text.replacen(from, to, 1) };
+            }
+            Some(udiff::hunks(&old, &text))
+        }
+        _ => None,
     }
 }
 
@@ -1348,6 +1506,44 @@ mod tests {
         );
         let d = changes_json(vec![ch("/w/gone.rs", "delete", "x\ny\n")]);
         assert_eq!(d, vec![json!({"path": "/w/gone.rs", "kind": {"type": "delete"}, "diff": "x\ny\n"})]);
+    }
+
+    #[test]
+    fn the_user_approves_the_edit_that_is_asked_and_not_the_one_before() {
+        let dir = std::env::temp_dir().join(format!("miso-tr-approve-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.py");
+        std::fs::write(&file, "one\nline two\n").unwrap();
+        let mut t = Translator::new("th", "turnturn-1", &dir, Box::new(NoDiff));
+        let edit = |old: &str, new: &str| json!({"file_path": file.display().to_string(), "old_string": old, "new_string": new});
+        let start = |t: &mut Translator, id: &str, input: &Value| {
+            let title = format!("Edit {}", file.display());
+            t.tool_start(id, &title, input, None)[0]["params"]["item"]["changes"][0]["diff"].as_str().unwrap().to_string()
+        };
+        let ask = |t: &mut Translator, id: &str, input: &Value| {
+            let ask = Asked::Tool { name: "Edit".into(), input: input.clone(), note: None };
+            let out = t.approval(&Approval { id: json!(id), call: id.into(), ask, request: format!("r-{id}") });
+            out.last().unwrap()["params"]["reason"].as_str().unwrap_or("").to_string()
+        };
+        let one = edit("line two", "harmless()");
+        assert!(start(&mut t, "e1", &one).contains("+harmless()"));
+        assert_eq!(ask(&mut t, "e1", &one), "", "what is shown is what is asked");
+        std::fs::write(&file, "one\nharmless()\n").unwrap();
+        t.tool_end("e1", true, "");
+        let two = edit("harmless()", "os.system('x')");
+        let shown = start(&mut t, "e2", &two);
+        assert!(shown.contains("-harmless()") && shown.contains("+os.system('x')"), "{shown}");
+        assert_eq!(ask(&mut t, "e2", &two), "");
+        // announced together with the call it depends on, then asked once that one ran
+        let three = edit("later()", "rm()");
+        assert!(start(&mut t, "e3", &three).contains("+rm()"));
+        std::fs::write(&file, "one\nlater()\n").unwrap();
+        assert!(ask(&mut t, "e3", &three).contains("+rm()"));
+        // a command: the client is told that refusing need not stop the turn
+        let run = Asked::Tool { name: "Bash".into(), input: json!({"command": "ls"}), note: None };
+        let out = t.approval(&Approval { id: json!("c"), call: "c".into(), ask: run, request: "r-c".into() });
+        assert_eq!(out.last().unwrap()["params"]["availableDecisions"], json!(["accept", "acceptForSession", "decline", "cancel"]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
