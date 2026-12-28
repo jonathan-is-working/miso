@@ -21315,3 +21315,706 @@ index d94cabf..a92e405 100644
 -- 
 2.56.1
 
+From 8fb76169daa9129cad5b550922dce7ccbc695ff7 Mon Sep 17 00:00:00 2001
+From: Jonathan <132239467+jojorequiem@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 08:59:24 +0100
+Subject: [PATCH] feat(tui): add /dashboard and line up the reset timers
+
+---
+ codex-rs/tui/src/app/event_dispatch.rs        |  25 ++
+ codex-rs/tui/src/app_event.rs                 |   9 +-
+ codex-rs/tui/src/chatwidget/slash_dispatch.rs |   4 +
+ codex-rs/tui/src/lib.rs                       |   1 +
+ codex-rs/tui/src/miso_dashboard.rs            | 418 ++++++++++++++++++
+ codex-rs/tui/src/miso_usage.rs                |  75 +++-
+ codex-rs/tui/src/slash_command.rs             |   4 +
+ 7 files changed, 523 insertions(+), 13 deletions(-)
+ create mode 100644 codex-rs/tui/src/miso_dashboard.rs
+
+diff --git a/codex-rs/tui/src/app/event_dispatch.rs b/codex-rs/tui/src/app/event_dispatch.rs
+index 074ea1a..1d29ea7 100644
+--- a/codex-rs/tui/src/app/event_dispatch.rs
++++ b/codex-rs/tui/src/app/event_dispatch.rs
+@@ -2639,6 +2639,31 @@ impl App {
+             AppEvent::MisoUsage => {
+                 crate::miso_usage::spawn(app_server.request_handle(), self.app_event_tx.clone());
+             }
++            AppEvent::MisoDashboard => {
++                let _ = tui.enter_alt_screen();
++                self.overlay = Some(Overlay::new_static_with_lines(
++                    crate::miso_dashboard::loading_lines(),
++                    crate::miso_dashboard::TITLE.to_string(),
++                    self.keymap.pager.clone(),
++                ));
++                tui.frame_requester().schedule_frame();
++                crate::miso_dashboard::spawn(
++                    app_server.request_handle(),
++                    self.app_event_tx.clone(),
++                );
++            }
++            AppEvent::MisoDashboardReady(result) => {
++                // closed before the answer: it stays closed
++                if matches!(self.overlay, Some(Overlay::Static(_))) {
++                    let width = tui.terminal.last_known_screen_size.width;
++                    self.overlay = Some(Overlay::new_static_with_lines(
++                        crate::miso_dashboard::lines(result, width),
++                        crate::miso_dashboard::TITLE.to_string(),
++                        self.keymap.pager.clone(),
++                    ));
++                    tui.frame_requester().schedule_frame();
++                }
++            }
+             AppEvent::OpenRateLimitResetCredits => {
+                 let request_id = self.chat_widget.show_rate_limit_reset_loading_popup();
+                 self.refresh_rate_limits(
+diff --git a/codex-rs/tui/src/app_event.rs b/codex-rs/tui/src/app_event.rs
+index 3da3acc..373d102 100644
+--- a/codex-rs/tui/src/app_event.rs
++++ b/codex-rs/tui/src/app_event.rs
+@@ -1061,6 +1061,11 @@ pub(crate) enum AppEvent {
+     /// Miso: `/usage` shows the quota left on every provider.
+     MisoUsage,
+ 
++    /// Miso: `/dashboard` shows the quotas and the recent activity.
++    MisoDashboard,
++    /// Miso: the server's answer for `/dashboard`.
++    MisoDashboardReady(Result<Vec<codex_app_server_protocol::RateLimitSnapshot>, String>),
++
+     /// Miso: `/refresh-models` re-reads the models of every CLI.
+     MisoRefreshModels,
+     /// Miso: `/open <path>[:page]`.
+@@ -1867,7 +1872,9 @@ pub(crate) enum AppEvent {
+     OpenAllModelsPopup,
+ 
+     /// Miso: open the models of one provider family.
+-    OpenFamilyModelsPopup { family: String },
++    OpenFamilyModelsPopup {
++        family: String,
++    },
+ 
+     /// Open the confirmation prompt before enabling full access mode.
+     OpenFullAccessConfirmation {
+diff --git a/codex-rs/tui/src/chatwidget/slash_dispatch.rs b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
+index 7a68885..7064436 100644
+--- a/codex-rs/tui/src/chatwidget/slash_dispatch.rs
++++ b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
+@@ -653,6 +653,9 @@ impl ChatWidget {
+                     self.open_usage_menu();
+                 }
+             }
++            SlashCommand::Dashboard => {
++                self.app_event_tx.send(AppEvent::MisoDashboard);
++            }
+             SlashCommand::RefreshModels => {
+                 self.app_event_tx.send(AppEvent::MisoRefreshModels);
+             }
+@@ -1451,6 +1454,7 @@ impl ChatWidget {
+             | SlashCommand::Rc
+             | SlashCommand::Pwd
+             | SlashCommand::Usage
++            | SlashCommand::Dashboard
+             | SlashCommand::RefreshModels
+             | SlashCommand::Open
+             | SlashCommand::DebugConfig
+diff --git a/codex-rs/tui/src/lib.rs b/codex-rs/tui/src/lib.rs
+index 058adfe..db743cf 100644
+--- a/codex-rs/tui/src/lib.rs
++++ b/codex-rs/tui/src/lib.rs
+@@ -198,6 +198,7 @@ mod markdown_stream;
+ mod markdown_text_merge;
+ mod mention_codec;
+ mod miso_agents;
++mod miso_dashboard;
+ mod miso_kitty;
+ mod miso_refresh;
+ mod miso_route;
+diff --git a/codex-rs/tui/src/miso_dashboard.rs b/codex-rs/tui/src/miso_dashboard.rs
+new file mode 100644
+index 0000000..bfe8215
+--- /dev/null
++++ b/codex-rs/tui/src/miso_dashboard.rs
+@@ -0,0 +1,418 @@
++//! Miso: `/dashboard` shows the quota left, what each model did lately and how reviews went.
++//!
++//! Miso's server answers `account/rateLimits/read` with `threadId = "miso:dashboard"` by the
++//! buckets of `/usage` plus one named after the marker, whose `limitName` is the activity as JSON.
++
++use crate::app_event::AppEvent;
++use crate::app_event_sender::AppEventSender;
++use crate::miso_usage;
++use crate::style::StatusTone;
++use crate::style::status_style;
++use codex_app_server_client::AppServerRequestHandle;
++use codex_app_server_protocol::ClientRequest;
++use codex_app_server_protocol::GetAccountRateLimitsParams;
++use codex_app_server_protocol::GetAccountRateLimitsResponse;
++use codex_app_server_protocol::RateLimitSnapshot;
++use codex_app_server_protocol::RequestId;
++use ratatui::style::Stylize;
++use ratatui::text::Line;
++use ratatui::text::Span;
++use serde::Deserialize;
++
++const MARKER: &str = "miso:dashboard";
++pub(crate) const TITLE: &str = "D A S H B O A R D";
++/// From this width on, the windows of a provider share one line.
++const WIDE: usize = 2 + NAME_WIDTH + 2 * (BAR_WIDTH + 34);
++const NAME_WIDTH: usize = 29;
++const FIVE_HOURS: i64 = 300;
++const WEEK: i64 = 10_080;
++const BAR_WIDTH: usize = 14;
++
++#[derive(Debug, Default, Deserialize)]
++#[serde(rename_all = "camelCase", default)]
++struct Activity {
++    days: u64,
++    turns: usize,
++    other_turns: usize,
++    reviews: usize,
++    accepted: usize,
++    reworked: usize,
++    handoffs: usize,
++    failovers: usize,
++    models: Vec<Model>,
++    recent: Vec<Recent>,
++}
++
++#[derive(Debug, Default, Deserialize)]
++#[serde(rename_all = "camelCase", default)]
++struct Model {
++    agent: String,
++    model: String,
++    turns: usize,
++    finished_pct: Option<u32>,
++    median_secs: u64,
++}
++
++#[derive(Debug, Default, Deserialize)]
++#[serde(rename_all = "camelCase", default)]
++struct Recent {
++    at: i64,
++    project: String,
++    model: String,
++    status: String,
++    secs: u64,
++    text: String,
++}
++
++/// Asks the server for the dashboard; the answer replaces the loading screen.
++pub(crate) fn spawn(handle: AppServerRequestHandle, tx: AppEventSender) {
++    tokio::spawn(async move {
++        let request = ClientRequest::GetAccountRateLimits {
++            request_id: RequestId::String(format!("miso-dashboard-{}", uuid::Uuid::new_v4())),
++            params: Some(GetAccountRateLimitsParams {
++                thread_id: Some(MARKER.to_string()),
++                ..Default::default()
++            }),
++        };
++        let result = handle
++            .request_typed::<GetAccountRateLimitsResponse>(request)
++            .await
++            .map(|response| {
++                response
++                    .rate_limits_by_limit_id
++                    .map(|m| m.into_values().collect())
++                    .unwrap_or_default()
++            })
++            .map_err(|err| err.to_string());
++        tx.send(AppEvent::MisoDashboardReady(result));
++    });
++}
++
++pub(crate) fn loading_lines() -> Vec<Line<'static>> {
++    vec![Line::from(""), Line::from("  Reading the quotas…".dim())]
++}
++
++/// The screen for the server's answer.
++pub(crate) fn lines(
++    result: Result<Vec<RateLimitSnapshot>, String>,
++    width: u16,
++) -> Vec<Line<'static>> {
++    match result {
++        Ok(snaps) => dashboard_lines(snaps, width as usize, miso_usage::now_secs()),
++        Err(err) => vec![
++            Line::from(""),
++            Line::from(format!("  ■ /dashboard failed: {err}").red()),
++        ],
++    }
++}
++
++fn dashboard_lines(
++    mut snaps: Vec<RateLimitSnapshot>,
++    width: usize,
++    now: i64,
++) -> Vec<Line<'static>> {
++    let at = snaps
++        .iter()
++        .position(|s| s.limit_id.as_deref() == Some(MARKER));
++    let activity: Option<Activity> = at
++        .and_then(|i| snaps.remove(i).limit_name)
++        .and_then(|json| serde_json::from_str(&json).ok());
++    let mut out = vec![Line::from(""), section("Quota left", "")];
++    out.extend(quota_lines(snaps, width, now));
++    let Some(a) = activity else {
++        out.push(Line::from(""));
++        out.push(Line::from(
++            "  No activity: this Miso server is older than /dashboard.".dim(),
++        ));
++        return out;
++    };
++    let period = format!("last {} days, every project", a.days);
++    out.push(Line::from(""));
++    out.push(section("Models", &period));
++    if a.turns == 0 {
++        out.push(Line::from("  no turn yet".dim()));
++        return out;
++    }
++    out.extend(a.models.iter().map(|m| model_line(m, a.models[0].turns)));
++    if a.other_turns > 0 {
++        out.push(Line::from(
++            format!("  + {} with other models", turns(a.other_turns)).dim(),
++        ));
++    }
++    out.push(Line::from(""));
++    out.push(section("Miso", ""));
++    out.push(miso_line(&a));
++    out.push(Line::from(""));
++    out.push(section("Last turns", ""));
++    out.extend(a.recent.iter().map(|r| recent_line(r, width, now)));
++    out
++}
++
++fn section(title: &str, note: &str) -> Line<'static> {
++    let mut spans = vec!["  ".into(), title.to_string().bold().cyan()];
++    if !note.is_empty() {
++        spans.push(format!("  {note}").dim());
++    }
++    Line::from(spans)
++}
++
++fn turns(n: usize) -> String {
++    format!("{n} turn{}", if n == 1 { "" } else { "s" })
++}
++
++fn short_duration(secs: u64) -> String {
++    match secs {
++        s if s < 60 => format!("{s} s"),
++        s if s < 3600 => format!("{} min", s / 60),
++        s => format!("{} h {:02}", s / 3600, s % 3600 / 60),
++    }
++}
++
++/// `text` in exactly `width` characters, cut with an ellipsis.
++fn fit(text: &str, width: usize) -> String {
++    if text.chars().count() <= width {
++        return format!("{text:<width$}");
++    }
++    let mut cut: String = text.chars().take(width.saturating_sub(1)).collect();
++    cut.push('…');
++    cut
++}
++
++fn quota_lines(mut snaps: Vec<RateLimitSnapshot>, width: usize, now: i64) -> Vec<Line<'static>> {
++    snaps.sort_by_key(miso_usage::order);
++    let mut out = vec![];
++    for snap in snaps {
++        let name = snap.limit_name.clone().unwrap_or_default();
++        let (title, note) = name.split_once('\n').unwrap_or((name.as_str(), ""));
++        let windows: Vec<_> = [&snap.primary, &snap.secondary]
++            .into_iter()
++            .flatten()
++            .collect();
++        // every provider has the same two columns, whatever it reports
++        let column = |mins: i64| {
++            windows
++                .iter()
++                .find(|w| w.window_duration_mins == Some(mins))
++                .map_or_else(
++                    || miso_usage::missing_window_spans(mins, BAR_WIDTH),
++                    |w| miso_usage::window_spans(w, now, BAR_WIDTH),
++                )
++        };
++        let columns = if windows.is_empty() {
++            vec![]
++        } else {
++            vec![column(FIVE_HOURS), column(WEEK)]
++        };
++        let mut line: Vec<Span<'static>> = vec![
++            "  ".into(),
++            fit(&fit(title, NAME_WIDTH - 2), NAME_WIDTH).into(),
++        ];
++        for (i, column) in columns.into_iter().enumerate() {
++            if i > 0 && width < WIDE {
++                out.push(Line::from(std::mem::replace(
++                    &mut line,
++                    vec![" ".repeat(NAME_WIDTH + 2).into()],
++                )));
++            }
++            line.extend(column);
++        }
++        if !note.is_empty() {
++            line.push(note.to_string().dim());
++        } else if windows.is_empty() {
++            line.push("no quota reported".dim());
++        }
++        out.push(Line::from(line));
++    }
++    out
++}
++
++fn model_line(m: &Model, most: usize) -> Line<'static> {
++    let filled = (m.turns * BAR_WIDTH).div_ceil(most.max(1)).min(BAR_WIDTH);
++    let agent = match m.agent.as_str() {
++        "antigravity" => "agy",
++        other => other,
++    };
++    let finished = match m.finished_pct {
++        Some(p) => {
++            let tone = match p {
++                90.. => StatusTone::Success,
++                70.. => StatusTone::Attention,
++                _ => StatusTone::Failure,
++            };
++            Span::styled(format!("{p:>3}% finished"), status_style(tone))
++        }
++        None => "  stopped    ".dim(),
++    };
++    Line::from(vec![
++        "  ".into(),
++        fit(agent, 7).dim(),
++        fit(&fit(&m.model, NAME_WIDTH - 9), NAME_WIDTH - 7).into(),
++        "━".repeat(filled).cyan(),
++        " ".repeat(BAR_WIDTH - filled).into(),
++        format!(" {:>9}  ", turns(m.turns)).into(),
++        finished,
++        format!("  ~{}", short_duration(m.median_secs)).dim(),
++    ])
++}
++
++/// Reviews, context transfers and failovers of the period, in one line.
++fn miso_line(a: &Activity) -> Line<'static> {
++    let mut spans: Vec<Span<'static>> = vec!["  ".into()];
++    let mut add = |n: usize, one: &str, note: String| {
++        if spans.len() > 1 {
++            spans.push(" · ".dim());
++        }
++        spans.push(n.to_string().bold());
++        spans.push(format!(" {one}{}", if n == 1 { "" } else { "s" }).into());
++        spans.push(note.dim());
++    };
++    let reviews = match a.reviews {
++        0 => " (high or max in /model)".to_string(),
++        _ => format!(" ({} accepted, {} reworked)", a.accepted, a.reworked),
++    };
++    add(a.reviews, "review", reviews);
++    add(a.handoffs, "context transfer", String::new());
++    add(a.failovers, "failover", String::new());
++    Line::from(spans)
++}
++
++fn recent_line(r: &Recent, width: usize, now: i64) -> Line<'static> {
++    let mark = match r.status.as_str() {
++        "finished" => Span::styled("✓", status_style(StatusTone::Success)),
++        "failed" => Span::styled("✗", status_style(StatusTone::Failure)),
++        _ => "■".dim(),
++    };
++    let ago = format!("{} ago", miso_usage::countdown((now - r.at).max(0)));
++    let used = 2 + 2 + 18 + 18 + 18 + 9;
++    Line::from(vec![
++        "  ".into(),
++        mark,
++        " ".into(),
++        fit(&ago, 18).dim(),
++        fit(&fit(&r.project, 16), 18).into(),
++        fit(&fit(&r.model, 16), 18).into(),
++        fit(&short_duration(r.secs), 9).dim(),
++        fit(&r.text, width.saturating_sub(used + 2))
++            .trim_end()
++            .to_string()
++            .dim(),
++    ])
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use codex_app_server_protocol::RateLimitWindow;
++    use pretty_assertions::assert_eq;
++
++    fn snap(id: &str, name: &str, windows: [Option<RateLimitWindow>; 2]) -> RateLimitSnapshot {
++        let [primary, secondary] = windows;
++        RateLimitSnapshot {
++            limit_id: Some(id.into()),
++            limit_name: Some(name.into()),
++            normal_model_slug: None,
++            primary,
++            secondary,
++            credits: None,
++            individual_limit: None,
++            spend_control_reached: None,
++            plan_type: None,
++            rate_limit_reached_type: None,
++        }
++    }
++
++    fn win(used: i32, mins: i64) -> Option<RateLimitWindow> {
++        Some(RateLimitWindow {
++            used_percent: used,
++            window_duration_mins: Some(mins),
++            resets_at: Some(10_000 + 7200),
++        })
++    }
++
++    fn text(lines: &[Line<'static>]) -> Vec<String> {
++        lines
++            .iter()
++            .map(|l| {
++                let s: String = l.spans.iter().map(|s| s.content.as_ref()).collect();
++                s.trim_end().to_string()
++            })
++            .collect()
++    }
++
++    const ACTIVITY: &str = r#"{"days":7,"turns":5,"otherTurns":1,"reviews":2,"accepted":1,"reworked":1,
++        "handoffs":3,"failovers":0,"models":[{"agent":"claude","model":"opus-5-6","turns":4,"finishedPct":100,"medianSecs":31}],
++        "recent":[{"at":9880,"project":"acme-api","model":"opus-5-6","status":"finished","secs":36,"text":"Fixed the leeway"}]}"#;
++
++    #[test]
++    fn the_screen_has_quotas_models_reviews_and_last_turns() {
++        let snaps = vec![
++            snap(MARKER, ACTIVITY, [None, None]),
++            snap("codex", "Codex\nnot installed", [None, None]),
++            snap("claude:", "Claude", [win(50, 300), win(0, 10080)]),
++        ];
++        assert_eq!(
++            text(&dashboard_lines(snaps, 140, 10_000)),
++            vec![
++                "",
++                "  Quota left",
++                "  Claude                       5h    ━━━━━━━───────  50% left  ↻  2 h  0 min   week  ━━━━━━━━━━━━━━ 100% left  ↻  2 h  0 min",
++                "  Codex                        not installed",
++                "",
++                "  Models  last 7 days, every project",
++                "  claude opus-5-6              ━━━━━━━━━━━━━━   4 turns  100% finished  ~31 s",
++                "  + 1 turn with other models",
++                "",
++                "  Miso",
++                "  2 reviews (1 accepted, 1 reworked) · 3 context transfers · 0 failovers",
++                "",
++                "  Last turns",
++                "  ✓ 2 min ago         acme-api          opus-5-6          36 s     Fixed the leeway",
++            ]
++        );
++    }
++
++    #[test]
++    fn a_narrow_screen_stacks_the_windows_and_never_overflows() {
++        for width in 80..=140 {
++            let snaps = vec![
++                snap(MARKER, ACTIVITY, [None, None]),
++                snap("claude:", "Claude", [win(50, 300), win(0, 10080)]),
++            ];
++            let lines = text(&dashboard_lines(snaps, width, 10_000));
++            let stacked = lines[3].contains("week");
++            assert_eq!(stacked, width < WIDE);
++            assert!(
++                lines.iter().all(|l| l.chars().count() <= width),
++                "{lines:#?}"
++            );
++        }
++    }
++
++    #[test]
++    fn every_provider_has_the_same_columns() {
++        let mut no_reset = win(0, 300);
++        no_reset.as_mut().unwrap().resets_at = None;
++        let snaps = vec![
++            snap("claude:", "Claude", [win(50, 300), win(20, 10080)]),
++            snap("codex:", "Codex", [None, win(3, 10080)]),
++            snap("antigravity:", "Agy", [no_reset, win(100, 10080)]),
++        ];
++        let lines = text(&quota_lines(snaps, 140, 10_000));
++        assert_eq!(lines.len(), 3);
++        for mark in ["5h", "left", "↻", "week"] {
++            let at: Vec<usize> = lines
++                .iter()
++                .map(|l| l[..l.find(mark).unwrap()].chars().count())
++                .collect();
++            assert!(at.iter().all(|c| *c == at[0]), "{mark}: {lines:#?}");
++        }
++    }
++
++    #[test]
++    fn an_older_server_still_shows_the_quotas() {
++        let snaps = vec![snap("claude:", "Claude", [win(50, 300), None])];
++        let lines = text(&dashboard_lines(snaps, 80, 10_000));
++        assert!(lines[2].contains("50% left"));
++        assert!(lines.last().unwrap().contains("older than /dashboard"));
++    }
++}
+diff --git a/codex-rs/tui/src/miso_usage.rs b/codex-rs/tui/src/miso_usage.rs
+index b58e04e..bf72e9e 100644
+--- a/codex-rs/tui/src/miso_usage.rs
++++ b/codex-rs/tui/src/miso_usage.rs
+@@ -53,13 +53,13 @@ pub(crate) fn spawn(handle: AppServerRequestHandle, tx: AppEventSender) {
+     });
+ }
+ 
+-fn now_secs() -> i64 {
++pub(crate) fn now_secs() -> i64 {
+     std::time::SystemTime::now()
+         .duration_since(std::time::UNIX_EPOCH)
+         .map_or(0, |d| d.as_secs() as i64)
+ }
+ 
+-fn order(snap: &RateLimitSnapshot) -> (usize, String) {
++pub(crate) fn order(snap: &RateLimitSnapshot) -> (usize, String) {
+     let id = snap.limit_id.clone().unwrap_or_default();
+     let rank = ["claude", "codex", "antigravity"]
+         .iter()
+@@ -80,7 +80,7 @@ fn window_label(mins: Option<i64>) -> String {
+     }
+ }
+ 
+-fn countdown(secs: i64) -> String {
++pub(crate) fn countdown(secs: i64) -> String {
+     match secs {
+         s if s < 3600 => format!("{} min", (s / 60).max(1)),
+         s if s < 86400 => format!("{} h {} min", s / 3600, s % 3600 / 60),
+@@ -88,29 +88,72 @@ fn countdown(secs: i64) -> String {
+     }
+ }
+ 
++/// The time to a reset in fixed columns, so that the timers of every provider line up.
++fn timer(secs: i64) -> String {
++    match secs {
++        s if s < 3600 => format!("     {:>2} min", (s / 60).max(1)),
++        s if s < 86400 => format!("{:>2} h {:>2} min", s / 3600, s % 3600 / 60),
++        s => format!("{:>2} d {:>2} h", s / 86400, s % 86400 / 3600),
++    }
++}
++
+ fn bar(left: i32) -> String {
+     let filled = ((left.clamp(0, 100) as usize) * BAR_WIDTH + 50) / 100;
+     format!("{}{}", "█".repeat(filled), "░".repeat(BAR_WIDTH - filled))
+ }
+ 
+-fn window_line(w: &RateLimitWindow, now: i64) -> Line<'static> {
++/// One window for `/dashboard`: label, bar, share left and time to the reset, in columns.
++pub(crate) fn window_spans(w: &RateLimitWindow, now: i64, width: usize) -> Vec<Span<'static>> {
+     let left = (100 - w.used_percent).clamp(0, 100);
+-    let tone = if left >= 30 {
++    let filled = (left as usize * width + 50) / 100;
++    let reset = w
++        .resets_at
++        .map(|t| t - now)
++        .filter(|s| *s > 0)
++        .map_or_else(|| "↻  —".to_string(), |s| format!("↻ {}", timer(s)));
++    vec![
++        format!("{:<6}", window_label(w.window_duration_mins)).dim(),
++        Span::styled("━".repeat(filled), crate::style::status_style(tone(left))),
++        "─".repeat(width - filled).dim(),
++        format!(" {left:>3}% left").into(),
++        format!("  {reset:<16}").dim(),
++    ]
++}
++
++/// The columns of `window_spans` for a window the provider does not report.
++pub(crate) fn missing_window_spans(mins: i64, width: usize) -> Vec<Span<'static>> {
++    vec![
++        format!("{:<6}", window_label(Some(mins))).dim(),
++        "─".repeat(width).dim(),
++        "   —  left".dim(),
++        format!("  {:<16}", "↻  —").dim(),
++    ]
++}
++
++fn tone(left: i32) -> crate::style::StatusTone {
++    if left >= 30 {
+         crate::style::StatusTone::Success
+     } else if left >= 10 {
+         crate::style::StatusTone::Attention
+     } else {
+         crate::style::StatusTone::Failure
+-    };
++    }
++}
++
++fn window_line(w: &RateLimitWindow, now: i64) -> Line<'static> {
++    let left = (100 - w.used_percent).clamp(0, 100);
+     let mut spans: Vec<Span<'static>> = vec![
+         "    ".into(),
+         format!("{:<6}", window_label(w.window_duration_mins)).into(),
+-        Span::styled(bar(left), crate::style::status_style(tone)),
++        Span::styled(bar(left), crate::style::status_style(tone(left))),
+         format!(" {left:>3}% left").into(),
+     ];
+-    if let Some(secs) = w.resets_at.map(|t| t - now).filter(|s| *s > 0) {
+-        spans.push(format!("  resets in {}", countdown(secs)).dim());
+-    }
++    let reset = w
++        .resets_at
++        .map(|t| t - now)
++        .filter(|s| *s > 0)
++        .map_or_else(|| " —".to_string(), timer);
++    spans.push(format!("  resets in {reset}").dim());
+     Line::from(spans)
+ }
+ 
+@@ -199,14 +242,22 @@ mod tests {
+             vec![
+                 "• Quota left",
+                 "  Claude",
+-                "    5h    █████░░░░░  52% left  resets in 3 h 2 min",
+-                "    week  █░░░░░░░░░   7% left",
++                "    5h    █████░░░░░  52% left  resets in  3 h  2 min",
++                "    week  █░░░░░░░░░   7% left  resets in  —",
+                 "  Agy",
+                 "    exit 1",
+             ]
+         );
+     }
+ 
++    #[test]
++    fn timers_line_up() {
++        assert_eq!(timer(65), "      1 min");
++        assert_eq!(timer(3600), " 1 h  0 min");
++        assert_eq!(timer(2 * 3600 + 58 * 60), " 2 h 58 min");
++        assert_eq!(timer(6 * 86400 + 16 * 3600), " 6 d 16 h");
++    }
++
+     #[test]
+     fn bars_round_and_clamp() {
+         assert_eq!(bar(100), "██████████");
+diff --git a/codex-rs/tui/src/slash_command.rs b/codex-rs/tui/src/slash_command.rs
+index d411479..f2c082b 100644
+--- a/codex-rs/tui/src/slash_command.rs
++++ b/codex-rs/tui/src/slash_command.rs
+@@ -64,6 +64,8 @@ pub enum SlashCommand {
+     #[strum(to_string = "pwd", serialize = "cwd")]
+     Pwd,
+     Usage,
++    /// Miso: quotas, models, reviews and last turns on one screen.
++    Dashboard,
+     #[strum(to_string = "refresh-models")]
+     RefreshModels,
+     /// Miso: view a file (PDF, image, text) without leaving the terminal.
+@@ -132,6 +134,7 @@ impl SlashCommand {
+             SlashCommand::Cd => "change the current working directory",
+             SlashCommand::Pwd => "show the current working directory",
+             SlashCommand::Usage => "show the quota left on Claude, Codex and Agy",
++            SlashCommand::Dashboard => "show quotas, models, reviews and last turns",
+             SlashCommand::RefreshModels => "re-read the models every CLI offers",
+             SlashCommand::Open => "view a file here: PDF pages, images, text (path[:page])",
+             SlashCommand::DebugConfig => "show config layers and requirement sources for debugging",
+@@ -326,6 +329,7 @@ impl SlashCommand {
+             | SlashCommand::Warnings
+             | SlashCommand::Pwd
+             | SlashCommand::Usage
++            | SlashCommand::Dashboard
+             | SlashCommand::RefreshModels
+             | SlashCommand::Open
+             | SlashCommand::DebugConfig
+-- 
+2.56.1
+
