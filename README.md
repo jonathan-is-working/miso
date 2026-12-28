@@ -66,11 +66,13 @@ miso                                                # the Codex UI, routed by Mi
 
 Configuration lookup order: `--config <file>` → `$MISO_CONFIG` (the older `$SR_CONFIG` still works) → `./miso.toml` → `~/.config/miso/config.toml`. A `./miso.toml` found in a project chooses models and routing only, since anyone can put that file in a repository. It adjusts the model, effort or class of your own profiles, or just names them in `reference` and rules; it cannot add a profile nor enable one you disabled. `[cli]`, `[[acp]]`, `[selector]`, `[native_router]`, `[ui]`, `routing.table`, a profile's `extra_args` and `mode`, and looser permissions are taken from your own file instead. Miso warns about what it ignored. Name it with `--config` (after the sub-command) to trust it whole. See [`config.example.toml`](config.example.toml) for profiles, permissions, sticky routing, and selector setup (CLI subscription or Anthropic/OpenAI-compatible API).
 
-Permission levels (`chat.permissions`: `read`, `edits`, `auto`, `all`) are enforced by each CLI, and each CLI supports only some of them (claude: all four; codex and agy: `read`, `edits`, `all`). A level an agent lacks runs as the nearest stricter one it has. If it only has looser ones, it runs as the nearest looser one and Miso warns (`miso route`). Set `chat.strict_permissions = true` to stop routing to such an agent instead; `miso route` gives the reason. `miso doctor` prints the agent by level table (native, stricter, looser).
+Permission levels (`chat.permissions`: `read`, `edits`, `auto`, `all`, and `ask` below) are enforced by each CLI, and each CLI supports only some of them (claude: all four; codex and agy: `read`, `edits`, `all`). A level an agent lacks runs as the nearest stricter one it has. If it only has looser ones, it runs as the nearest looser one and Miso warns (`miso route`). Set `chat.strict_permissions = true` to stop routing to such an agent instead; `miso route` gives the reason. `miso doctor` prints the agent by level table (native, stricter, looser).
 
-When an agent takes a conversation over, it is told the turns it did not see, in at most `chat.context_chars` characters (24000 by default, 0 turns it off). Well-known secret shapes are masked. If something had to be left out or shortened, a complete record is written to `<state>/serve/threads/<id>.md`, readable by you only, and the agent is told where it is.
+**Approvals.** With `chat.permissions = "ask"`, the TUI shows the Codex approval panel when Claude or Codex needs permission: accept once (`y`), accept for the session (`a`: same command or same file, in this thread, until you quit), decline (`d`: the agent carries on without it) or cancel (`Esc`: the turn stops). For a file change the panel has no decline: refusing stops the turn. Anything else, closing the TUI included, is a refusal, and nothing is ever approved by waiting. Claude asks for what your own Claude settings do not already allow. If the project's `.claude` files hold hooks, or settings that can run commands, Claude is started without the project's settings (a hook could say yes in your place) and Miso says so; its project instructions may not be loaded then. Codex works in its `workspace-write` sandbox and only asks to leave it (network, protected paths), so edits inside the project are not asked about. Antigravity cannot ask: it runs as `edits`, with a warning. Review passes stay read-only and never ask. `ask` is for the TUI: there is nobody to answer `miso run`.
 
-The other `[chat]` keys (`work_dir`, `worktree`, `picker`, `notify`, `add_dirs`, `state_file`, `codex_app_server`, `network` and the like) belonged to the former built-in chat: they are still accepted, so existing configurations load, but they are ignored. `MISO_CONFIG` and `MISO_STATE_DIR` choose the configuration file and the state folder (the former `SR_CONFIG` and `SR_STATE_DIR` still work).
+When an agent takes a conversation over, it is told the turns it did not see, as much as its context has room for: up to about 16 000 tokens, less when its own session is already large (a quarter of its window stays free). An agent that comes back is only told what it missed. Set `chat.context_chars` to anything but its default (24000) for a fixed limit in characters; 0 turns the handoff off. Well-known secret shapes are masked. If something had to be left out or shortened, a complete record is written to `<state>/serve/threads/<id>.md`, readable by you only, and the agent is told where it is.
+
+The other `[chat]` keys (`work_dir`, `picker`, `notify`, `add_dirs`, `state_file`, `codex_app_server`, `network` and the like) belonged to the former built-in chat: they are still accepted, so existing configurations load, but they are ignored. `MISO_CONFIG` and `MISO_STATE_DIR` choose the configuration file and the state folder (the former `SR_CONFIG` and `SR_STATE_DIR` still work).
 
 Obvious routes are resolved locally, without a selector call. Each `[[rule]]` has `contains` (case-insensitive substrings, any of them) and a `profile`; rules are checked in order and the first admissible match wins. Otherwise, if exactly one agent has at least `avoid_below_pct` (default 20) percent quota left, it is chosen. Anything else goes to the selector. `miso route` shows the reason of each decision.
 
@@ -82,6 +84,7 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 | :--- | :--- |
 | `miso ["<prompt>"]` · `miso ui [-- <codex args>]` | The Codex terminal UI backed by Miso, in the current directory (an optional prompt is the first message) |
 | `miso resume [id]` (or `miso --resume [id]`) · `miso sessions` | `codex resume`: the latest (or the given) Codex session · the session picker |
+| `miso --worktree[=NAME]` · `miso run --worktree[=NAME]` · `miso worktree` | Work in a git worktree of its own, then list, diff, merge, remove it or open a pull request (see [Worktrees](#worktrees)) |
 | `miso serve` | Only the app-server, for any Codex TUI (see [Codex UI front-end](#%EF%B8%8F-codex-ui-front-end)) |
 | `miso attach [--thread ID] [--list [--json]] [--exit-on-end] [<agent-id>\|main]` | Follow one agent of a served thread live, read-only (see [Following an agent](#following-an-agent)) |
 | `miso embed` | Route once, then run the selected native CLI inside an embedded terminal |
@@ -100,7 +103,25 @@ Obvious routes are resolved locally, without a selector call. Each `[[rule]]` ha
 | `miso stats [--days N] [--json] [--project]` | What the local history says about the routing: per profile (success, median duration, cost, undo and override rates), per review pattern (accept rate, escalations, extra cost) and per kind of request. Local data only |
 | `miso stats --reset [--yes]` | Forget the history the learning reads (asks first; a copy stays in `tasks.json.bak`; the latest task of each project is kept for `miso continue`) |
 
-An agent that hits a rate limit, a login failure or crashes is kept out of the routing for a while (`health.json` in the state directory, next to `tasks.json`). `miso run` re-runs a failed message on another agent only when the agent called no tool.
+An agent that hits a rate limit, a login failure or crashes is kept out of the routing for a while (`health.json` in the state directory, next to `tasks.json`). `miso run` re-runs a failed message on another agent only when the agent called no tool. In the TUI, a message whose agent is out of quota, logged out or crashes goes on its own to the next agent, with the conversation, as long as nothing was changed (it had only read files, and started no subagent) and the model was not picked by hand. If it had started to work, Miso stops there and says so: "continue" hands the conversation and the list of changed files to another agent.
+
+### Worktrees
+
+A conversation can have its own folder and branch (`miso/<name>`), shared by every agent it moves between, so that several of them work on one repository without stepping on each other.
+
+```sh
+miso --worktree                             # each new conversation gets one ([chat] worktree = "always" makes it the default)
+miso --worktree=fix-login                   # create or reopen a named one
+miso run --worktree "..."                   # hand a task off in isolation
+
+miso worktree                               # list
+miso worktree diff <name>
+miso worktree merge <name> --commit "..."   # into the branch it started from; a conflict merges nothing
+miso worktree pr <name> --fill              # push and open a pull request with gh; asks first
+miso worktree remove <name>                 # refuses to lose uncommitted or unmerged work without --force
+```
+
+A worktree starts from HEAD: the uncommitted changes of your checkout are not in it, and Miso says how many there are. The git-ignored files named in `.worktreeinclude` (such as `.env`; one path per line, `*` within a component) are copied. One made for a conversation that never had a message is removed on its own; the others stay until you remove them. Removing one also deletes its git-ignored files, such as build output. While an agent works in one, it is neither removed nor merged. Merging needs git 2.38 or later. They live in Miso's state folder, and `miso resume` and `miso attach` find their conversations from the repository. Codex at the level `edits` probably cannot commit from inside a worktree, since the git data is in the main repository: `miso worktree merge --commit` does it for it.
 
 ### Fusion tiers
 
@@ -111,7 +132,7 @@ An agent that hits a rate limit, a login failure or crashes is kept out of the r
 | `high` | Main on at least a `balanced` class, then a review when the change is worth it (`review_min_lines` written lines, a high-risk request, 3 or more files, or the selector's call) | Changes you want read by another agent |
 | `max` | Main on a `frontier` class, every written change reviewed, plus a critique of high-risk text answers | Risky code (auth, migrations, concurrency, `unsafe`) |
 
-A review is a **cascade** when the main is below the top class (a judge from another agent reads the diff; if it rejects, the draft is put back and a stronger agent takes over) and a **critique** when the main is already top class (critics from other model families read the diff, in parallel by default, and the main revises). Remarks of low severity are shown, not acted on.
+A review is a **cascade** when the main is below the top class (a judge from another agent reads the diff; if it rejects, the draft is put back and a stronger agent takes over) and a **critique** when the main is already top class (critics from other model families read the diff, in parallel by default, and the main revises). A reviewer is always from another **model vendor** than the author: Claude served by Antigravity never reviews Claude Code. When a reviewer asks for a revision, issues of medium severity and up are fixed; when it accepts, only high and critical ones are. Smaller remarks are shown, not acted on.
 
 Each answer in the Codex UI opens with a line (`◆ fusion·high · cascade · codex-mini → judge claude-sonnet ✓ accept`) saying which agent took it and how a review went. `miso route` shows the tier, the signals read from the request, the plan and each role's choice without running anything. The slash commands, key bindings and panels of the Codex UI are the Codex ones: see its `/help`.
 
@@ -128,9 +149,9 @@ Exit codes, for CI:
 
 | Code | Meaning |
 |---|---|
-| `0` | Finished: accepted, nothing to review, or only remarks (nit, low, medium) that nobody acts on |
+| `0` | Finished: accepted, nothing to review, or only remarks that nobody acts on (nit and low, or medium beside an accept) |
 | `1` | The main run failed |
-| `3` | Only when a review ran. Actionable issues remain: a critical or high issue, or a reject, that no revision or escalation fixed (it failed, or no agent was available) |
+| `3` | Only when a review ran. Actionable issues remain: a critical or high issue, a medium one with a request for a revision, or a reject, that no revision or escalation fixed (it failed, or no agent was available) |
 | `130` | Interrupted (Ctrl-C) |
 
 ```sh
@@ -203,7 +224,7 @@ MISO_TOKEN=<token> codex --remote ws://127.0.0.1:PORT --remote-auth-token-env MI
 - **Safety.** Every connection must present a random per-run bearer token (`miso ui` passes it itself; `miso serve` prints it, `MISO_SERVE_TOKEN` sets it) and a handshake with an `Origin` header (a web page) is refused. `command/exec` only runs reading git commands (`diff`, `status`, `ls-files`, `rev-parse`, `log`, `show`) that miso builds itself, ignoring the client's environment and options, in a folder of the server. When `miso ui` ends (or `miso serve` gets SIGINT/SIGTERM) the running agents are interrupted, given a few seconds to finish (reviewer guard checks included), then killed. A reject puts back only the files the main pass's own write tools named (the other changes are reported and left alone), and one reviewed turn runs at a time per repository.
 - `MISO_SERVE_TRACE=1` logs every frame under the state directory (`serve/serve-trace.jsonl`); unknown methods go to `serve/serve-debug.log`.
 
-Limits: approvals are not forwarded (agents run headless with `[chat] permissions`, and the TUI's permission switcher changes nothing); a review shows its passes as commentary lines (no collapsible group); a review pass takes no message while it runs (it is queued); plugins, skills and apps are stubbed (empty or an error); history keeps the items of each turn but not the agents' own transcripts (the native session does); the status line shows the usage of the thread's agent under the name of the `codex` bucket, the only one the client reads; the server is meant for loopback only; ACP profiles are not supported.
+Limits: approvals reach the TUI only with `[chat] permissions = "ask"`, and the TUI's permission switcher changes nothing; a review shows its passes as commentary lines (no collapsible group); a review pass takes no message while it runs (it is queued); plugins, skills and apps are stubbed (empty or an error); history keeps the items of each turn but not the agents' own transcripts (the native session does); the status line shows the usage of the thread's agent under the name of the `codex` bucket, the only one the client reads; the server is meant for loopback only; ACP profiles are not supported.
 
 ---
 

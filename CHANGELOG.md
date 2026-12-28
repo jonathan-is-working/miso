@@ -15,6 +15,11 @@ All notable changes to Miso are listed here. The format follows
 
 ### Added
 
+- **Approvals in the TUI.** `[chat] permissions = "ask"` puts what Claude and Codex need permission for in the approval panel; whatever is not a clear yes is a refusal.
+- **A git worktree per conversation.** `miso --worktree[=NAME]`, `miso run --worktree[=NAME]` or `[chat] worktree = "always"`: a folder and a branch `miso/<name>` that every agent of the conversation shares. `miso worktree` lists, diffs, merges and removes them, and opens a pull request; nothing uncommitted or unmerged is lost without `--force`.
+- **A message goes to another agent when the first one cannot answer (Miso TUI).** Out of quota, logged out or crashed: as long as nothing was changed, the next agent takes the message over with the conversation, up to two times, so each subscription gets its chance. Once files were changed, or for a model picked by hand, nothing is run again. These failures now keep the agent out of the routing for a while, as `miso run` already did.
+- **The size of a handoff follows the agent that receives it.** Up to about 16 000 tokens, less when its own session is nearly full. A `[chat] context_chars` other than the default stays a fixed limit.
+- **`miso stats` measures the handoffs.** How many, how many sent only the missed turns, their size, how many of those turns finished, the messages taken over from an agent that could not answer, and the share of the input read from the prompt cache.
 - **Open a Claude subagent as a chat (Miso TUI).** A click on a Claude subagent opens it as a read-only chat that updates live, `Esc` goes back to the main chat; for Codex, Antigravity and the review passes the click opens the live log as before.
 - **Pictures as cards, larger on a click (Miso TUI, kitty).** An image pasted in the draft is a framed card above the prompt, at the right; the images of a sent message, and the ones an agent reads one after the other, are framed cards side by side. A click on a picture of the transcript enlarges it in place, another one or `Esc` reduces it, and `←` `→` go to the other pictures.
 - **PDF pages and the pictures Codex opens show in the transcript.** When an agent reads a PDF, up to three of the pages it asked for are drawn, with the name of the file and the page. The images Codex looks at through its app-server are drawn like those of Claude Code.
@@ -69,6 +74,8 @@ All notable changes to Miso are listed here. The format follows
 
 ### Changed
 
+- **Reviewers are independent by model vendor, not by CLI.** Claude served by Antigravity could judge or criticise what Claude Code wrote. A request for a revision is now acted on from medium severity (it took a high one), and the fixing pass is only given the issues worth fixing. With `miso run`, exit code 3 follows the same rule.
+- **A long conversation no longer holds its agent once its prompt cache is gone.** Claude's lasts an hour: after that, staying costs as much as moving.
 - **`miso view` goes further.** In a PDF, `/` searches the text of every page (`pdftotext -layout`, page by page) and `n`/`N` jump to the next or previous page with a match, the status bar reading `match 2/5 · page 7`. Markdown tables render as aligned tables with a rule under the header (the CSV renderer). An animated GIF plays in a loop through the kitty animation protocol (frames extracted by `magick -coalesce`, delays from `identify`); a single-frame or very long GIF keeps its first frame. `miso diff` keeps the old name of a renamed file on the left side so `kitten diff` pairs the two.
 - **`miso attach` marks a lost agent.** A running row carries the pid of its serving process and a heartbeat (refreshed every 2 s); when the process is gone or the heartbeat is older than 10 s the row shows `✗ lost (server gone)` instead of running forever.
 

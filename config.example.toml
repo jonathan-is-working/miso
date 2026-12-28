@@ -98,13 +98,15 @@ switch_cost_tokens = 40000
 # critics = 3
 # max_passes = 5
 
-# The Codex UI (`miso`) and `miso serve`: agents run headless, nobody can answer their approval
-# prompts. This level says what they may do on their own:
+# The Codex UI (`miso`) and `miso serve`: agents run headless, and except at the level "ask"
+# nobody answers their approval prompts. This level says what they may do on their own:
 #   "read"  : read-only (claude: your settings; codex read-only; agy --mode=plan)
 #   "edits" : project files may be edited (claude acceptEdits, codex workspace-write,
 #             agy --mode=accept-edits); anything else is denied (✗)
 #   "auto"  : claude --permission-mode auto. codex and agy have no such mode: they run
 #             the nearest stricter level ("edits").
+#   "ask"   : (TUI) claude and codex ask you, in the approval panel, for what needs permission;
+#             agy cannot ask and runs as "edits"
 #   "all"   : (default) no sandbox, nothing asked: claude --dangerously-skip-permissions,
 #             codex danger-full-access + approval never, agy default mode. Agents act as you.
 # A level an agent lacks runs as the nearest stricter one it has. If it only has looser
@@ -120,10 +122,15 @@ strict_permissions = false
 # that one has less than sticky_min_pct % of quota left, cannot take the message, or is forced.
 sticky = true
 sticky_min_pct = 20
-# Characters of conversation handed to an agent that did not see the latest turns (0: nothing).
+# What an agent that did not see the latest turns is told of them. At the default, as much as its
+# context has room for (about 16 000 tokens at most); any other value is a limit in characters
+# (0: nothing).
 context_chars = 24000
+# "always": each new conversation of the TUI works in its own git worktree, on a branch miso/<name>
+# (`miso worktree` lists, diffs, merges and removes them). "off": in the folder itself.
+worktree = "off"
 # The other keys of this section (work_dir, codex_app_server, state_file,
-# add_dirs, network, picker, worktree, notify) belonged to the former built-in chat. They are
+# add_dirs, network, picker, notify) belonged to the former built-in chat. They are
 # still accepted, so that an existing configuration loads, but they are ignored.
 
 # Executables: a name resolved through PATH, or an absolute path.
