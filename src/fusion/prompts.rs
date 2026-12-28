@@ -5,7 +5,7 @@ use super::verdict::Issue;
 /// The reply every reviewer ends with.
 pub const SCHEMA: &str = r#"Reply with a short analysis if you need one, then end with exactly one JSON object (in a ```json block), nothing after it:
 {"verdict": "accept" | "revise" | "reject", "issues": [{"severity": "critical" | "high" | "medium" | "low" | "nit", "file": "path or null", "line": 0, "message": "what is wrong and how to fix it"}], "summary": "one sentence"}
-"accept": correct as it is. "revise": fixable defects. "reject": the approach is wrong, start over. Use "issues": [] when there is nothing to report."#;
+"accept": correct as it is. "revise": defects that must be fixed before the change is kept (optional remarks are "low" or "nit"). "reject": the approach is wrong, start over. Use "issues": [] when there is nothing to report."#;
 
 /// Cut a unified diff on file boundaries to at most `max_chars` characters. Returns the diff and
 /// whether anything was left out. A first file larger than the cap is cut on a line boundary.

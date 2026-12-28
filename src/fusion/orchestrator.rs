@@ -3,10 +3,11 @@
 //! draft back). Which profile takes a role was decided beforehand (`roles`), so the machine only
 //! needs to know what is available (`Roster`).
 //!
-//! Cascade: a judge reads the change; accept (or nothing serious) ends the turn; revise hands the
+//! Cascade: a judge reads the change; accept (or nothing worth acting on, see
+//! `Verdict::actionable`) ends the turn; revise hands the
 //! draft to a stronger agent; reject puts the draft back and the stronger agent starts over. With
 //! no stronger agent the main revises its own work. Critique: the critics read one after the
-//! other, their verdicts are merged, and the main revises when something serious remains.
+//! other, their verdicts are merged, and the main revises when one of them calls for it.
 //! One round only: nothing reviews the revision. A pass that fails or answers without a
 //! structured verdict never fails the turn; it ends the review with a note.
 
@@ -61,7 +62,7 @@ pub enum Step {
 pub struct Outcome {
     /// What to tell the user (review skipped, a pass that gave nothing...).
     pub notes: Vec<String>,
-    /// What the reviewers found and nobody acts on (nit, low, medium).
+    /// What the reviewers found and nobody acts on (nit, low, or medium beside an accept).
     pub remarks: Vec<MergedIssue>,
 }
 
@@ -101,13 +102,22 @@ pub struct Orchestrator {
     notes: Vec<String>,
 }
 
-fn serious(issues: &[Issue], who: &str, verdict: &Verdict) -> Vec<Issue> {
-    if issues.is_empty() {
-        // a reject with nothing listed: the reviewer's summary is the issue
-        let m = if verdict.summary.is_empty() { "rejected the change".to_string() } else { verdict.summary.clone() };
-        return vec![Issue { severity: Severity::High, file: None, line: None, message: format!("{who}: {m}") }];
+/// What the fixing pass is told: the issues of medium or more, and the summary of every verdict
+/// that calls for a revision without listing one (it must not be lost behind another's).
+fn briefing<'a>(issues: impl Iterator<Item = &'a Issue>, verdicts: &[(String, Verdict)]) -> Vec<Issue> {
+    let mut out: Vec<Issue> = issues.filter(|i| i.severity >= Severity::Medium).cloned().collect();
+    for (who, v) in verdicts {
+        if !v.actionable() || v.max_severity() >= Some(Severity::Medium) {
+            continue;
+        }
+        let (severity, silent) = match v.verdict {
+            verdict::Decision::Reject => (Severity::High, "rejected the change"),
+            _ => (Severity::Medium, "asked for a revision"),
+        };
+        let m = if v.summary.is_empty() { silent } else { &v.summary };
+        out.push(Issue { severity, file: None, line: None, message: format!("{who}: {m}") });
     }
-    issues.to_vec()
+    out
 }
 
 impl Orchestrator {
@@ -196,7 +206,8 @@ impl Orchestrator {
             let remarks = v.issues.iter().map(|i| MergedIssue { issue: i.clone(), reported_by: vec![out.who.clone()] }).collect();
             return self.done(remarks);
         }
-        let issues = serious(&v.issues, &out.who, &v);
+        let reject = v.verdict == verdict::Decision::Reject;
+        let issues = briefing(v.issues.iter(), &[(out.who.clone(), v.clone())]);
         if !self.roster.escalate {
             self.notes.push("no stronger agent to escalate to: the main revises its own change".into());
             return match self.launch(Launch::Revise { issues }, Phase::Fixing { rejected: false }) {
@@ -204,7 +215,7 @@ impl Orchestrator {
                 None => self.done_note(self.limit_note()),
             };
         }
-        if v.verdict == verdict::Decision::Reject {
+        if reject {
             // the draft goes back before the stronger agent starts over; the pass is counted
             // when it launches, but the limit is checked now so nothing is undone for nothing
             if self.passes >= self.limits.max_passes {
@@ -250,23 +261,11 @@ impl Orchestrator {
             return self.done_note("no critic gave a structured verdict: nothing more done");
         }
         let merged = verdict::merge(&self.verdicts);
-        let actionable = verdict::merged_actionable(&merged) || self.verdicts.iter().any(|(_, v)| v.actionable());
-        if !actionable {
-            // only nit, low or medium: shown, not acted upon
+        // one critic asking is enough
+        if !self.verdicts.iter().any(|(_, v)| v.actionable()) {
             return self.done(merged);
         }
-        let mut issues: Vec<Issue> = merged.iter().map(|m| m.issue.clone()).collect();
-        // a reject that lists nothing is serious on its own: its summary must not be lost behind
-        // another critic's nits
-        for (who, v) in &self.verdicts {
-            if v.verdict == verdict::Decision::Reject && v.issues.is_empty() {
-                issues.extend(serious(&[], who, v));
-            }
-        }
-        if issues.is_empty() {
-            let (who, v) = &self.verdicts[0];
-            issues = serious(&[], who, v);
-        }
+        let issues = briefing(merged.iter().map(|m| &m.issue), &self.verdicts);
         match self.launch(Launch::Revise { issues }, Phase::Fixing { rejected: false }) {
             Some(s) => s,
             None => {
@@ -328,10 +327,37 @@ mod tests {
     fn cascade_accept_with_small_remarks_shows_them() {
         let mut o = orch(Pattern::Cascade, ALL);
         o.on_main_done();
-        let s = o.on_pass_end(Role::Judge, out("j", v(Decision::Revise, vec![iss(Severity::Low, "meh"), iss(Severity::Medium, "hm")])));
+        let s = o.on_pass_end(Role::Judge, out("j", v(Decision::Revise, vec![iss(Severity::Low, "meh"), iss(Severity::Nit, "hm")])));
         let Step::Done(d) = s else { panic!("{s:?}") };
         assert_eq!(d.remarks.len(), 2);
         assert_eq!(d.remarks[0].reported_by, vec!["j".to_string()]);
+    }
+
+    #[test]
+    fn a_revise_with_a_medium_issue_is_acted_upon_without_its_small_ones() {
+        let mut o = orch(Pattern::Cascade, ALL);
+        o.on_main_done();
+        let s = o.on_pass_end(Role::Judge, out("j", v(Decision::Revise, vec![iss(Severity::Low, "meh"), iss(Severity::Medium, "hm")])));
+        assert_eq!(s, Step::Launch(Launch::Escalate { issues: vec![iss(Severity::Medium, "hm")], rejected: false }));
+    }
+
+    #[test]
+    fn a_revise_without_issues_is_acted_upon_through_its_summary() {
+        let mut o = orch(Pattern::Cascade, ALL);
+        o.on_main_done();
+        let s = o.on_pass_end(Role::Judge, out("j", v(Decision::Revise, vec![])));
+        let Step::Launch(Launch::Escalate { issues, rejected: false }) = s else { panic!("{s:?}") };
+        assert_eq!((issues.len(), issues[0].severity, issues[0].message.as_str()), (1, Severity::Medium, "j: sum"));
+    }
+
+    #[test]
+    fn one_critic_asking_for_a_revision_is_enough() {
+        let mut o = orch(Pattern::Critique, ALL);
+        o.on_main_done();
+        o.on_pass_end(Role::Critic, out("c1", v(Decision::Accept, vec![])));
+        let asked = vec![iss(Severity::Medium, "hm"), Issue { line: Some(40), ..iss(Severity::Nit, "style") }];
+        let s = o.on_pass_end(Role::Critic, out("c2", v(Decision::Revise, asked)));
+        assert_eq!(s, Step::Launch(Launch::Revise { issues: vec![iss(Severity::Medium, "hm")] }));
     }
 
     #[test]

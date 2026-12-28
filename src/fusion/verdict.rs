@@ -91,9 +91,15 @@ impl Verdict {
         self.issues.iter().map(|i| i.severity).max()
     }
 
-    /// Worth a revision: an issue of severity high or more, or a reject.
+    /// Worth a revision. A reviewer that asks for one is heeded from medium up, or on its summary
+    /// when it lists nothing (low and nit stay remarks); one that accepts is overruled only by
+    /// its own high or critical issue; a reject always is.
     pub fn actionable(&self) -> bool {
-        self.verdict == Decision::Reject || self.max_severity().is_some_and(|s| s >= Severity::High)
+        match self.verdict {
+            Decision::Reject => true,
+            Decision::Revise => self.max_severity().is_none_or(|s| s >= Severity::Medium),
+            Decision::Accept => self.max_severity().is_some_and(|s| s >= Severity::High),
+        }
     }
 }
 
@@ -267,11 +273,6 @@ pub fn merge(verdicts: &[(String, Verdict)]) -> Vec<MergedIssue> {
     }
     out.sort_by_key(|m| std::cmp::Reverse(m.issue.severity));
     out
-}
-
-/// A merged list that calls for a revision (an issue of severity high or more).
-pub fn merged_actionable(issues: &[MergedIssue]) -> bool {
-    issues.iter().any(|m| m.issue.severity >= Severity::High)
 }
 
 #[cfg(test)]
@@ -513,11 +514,15 @@ mod tests {
         assert!(!v.actionable());
         let v = verdict(Decision::Revise, vec![issue(Severity::Low, None, None, "a"), issue(Severity::Medium, None, None, "b")]);
         assert_eq!(v.max_severity(), Some(Severity::Medium));
-        assert!(!v.actionable());
+        assert!(v.actionable(), "a revise is heeded from medium");
         let v = verdict(Decision::Revise, vec![issue(Severity::High, None, None, "a")]);
         assert!(v.actionable());
         let v = verdict(Decision::Reject, vec![]);
         assert!(v.actionable());
+        assert!(verdict(Decision::Revise, vec![]).actionable());
+        let small = vec![issue(Severity::Low, None, None, "a"), issue(Severity::Nit, None, None, "b")];
+        assert!(!verdict(Decision::Revise, small).actionable());
+        assert!(!verdict(Decision::Accept, vec![issue(Severity::Medium, None, None, "a")]).actionable());
         let v = verdict(Decision::Accept, vec![issue(Severity::Critical, None, None, "a")]);
         assert!(v.actionable());
     }
@@ -585,7 +590,5 @@ mod tests {
         assert_eq!(m.len(), 2);
         assert_eq!(m[0].issue.severity, Severity::Critical);
         assert_eq!(m[0].reported_by, vec!["x".to_string()]);
-        assert!(merged_actionable(&m));
-        assert!(!merged_actionable(&m[1..]));
     }
 }

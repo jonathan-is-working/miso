@@ -5,7 +5,7 @@
 
 use super::health::Health;
 use super::learn::Learned;
-use super::roles::{self, family, QuotaLeft};
+use super::roles::{self, cli, independent, QuotaLeft};
 use super::{Class, Pattern, Role, Tier};
 use crate::registry::{AgentKind, Config, Profile};
 
@@ -48,7 +48,7 @@ pub struct Env<'a> {
     pub score: Option<&'a dyn Fn(&Profile) -> f64>,
 }
 
-/// A family as shown in a note: `codex`, `agy`, or the ACP agent's name.
+/// A CLI as shown in a note: `codex`, `agy`, or the ACP agent's name.
 fn label(p: &Profile) -> String {
     match (p.agent, p.acp.as_deref()) {
         (AgentKind::Antigravity, _) => "agy".into(),
@@ -65,7 +65,7 @@ fn note(out: &mut Vec<SkippedReviewer>, p: &Profile, why: String) {
 }
 
 /// Why nobody can take a role, looking at the stages in order. `base`: enabled profiles of other
-/// families allowed to take the role.
+/// vendors allowed to take the role.
 fn why_none(role: &str, base: &[&Profile], env: &Env) -> String {
     if base.is_empty() {
         return "no other model family available".into();
@@ -96,7 +96,7 @@ pub fn staff(env: &Env, main: &Profile, pattern: Pattern, critics: usize) -> Sta
     if let Some(score) = env.score {
         pool.sort_by(|a, b| score(b).total_cmp(&score(a)));
     }
-    let other = |p: &&Profile| p.enabled && family(main) != family(p);
+    let other = |p: &&Profile| p.enabled && independent(main, p);
     // who could serve at all, to count what health and quota took away
     let role_ok = |p: &Profile, r: Role| p.roles.is_empty() || p.roles.contains(&r);
     let wanted_role = if pattern == Pattern::Cascade { Role::Judge } else { Role::Critic };
@@ -145,7 +145,7 @@ pub fn staff(env: &Env, main: &Profile, pattern: Pattern, critics: usize) -> Sta
     };
     // a reviewer left out for a low quota while another served in its place
     for p in &base {
-        let used = chosen.iter().any(|c| family(c) == family(p));
+        let used = chosen.iter().any(|c| cli(c) == cli(p));
         let reachable = env.health.cooling(p.agent, env.now).is_none() && (env.left)(p).is_none_or(|l| l >= env.floor);
         if let (false, true, true) = (used, reachable, (env.left)(p).is_some_and(|l| l < env.avoid_below)) {
             if !chosen.is_empty() {
@@ -289,5 +289,20 @@ mod tests {
         env.score = Some(&low);
         let c2 = staff(&env, &c.profiles[0], Pattern::Critique, 1);
         assert_eq!(c2.critics.len(), 1);
+    }
+
+    #[test]
+    fn claude_behind_agy_is_no_other_model_family_for_claude_code() {
+        let c = Config::parse(
+            "reference = \"a\"\n\
+             [[profile]]\nid = \"a\"\nagent = \"claude\"\nclass = \"frontier\"\n\
+             [[profile]]\nid = \"b\"\nagent = \"antigravity\"\nmodel = \"claude-sonnet-4-6\"\nclass = \"balanced\"\n",
+        )
+        .unwrap();
+        for p in [Pattern::Cascade, Pattern::Critique] {
+            let s = run(&c, "a", p, &Health::default(), &[], 2);
+            assert_eq!(s.fallback.as_deref(), Some("no other model family available"));
+            assert!(s.judge.is_none() && s.critics.is_empty());
+        }
     }
 }

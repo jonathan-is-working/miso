@@ -75,7 +75,8 @@ pub struct Ctx {
     pub overqualified: bool,
     /// Another agent has a configuration of the required class.
     pub better_elsewhere: bool,
-    /// The conversation is big: switching would re-read it all.
+    /// The conversation is big and still in the holder's prompt cache: leaving it is a loss. (Once
+    /// the cache expired the holder would pay for all of it again, another agent only for an excerpt.)
     pub large: bool,
     /// The holder's CLI has the native router (it can delegate to cheap subagents).
     pub native_router: bool,
@@ -214,6 +215,17 @@ impl Record {
             o => format!("switched: {}", o.reason_word()),
         }
     }
+}
+
+/// How long the prompt cache of an agent's session lasts after its last answer, in seconds, when
+/// known. Claude Code writes its cache with a one-hour lifetime; the others do not tell.
+pub fn cache_lifetime(agent: AgentKind) -> Option<u64> {
+    (agent == AgentKind::Claude).then_some(3600)
+}
+
+/// Whether `agent`'s cache is certainly gone after `idle` seconds.
+pub fn cache_expired(agent: AgentKind, idle: Option<u64>) -> bool {
+    matches!((cache_lifetime(agent), idle), (Some(life), Some(idle)) if idle > life)
 }
 
 // ───── native router detection

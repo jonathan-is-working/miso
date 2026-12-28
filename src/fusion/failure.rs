@@ -94,9 +94,12 @@ fn short(s: &str) -> String {
 
 /// Classify a failed run. `exit_code` is `None` when the process died of a signal.
 pub fn classify_failure(agent: AgentKind, exit_code: Option<i32>, stderr_tail: &str, ev: &EventsSummary) -> Failure {
-    let _ = agent; // the patterns below cover every CLI we know; kept for per-agent additions
     let result = ev.result_detail.as_deref().unwrap_or("");
-    let text = format!("{result}\n{stderr_tail}").to_ascii_lowercase();
+    // stderr also carries what is not the failure (an MCP server that is not logged in): it only
+    // counts when the CLI gave no reason itself
+    // (agy only ever gives a status word: its reason is on stderr)
+    let unexplained = result.trim().is_empty() || (agent == AgentKind::Antigravity && result.starts_with("statut "));
+    let text = if unexplained { stderr_tail } else { result }.to_ascii_lowercase();
     let detail = if !result.trim().is_empty() { short(result) } else { short(stderr_tail.lines().last().unwrap_or("")) };
     let fail = |kind, reset_at| Failure { kind, reset_at, detail: detail.clone() };
 
@@ -173,6 +176,18 @@ mod tests {
         let mut calm = ev(None);
         calm.limits = vec![LimitWindow { window: "w".into(), utilization: Some(0.5), resets_at: None, status: Some("allowed".into()) }];
         assert_eq!(kind(Claude, Some(1), "", &calm), FailKind::Crash);
+    }
+
+    #[test]
+    fn the_noise_on_stderr_does_not_decide_when_the_cli_gave_its_reason() {
+        let noise = "mcp server linear: HTTP status 401 Unauthorized";
+        let e = ev(Some("Your input exceeds the context window of this model"));
+        assert_eq!(kind(Codex, Some(0), noise, &e), FailKind::Other);
+        assert_eq!(kind(Codex, Some(1), noise, &e), FailKind::Crash);
+        // agy's result never says why
+        let e = ev(Some("statut ERROR"));
+        assert_eq!(kind(Antigravity, Some(1), "RESOURCE_EXHAUSTED: Quota exceeded", &e), FailKind::RateLimit);
+        assert_eq!(kind(Antigravity, Some(0), "RESOURCE_EXHAUSTED: Quota exceeded", &e), FailKind::RateLimit);
     }
 
     #[test]

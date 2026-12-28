@@ -4,13 +4,84 @@ use super::health::Health;
 use super::Role;
 use crate::registry::{AgentKind, Profile};
 
-/// What makes an agent "the same one": the CLI, and for ACP the configured agent.
-pub fn family(p: &Profile) -> (AgentKind, Option<&str>) {
+/// The program that runs a profile: the CLI, and for ACP the configured agent. Sessions, quotas
+/// and health belong to it. It says nothing about who made the model: see `vendor`.
+pub fn cli(p: &Profile) -> (AgentKind, Option<&str>) {
     (p.agent, p.acp.as_deref())
 }
 
+/// Who made the model a profile runs. A review is independent only across vendors: Claude served
+/// by agy is still Claude, and shares the blind spots of the Claude that wrote the change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Vendor {
+    Anthropic,
+    OpenAI,
+    Google,
+    /// Anyone else, by the name of the model or of the ACP agent.
+    Other(String),
+}
+
+/// The words of a model id or agent name, without a `provider/` prefix.
+fn name_words(name: &str) -> Vec<String> {
+    let name = name.to_ascii_lowercase();
+    let last = name.rsplit('/').next().unwrap_or("");
+    last.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect()
+}
+
+/// The vendor a model id or agent name plainly belongs to.
+fn known_vendor(name: &str) -> Option<Vendor> {
+    let words = name_words(name);
+    let any = |f: &dyn Fn(&str) -> bool| words.iter().any(|w| f(w));
+    // OpenAI's o-series (o1, o3-mini...): only as the leading word, "o3" further in means nothing
+    let o_series = words.first().and_then(|w| w.strip_prefix('o')).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    if any(&|w| w.starts_with("claude") || matches!(w, "opus" | "sonnet" | "haiku" | "fable" | "opusplan")) {
+        Some(Vendor::Anthropic)
+    } else if o_series || any(&|w| w.starts_with("gpt") || w.starts_with("chatgpt") || w.starts_with("codex")) {
+        Some(Vendor::OpenAI)
+    } else if any(&|w| w.starts_with("gemini")) {
+        Some(Vendor::Google)
+    } else {
+        None
+    }
+}
+
+/// The vendor of a profile: from its model id when it names one, else from its CLI.
+pub fn vendor(p: &Profile) -> Vendor {
+    if let Some(model) = p.model.as_deref() {
+        if let Some(v) = known_vendor(model) {
+            return v;
+        }
+        // Only a CLI that serves several vendors can turn an unknown name into another vendor. On
+        // claude and codex it stays theirs, so a nickname never makes a CLI independent of itself.
+        if matches!(p.agent, AgentKind::Antigravity | AgentKind::Acp) {
+            let family: String =
+                name_words(model).first().map(|w| w.chars().take_while(char::is_ascii_alphabetic).collect()).unwrap_or_default();
+            if !matches!(family.as_str(), "" | "default" | "auto") {
+                return Vendor::Other(family);
+            }
+        }
+    }
+    match p.agent {
+        AgentKind::Claude => Vendor::Anthropic,
+        AgentKind::Codex => Vendor::OpenAI,
+        AgentKind::Antigravity => Vendor::Google,
+        AgentKind::Acp => {
+            let name = p.acp.as_deref().unwrap_or("acp");
+            match name {
+                "agy" | "antigravity" => Vendor::Google,
+                _ => known_vendor(name).unwrap_or_else(|| Vendor::Other(name.to_string())),
+            }
+        }
+    }
+}
+
+/// Whether `reviewer` may review what `writer` wrote.
+pub fn independent(writer: &Profile, reviewer: &Profile) -> bool {
+    vendor(writer) != vendor(reviewer)
+}
+
 /// The profiles that may criticise a change written by `writer`: healthy, enabled, of another
-/// family, allowed the critic role and verified read-only; the best class first, ties in
+/// vendor, allowed the critic role and verified read-only; the best class first, ties in
 /// configuration order.
 fn critic_pool<'a>(
     profiles: &'a [Profile],
@@ -23,26 +94,26 @@ fn critic_pool<'a>(
         .into_iter()
         .filter(|p| p.enabled)
         .filter(|p| p.roles.is_empty() || p.roles.contains(&Role::Critic))
-        .filter(|p| writer.is_none_or(|w| family(w) != family(p)))
+        .filter(|p| writer.is_none_or(|w| independent(w, p)))
         .filter(|p| capable(p))
         .collect();
     pool.sort_by_key(|p| std::cmp::Reverse(p.class));
     pool
 }
 
-/// The best profile of each family, in pool order.
-fn one_per_family<'a>(pool: &[&'a Profile]) -> Vec<&'a Profile> {
+/// The best profile of each vendor, in pool order.
+fn one_per_vendor<'a>(pool: &[&'a Profile]) -> Vec<&'a Profile> {
     let mut out: Vec<&Profile> = vec![];
     for p in pool {
-        if !out.iter().any(|o| family(o) == family(p)) {
+        if !out.iter().any(|o| vendor(o) == vendor(p)) {
             out.push(p);
         }
     }
     out
 }
 
-/// Up to `n` critics: one per family first, then (to reach `n`) the next best profiles of those
-/// same non-writer families that run a different model than every critic already chosen.
+/// Up to `n` critics: one per vendor first, then (to reach `n`) the next best profiles of those
+/// same non-writer vendors that run a different model than every critic already chosen.
 fn fill<'a>(mut out: Vec<&'a Profile>, extra_pool: &[&'a Profile], n: usize) -> Vec<&'a Profile> {
     out.truncate(n);
     for p in extra_pool {
@@ -76,7 +147,7 @@ fn avoid_low<'a>(pool: Vec<&'a Profile>, q: QuotaLeft, avoid_below: f64) -> Vec<
 
 #[allow(clippy::too_many_arguments)]
 /// `pick_critics`, skipping a critic whose quota is under `avoid_below` when another exists. Up
-/// to three at tier max: a family each, then another model of a family that is not the writer's.
+/// to three at tier max: a vendor each, then another model of a vendor that is not the writer's.
 pub fn pick_critics_with_quota<'a>(
     profiles: &'a [Profile],
     writer: Option<&Profile>,
@@ -88,12 +159,25 @@ pub fn pick_critics_with_quota<'a>(
     capable: impl Fn(&Profile) -> bool,
 ) -> Vec<&'a Profile> {
     let pool = critic_pool(profiles, writer, health, now, capable);
-    let reps = avoid_low(one_per_family(&pool), quota_left, avoid_below);
+    // a vendor served by two CLIs is represented by the one that still has quota
+    let funded = |p: &Profile| left(quota_left, p) >= avoid_below;
+    let reps = one_per_vendor(&pool)
+        .into_iter()
+        .map(|best| {
+            let elsewhere = || pool.iter().copied().find(|p| vendor(p) == vendor(best) && cli(p) != cli(best) && funded(p));
+            if funded(best) {
+                best
+            } else {
+                elsewhere().unwrap_or(best)
+            }
+        })
+        .collect();
+    let reps = avoid_low(reps, quota_left, avoid_below);
     let rest = avoid_low(pool, quota_left, avoid_below);
     fill(reps, &rest, n)
 }
 
-/// The judge of a cascade: another family than `main`, class at least balanced, allowed to
+/// The judge of a cascade: another vendor than `main`, class at least balanced, allowed to
 /// judge, healthy, and able to run read-only. The most quota first, then the cheaper class.
 #[allow(clippy::too_many_arguments)]
 pub fn pick_judge<'a>(
@@ -109,7 +193,7 @@ pub fn pick_judge<'a>(
         .into_iter()
         .filter(|p| p.enabled && p.class >= super::Class::Balanced)
         .filter(|p| p.roles.is_empty() || p.roles.contains(&Role::Judge))
-        .filter(|p| family(main) != family(p))
+        .filter(|p| independent(main, p))
         .filter(|p| capable(p))
         .collect();
     let mut pool = avoid_low(pool, quota_left, avoid_below);
@@ -135,8 +219,8 @@ pub fn pick_escalate<'a>(
         .collect();
     let mut pool = avoid_low(pool, quota_left, avoid_below);
     pool.sort_by(|a, b| {
-        (family(a) != family(main))
-            .cmp(&(family(b) != family(main)))
+        (cli(a) != cli(main))
+            .cmp(&(cli(b) != cli(main)))
             .then(b.class.cmp(&a.class))
             .then(left(quota_left, b).total_cmp(&left(quota_left, a)))
     });
@@ -159,7 +243,7 @@ mod tests {
         capable: impl Fn(&Profile) -> bool,
     ) -> Vec<&'a Profile> {
         let pool = critic_pool(profiles, writer, health, now, capable);
-        fill(one_per_family(&pool), &pool, n)
+        fill(one_per_vendor(&pool), &pool, n)
     }
 
     fn p(id: &str, agent: AgentKind, class: Class) -> Profile {
@@ -247,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn acp_agents_are_their_own_family() {
+    fn acp_agents_are_their_own_vendor() {
         let mut a = p("a1", AgentKind::Acp, Class::Balanced);
         a.acp = Some("gemini".into());
         let mut b = p("b1", AgentKind::Acp, Class::Frontier);
@@ -265,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn the_judge_is_another_family_balanced_or_better_with_the_most_quota() {
+    fn the_judge_is_another_vendor_balanced_or_better_with_the_most_quota() {
         let s = set();
         let main = s[0].clone(); // c-fast
         let none = [];
@@ -278,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn the_judge_skips_low_quota_while_another_exists_and_never_the_mains_family() {
+    fn the_judge_skips_low_quota_while_another_exists_and_never_the_mains_vendor() {
         let s = set();
         let main = s[1].clone();
         let lefts = [("x-mid", 0.05), ("x-top", 0.05), ("g-mid", 0.4)];
@@ -286,7 +370,7 @@ mod tests {
         // all low: still someone
         let lefts = [("x-mid", 0.05), ("x-top", 0.04), ("g-mid", 0.03)];
         assert_eq!(pick_judge(&main, &s, &Health::default(), &q(&lefts), 0.2, 0, |_| true).unwrap().id, "x-mid");
-        // only the main's family left: none
+        // only the main's vendor left: none
         let only = vec![s[0].clone(), s[1].clone()];
         assert!(pick_judge(&main, &only, &Health::default(), &q(&[]), 0.2, 0, |_| true).is_none());
     }
@@ -359,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn a_third_critic_is_another_model_of_a_family_that_is_not_the_writers() {
+    fn a_third_critic_is_another_model_of_a_vendor_that_is_not_the_writers() {
         let s = vec![
             pm("c-top", AgentKind::Claude, Class::Frontier, "opus"),
             pm("c-mid", AgentKind::Claude, Class::Balanced, "sonnet"),
@@ -371,7 +455,7 @@ mod tests {
         let w = s[0].clone();
         let h = Health::default();
         assert_eq!(ids(&pick_critics(&s, Some(&w), &h, 0, 2, |_| true)), ["x-top", "g-mid"]);
-        // never the writer's own family (c-mid), never the same model twice (x-dup)
+        // never the writer's own vendor (c-mid), never the same model twice (x-dup)
         assert_eq!(ids(&pick_critics(&s, Some(&w), &h, 0, 3, |_| true)), ["x-top", "g-mid", "x-mid"]);
         assert_eq!(ids(&pick_critics(&s, Some(&w), &h, 0, 9, |_| true)), ["x-top", "g-mid", "x-mid"]);
     }
@@ -402,5 +486,77 @@ mod tests {
         // a low quota drops the extra while others are above
         let lefts = [("x-mid", 0.05)];
         assert_eq!(ok(&lefts, &s, &Health::default()), ["x-top", "g-mid"]);
+    }
+
+    #[test]
+    fn the_vendor_comes_from_the_model_first_then_from_the_cli() {
+        use AgentKind::{Acp, Antigravity, Claude, Codex};
+        let of = |agent, model: &str| vendor(&pm("x", agent, Class::Fast, model));
+        for m in ["opus", "fable", "claude-sonnet-4-6", "claude-opus-4-6-thinking", "anthropic/claude-haiku-4-5"] {
+            assert_eq!(of(Antigravity, m), Vendor::Anthropic, "{m}");
+        }
+        for m in ["gpt-6.2-sol", "gpt-oss-120b-medium", "codex-mini", "o3-mini", "openai/o4"] {
+            assert_eq!(of(Antigravity, m), Vendor::OpenAI, "{m}");
+        }
+        assert_eq!(of(Antigravity, "gemini-3.8-flash-high"), Vendor::Google);
+        assert_eq!(of(Antigravity, "llama-4"), of(Antigravity, "llama3"));
+        assert_eq!(of(Antigravity, "llama-4"), Vendor::Other("llama".into()));
+        // a name nobody knows never makes claude or codex independent of itself
+        assert_eq!(of(Claude, "my-alias"), Vendor::Anthropic);
+        assert_eq!(of(Codex, "my-alias"), Vendor::OpenAI);
+        assert_eq!(vendor(&p("x", Antigravity, Class::Fast)), Vendor::Google);
+        let mut a = p("a", Acp, Class::Fast);
+        for (name, want) in [("claude-code", Vendor::Anthropic), ("agy", Vendor::Google), ("goose", Vendor::Other("goose".into()))] {
+            a.acp = Some(name.into());
+            assert_eq!(vendor(&a), want, "{name}");
+        }
+    }
+
+    /// Claude Code, codex, and what agy serves: Claude, GPT and Gemini.
+    fn mixed() -> Vec<Profile> {
+        vec![
+            pm("claude", AgentKind::Claude, Class::Frontier, "opus"),
+            pm("codex", AgentKind::Codex, Class::Balanced, "gpt-6"),
+            pm("agy-claude", AgentKind::Antigravity, Class::Frontier, "claude-opus-4-6-thinking"),
+            pm("agy-gpt", AgentKind::Antigravity, Class::Frontier, "gpt-oss-120b"),
+            pm("agy-gemini", AgentKind::Antigravity, Class::Balanced, "gemini-3.8-pro"),
+        ]
+    }
+
+    #[test]
+    fn claude_served_by_agy_never_judges_or_criticises_claude_code() {
+        let s = vec![mixed()[0].clone(), mixed()[2].clone()];
+        let h = Health::default();
+        assert!(pick_judge(&s[0], &s, &h, &q(&[]), 0.2, 0, |_| true).is_none());
+        assert!(pick_critics(&s, Some(&s[0]), &h, 0, 2, |_| true).is_empty());
+    }
+
+    #[test]
+    fn gemini_served_by_agy_may_review_claude_code() {
+        let s = vec![mixed()[0].clone(), mixed()[2].clone(), mixed()[4].clone()];
+        let h = Health::default();
+        assert_eq!(pick_judge(&s[0], &s, &h, &q(&[]), 0.2, 0, |_| true).unwrap().id, "agy-gemini");
+        assert_eq!(ids(&pick_critics(&s, Some(&s[0]), &h, 0, 2, |_| true)), ["agy-gemini"]);
+    }
+
+    #[test]
+    fn gpt_served_by_agy_never_reviews_codex() {
+        let s = mixed();
+        let h = Health::default();
+        assert_eq!(ids(&pick_critics(&s, Some(&s[1]), &h, 0, 9, |p| p.id != "agy-claude")), ["claude", "agy-gemini"]);
+        let only = vec![s[1].clone(), s[3].clone()];
+        assert!(pick_judge(&only[0], &only, &h, &q(&[]), 0.2, 0, |_| true).is_none());
+        assert!(pick_critics(&only, Some(&only[0]), &h, 0, 2, |_| true).is_empty());
+    }
+
+    #[test]
+    fn two_critics_are_of_two_vendors() {
+        let s = mixed();
+        // codex and agy-gpt are one vendor, claude and agy-claude too
+        let c = pick_critics(&s, Some(&s[4]), &Health::default(), 0, 2, |_| true);
+        assert_eq!(ids(&c), ["claude", "agy-gpt"]);
+        // the vendor is represented by the CLI that still has quota
+        let c = pick_critics_with_quota(&s, Some(&s[4]), &Health::default(), 0, 2, &q(&[("claude", 0.05)]), 0.2, |_| true);
+        assert_eq!(ids(&c), ["agy-claude", "agy-gpt"]);
     }
 }

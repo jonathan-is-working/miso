@@ -58,6 +58,7 @@ pub fn hhmm(ts: u64) -> String {
 }
 
 pub const RATE_LIMIT_DEFAULT_SECS: u64 = 15 * 60;
+pub const AUTH_COOLDOWN_SECS: u64 = 15 * 60;
 pub const CRASH_WINDOW_SECS: u64 = 10 * 60;
 pub const CRASH_LIMIT: usize = 3;
 pub const CRASH_COOLDOWN_SECS: u64 = 5 * 60;
@@ -85,6 +86,11 @@ impl Health {
         let path = dir.join("health.json");
         let mut h = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Health>(&t).ok()).unwrap_or_default();
         h.path = Some(path);
+        // earlier versions held an agent out until `miso doctor` cleared it
+        let latest = crate::sessions::now() + AUTH_COOLDOWN_SECS;
+        for c in h.cooldowns.iter_mut().filter(|c| c.reason == FailKind::Auth && c.until == u64::MAX) {
+            c.until = latest;
+        }
         h
     }
 
@@ -109,7 +115,8 @@ impl Health {
     pub fn record_failure(&mut self, agent: AgentKind, kind: FailKind, reset_at: Option<u64>, detail: &str, now: u64) {
         let until = match kind {
             FailKind::RateLimit => Some(reset_at.filter(|r| *r > now).unwrap_or(now + RATE_LIMIT_DEFAULT_SECS)),
-            FailKind::Auth => Some(u64::MAX),
+            // tried again now and then: the user may have logged in meanwhile
+            FailKind::Auth => Some(now + AUTH_COOLDOWN_SECS),
             FailKind::Timeout => Some(now + TIMEOUT_COOLDOWN_SECS),
             FailKind::Crash => {
                 let log = match self.crashes.iter().position(|c| c.agent == Some(agent)) {
@@ -211,12 +218,12 @@ mod tests {
     }
 
     #[test]
-    fn auth_lasts_until_cleared_by_success() {
+    fn auth_lasts_a_quarter_of_an_hour_or_until_a_success() {
         let mut h = Health::default();
         h.record_failure(Codex, FailKind::Auth, None, "401", NOW);
-        assert!(h.cooling(Codex, NOW + 10_000_000).is_some());
+        assert!(h.cooling(Codex, NOW + AUTH_COOLDOWN_SECS - 1).is_some());
+        assert!(h.cooling(Codex, NOW + AUTH_COOLDOWN_SECS).is_none());
         assert!(h.cooling(Claude, NOW).is_none());
-        assert_eq!(h.cooling(Codex, NOW).unwrap().describe(), "until cleared (not authenticated)");
         h.record_success(Codex, NOW + 1);
         assert!(h.cooling(Codex, NOW + 2).is_none());
     }
