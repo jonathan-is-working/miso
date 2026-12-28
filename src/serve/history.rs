@@ -136,14 +136,20 @@ pub fn user_text(turn: &Value) -> Option<String> {
 
 /// Whether a folder is a scratch one (the system temporary folder, `/tmp`, `/var/tmp`).
 pub fn is_temp(cwd: &str) -> bool {
-    let p = Path::new(cwd);
-    p.starts_with(std::env::temp_dir()) || p.starts_with("/tmp") || p.starts_with("/var/tmp")
+    let p = real(Path::new(cwd));
+    [std::env::temp_dir().as_path(), Path::new("/tmp"), Path::new("/var/tmp")].iter().any(|t| p.starts_with(t) || p.starts_with(real(t)))
+}
+
+/// A folder with its symbolic links resolved, or as it is when it no longer exists.
+fn real(p: &Path) -> std::path::PathBuf {
+    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// The folder a thread belongs to: its own, or for one in a Miso worktree (under `worktrees`)
 /// the folder of the user's checkout it stands for.
 pub fn folder_of(worktrees: &Path, cwd: &str) -> String {
-    crate::worktree::origin(worktrees, Path::new(cwd)).map_or_else(|| cwd.to_string(), |p| p.display().to_string())
+    let folder = crate::worktree::origin(worktrees, Path::new(cwd)).unwrap_or_else(|| cwd.into());
+    real(&folder).display().to_string()
 }
 
 /// Drops the threads of scratch folders, unless the server itself runs in one.
