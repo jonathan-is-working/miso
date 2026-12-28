@@ -27,7 +27,7 @@ avoid_below_pct = 20
 # profile = "codex-high"
 
 # Routing mode.
-#  "fusion" (default): routes by the class each task needs (see `class` on the profiles): the
+#  "miso" (default; "fusion" in older files): routes by the class each task needs (see `class` on the profiles): the
 #     cheapest sufficient class, quota as a soft constraint, the agent holding the conversation
 #     kept when it is capable. The tier says how much review a turn gets:
 #       standard (default) : one pass, no review
@@ -55,7 +55,7 @@ avoid_below_pct = 20
 # tools = ["codex", "agy"]      # any of "claude", "codex", "agy"
 
 [routing]
-mode = "fusion"            # "fusion" | "eco"
+mode = "miso"              # "miso" | "eco"
 tier = "standard"          # standard | high | max (ignored in eco)
 review_min_lines = 20      # written lines from which a review is considered
 review_rounds = 1          # review rounds at most per turn
@@ -67,7 +67,7 @@ parallel_critics = true    # run the critics at the same time (they are read-onl
 # tier comes from this file.
 headless_review = false
 # Adaptive gating from the local history (last 30 days, at least 10 samples): skip a review a
-# judge nearly always accepts, rank down a profile that often fails. Fusion only; see `miso stats`.
+# judge nearly always accepts, rank down a profile that often fails. Miso mode only; see `miso stats`.
 learn = true
 # "augment": every model the native CLIs offer is a routing candidate next to your [[profile]]
 # entries; "off": only your own profiles are (cost control, e.g. a single cheap profile).
@@ -78,7 +78,7 @@ catalog = "augment"
 # selector call is made. It switches when the agent is under switch_min_quota_pct % of quota or
 # failed, or when the task needs a class it cannot reach (a long conversation, switch_cost_tokens
 # or more, only switches at high risk or a wide scope while the agent can delegate). A model
-# picked by hand always wins. "off": the previous routing. Fusion tiers only (eco never uses it);
+# picked by hand always wins. "off": the previous routing. Miso tiers only (eco never uses it);
 # the rules are the [[continuity_rule]] entries of the decision table.
 continuity = "on"
 switch_min_quota_pct = 15
@@ -159,7 +159,7 @@ timeout_secs = 20
 
 # Candidate profiles = (agent, model, effort).
 #  strengths / notes : capabilities DECLARED by you (passed to the selector, not measured)
-#  class             : fast | balanced | frontier. Fusion routing picks the cheapest class that fits the
+#  class             : fast | balanced | frontier. Miso picks the cheapest class that fits the
 #                      task (absent: derived from cost_tier, else balanced, `miso doctor` warns)
 #  roles             : optional list of roles the profile may take (main, judge, escalate, critic,
 #                      revise); absent = all. Example: roles = ["main", "critic"] keeps a

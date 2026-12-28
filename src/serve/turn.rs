@@ -239,7 +239,7 @@ pub fn issue_lines(p: &PassJson) -> String {
         .join("\n")
 }
 
-/// One line for a reviewed turn, like the chat's: `◆ fusion·high · cascade · a → judge b ✓ accept`.
+/// One line for a reviewed turn, like the chat's: `◆ miso·high · cascade · a → judge b ✓ accept`.
 pub fn fusion_summary(tier: Tier, pattern: Pattern, main: &str, passes: &[PassJson], put_back: bool, partial: bool) -> String {
     let back = match (put_back, partial) {
         (true, true) => "draft partly put back",
@@ -257,7 +257,7 @@ pub fn fusion_summary(tier: Tier, pattern: Pattern, main: &str, passes: &[PassJs
             _ => "no verdict".into(),
         }
     };
-    let mut out = format!("◆ fusion·{tier} · {pattern} · {main}");
+    let mut out = format!("◆ miso·{tier} · {pattern} · {main}");
     let critics: Vec<String> = passes.iter().filter(|p| p.role == "critic").map(|p| format!("{} {}", p.profile, short(p))).collect();
     let mut critics_done = false;
     for p in passes {
@@ -1137,7 +1137,7 @@ mod tests {
         let esc = pass("escalate", "claude-opus", "finished", None, vec![]);
         assert_eq!(
             fusion_summary(Tier::High, Pattern::Cascade, "codex-mini", &[reject, esc], true, false),
-            "◆ fusion·high · cascade · codex-mini → judge claude-sonnet reject (1 issue) → draft put back → escalated to claude-opus"
+            "◆ miso·high · cascade · codex-mini → judge claude-sonnet reject (1 issue) → draft put back → escalated to claude-opus"
         );
         let rej = pass("judge", "j", "finished", Some("reject"), vec![issue(Severity::High, "a", "m")]);
         assert!(
@@ -1145,13 +1145,13 @@ mod tests {
         );
         assert!(fusion_summary(Tier::High, Pattern::Cascade, "m", &[rej], false, true).contains("→ draft not put back"));
         let acc = pass("judge", "j", "finished", Some("accept"), vec![]);
-        assert_eq!(fusion_summary(Tier::Max, Pattern::Cascade, "m", &[acc], false, false), "◆ fusion·max · cascade · m → judge j ✓ accept");
+        assert_eq!(fusion_summary(Tier::Max, Pattern::Cascade, "m", &[acc], false, false), "◆ miso·max · cascade · m → judge j ✓ accept");
         let c1 = pass("critic", "a", "finished", Some("accept"), vec![]);
         let c2 = pass("critic", "b", "finished", Some("revise"), vec![issue(Severity::Low, "f", "m")]);
         let rev = pass("revise", "m", "finished", None, vec![]);
         assert_eq!(
             fusion_summary(Tier::Max, Pattern::Critique, "m", &[c1, c2, rev], false, false),
-            "◆ fusion·max · critique · m → critics a ✓ accept, b revise (1 issue) → revised by m"
+            "◆ miso·max · critique · m → critics a ✓ accept, b revise (1 issue) → revised by m"
         );
     }
 }

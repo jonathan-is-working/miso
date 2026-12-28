@@ -656,7 +656,7 @@ pub fn record_pass(c: &RecordCtx, spec: &PassSpec, res: &PassResult, pass: &Pass
     let _ = Store::update(&sessions::default_dir(), |store| {
         let rec = DecisionRecord {
             source: Source::Manual,
-            reason: format!("fusion {}", word(spec.role)),
+            reason: format!("miso {}", word(spec.role)),
             selector_usage: None,
             selector_called: false,
         };

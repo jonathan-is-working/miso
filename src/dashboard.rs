@@ -2010,7 +2010,7 @@ fn draw_routing(f: &mut Frame, app: &mut App, s: &Summary, body: Rect) {
     let need = lines.len() as u16 + 2;
     let left = if left.height >= need + want {
         let [top, bottom] = Layout::vertical([Constraint::Length(need), Constraint::Min(want)]).areas(left);
-        f.render_widget(Paragraph::new(fusion).block(panel(format!("fusion · {FUSION_DAYS} d"), false)), bottom);
+        f.render_widget(Paragraph::new(fusion).block(panel(format!("miso · {FUSION_DAYS} d"), false)), bottom);
         top
     } else {
         left

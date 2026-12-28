@@ -386,7 +386,7 @@ impl Default for NativeRouterConfig {
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RoutingConfig {
-    /// "fusion" | "eco"
+    /// "miso" ("fusion" in older files) | "eco"
     pub mode: String,
     /// "standard" | "high" | "max" (ignored in eco)
     pub tier: String,
@@ -429,7 +429,7 @@ pub struct RoutingConfig {
 impl Default for RoutingConfig {
     fn default() -> Self {
         RoutingConfig {
-            mode: "fusion".into(),
+            mode: "miso".into(),
             tier: "standard".into(),
             review_min_lines: 20,
             review_rounds: 1,
@@ -484,8 +484,8 @@ impl RoutingConfig {
     }
 
     fn validate(&self) -> Result<(), String> {
-        if !matches!(self.mode.as_str(), "fusion" | "eco") {
-            return Err(format!("[routing] mode \"{}\": expected fusion | eco", self.mode));
+        if !matches!(self.mode.as_str(), "miso" | "fusion" | "eco") {
+            return Err(format!("[routing] mode \"{}\": expected miso | eco", self.mode));
         }
         if !matches!(self.catalog.as_str(), "augment" | "off") {
             return Err(format!("[routing] catalog \"{}\": expected augment | off", self.catalog));
@@ -1155,7 +1155,7 @@ enabled = false
     fn routing_defaults_and_validation() {
         let c = Config::parse(SAMPLE).unwrap();
         assert_eq!(c.routing, RoutingConfig::default());
-        assert_eq!((c.routing.mode.as_str(), c.routing.tier.as_str()), ("fusion", "standard"));
+        assert_eq!((c.routing.mode.as_str(), c.routing.tier.as_str()), ("miso", "standard"));
         let eco = format!("{SAMPLE}\n[routing]\nmode = \"eco\"\nmax_passes = 3\ncritics = 1\n");
         let c = Config::parse(&eco).unwrap();
         assert_eq!((c.routing.mode.as_str(), c.routing.max_passes, c.routing.critics), ("eco", 3, 1));
