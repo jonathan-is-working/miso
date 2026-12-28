@@ -147,11 +147,7 @@ pub fn parse_claude_reset(text: &str, now: u64) -> Option<u64> {
         },
     };
     let time = time.to_ascii_lowercase();
-    let (clock, pm) = if let Some(c) = time.strip_suffix("pm") {
-        (c.trim(), true)
-    } else {
-        (time.strip_suffix("am")?.trim(), false)
-    };
+    let (clock, pm) = if let Some(c) = time.strip_suffix("pm") { (c.trim(), true) } else { (time.strip_suffix("am")?.trim(), false) };
     let (h, m) = match clock.split_once(':') {
         Some((h, m)) => (h.parse::<i32>().ok()?, m.parse::<i32>().ok()?),
         None => (clock.parse::<i32>().ok()?, 0),
