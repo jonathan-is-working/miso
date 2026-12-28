@@ -9,6 +9,7 @@
 pub mod agents;
 mod approvals;
 pub mod codex_watch;
+mod dashboard;
 pub mod exec;
 mod follow;
 pub mod handoff;
@@ -434,11 +435,14 @@ fn handle_message(sh: &Arc<Shared>, tx: &Sender<Value>, steers: &Sender<(Value, 
         let (sh, tx) = (sh.clone(), tx.clone());
         let all = v["params"]["threadId"].as_str() == Some(usage::ALL_PROVIDERS);
         let refresh = v["params"]["threadId"].as_str() == Some(crate::refresh::MARKER);
+        let dashboard = v["params"]["threadId"].as_str() == Some(dashboard::MARKER);
         std::thread::spawn(move || {
             let result = if refresh {
                 refresh_models(&sh)
             } else if all {
-                all_providers(&sh)
+                usage::providers_result(provider_buckets(&sh))
+            } else if dashboard {
+                dashboard_result(&sh)
             } else {
                 usage::read_result(rate_limits(&sh))
             };
@@ -866,13 +870,20 @@ fn rate_limits(sh: &Shared) -> Value {
 }
 
 /// `/usage`: the quota of every provider, one bucket per provider and scope.
-fn all_providers(sh: &Shared) -> Value {
+fn provider_buckets(sh: &Shared) -> Vec<Value> {
     let kinds = [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity];
     let readings = crate::limits::gather_cached(&sh.cfg, &kinds);
     let names = ["claude", "codex", "antigravity"];
     let agents: Vec<(&str, Option<&crate::quotas::AgentQuota>)> =
         names.iter().map(|n| (*n, readings.iter().find(|q| q.agent == *n))).collect();
-    usage::providers_result(usage::provider_buckets(&agents, now_secs()))
+    usage::provider_buckets(&agents, now_secs())
+}
+
+/// `/dashboard`: the quotas of `/usage` and the recent activity of every project.
+fn dashboard_result(sh: &Shared) -> Value {
+    let store = crate::sessions::Store::open(&crate::sessions::default_dir());
+    let tasks = store.as_ref().map(|s| s.tasks()).unwrap_or_default();
+    dashboard::result(provider_buckets(sh), &dashboard::activity(tasks, now_secs()))
 }
 
 /// After a turn: the client's usage display follows the agent that just ran.
