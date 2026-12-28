@@ -1206,7 +1206,17 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
     let active = ActiveTurn::new(&sh);
     std::thread::spawn(move || {
         let _active = active;
-        let send = |v: Vec<Value>| v.into_iter().for_each(|n| drop(tx.send(n)));
+        // the end of the turn is told once the thread is stored and free for the next message
+        let ended = Mutex::new(vec![]);
+        let send = |v: Vec<Value>| {
+            for n in v {
+                if n["method"] == "turn/completed" {
+                    lock(&ended).push(n);
+                } else {
+                    drop(tx.send(n));
+                }
+            }
+        };
         send(tr.begin(client_id.as_deref(), &input));
         for why in &bad_images {
             send(vec![tr.say(&format!("✗ image not attached: {why}"), "commentary")].into_iter().flatten().collect());
@@ -1239,10 +1249,13 @@ fn start_turn(sh: &Arc<Shared>, tx: &Sender<Value>, p: &Value) -> Rpc {
                 t.answered = t.updated;
                 persist(&sh, &id, t);
             }
-            push_rate_limits(&sh, &tx, true);
         }
         if let Some(t) = lock(&sh.threads).get_mut(&id) {
             t.running = None;
+        }
+        lock(&ended).drain(..).for_each(|n| drop(tx.send(n)));
+        if !title_helper {
+            push_rate_limits(&sh, &tx, true);
         }
     });
     Ok(resp)

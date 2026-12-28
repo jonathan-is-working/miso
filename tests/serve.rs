@@ -2528,11 +2528,6 @@ fn the_size_of_a_conversation_is_its_last_context_not_the_sum_of_its_calls() {
     assert_eq!(ctx_tokens(&f, &thread), 150);
     // `codex exec` only tells the total of the turn: unknown rather than wrong
     turn_on(&mut ws, &thread, "cx", "go on");
-    // the thread is written just after the turn is reported as completed
-    let start = std::time::Instant::now();
-    while ctx_tokens(&f, &thread) != Value::Null && start.elapsed() < std::time::Duration::from_secs(5) {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
     assert_eq!(ctx_tokens(&f, &thread), Value::Null);
 }
 
