@@ -283,7 +283,7 @@ fn cached_pct<'a>(tasks: impl Iterator<Item = &'a &'a Task>) -> Option<f64> {
             input += i;
         }
     }
-    (input > 0).then(|| cached as f64 * 100.0 / input as f64)
+    (input > 0).then_some(cached as f64 * 100.0 / input as f64)
 }
 
 fn by_continuity(tasks: &[&Task]) -> ContinuityStats {

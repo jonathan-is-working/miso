@@ -179,7 +179,7 @@ pub fn claude_models_from(found: &ClaudeFound) -> Vec<ModelInfo> {
             continue;
         }
         let Some(base) = fixed.iter().find(|m| m.id == family) else { continue };
-        let name = format!("{}{}", &family[..1].to_uppercase(), &family[1..]);
+        let name = format!("{}{}", family[..1].to_uppercase(), &family[1..]);
         let mut m = base.clone();
         if let Some((maj, min)) = found.usable.get(family) {
             m.label = format!("{name} {maj}.{min}");

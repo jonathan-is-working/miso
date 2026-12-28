@@ -106,8 +106,8 @@ impl Table {
 
     pub fn rule(&self, col_off: usize, gutter: usize) -> Line<'static> {
         let mut s = "─".repeat(gutter + 1);
-        for c in col_off..self.widths.len() {
-            s += &"─".repeat(self.widths[c]);
+        for w in self.widths.iter().skip(col_off) {
+            s += &"─".repeat(*w);
             s += "─┼─";
         }
         Line::from(Span::styled(s, Style::new().fg(Color::DarkGray)))
