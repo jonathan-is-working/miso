@@ -495,8 +495,11 @@ pub fn resolve_thread(state: &Path, cwd: &Path, want: Option<&str>) -> Result<St
             _ => Err(format!("{w} fits several threads")),
         };
     }
-    let here = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.into());
-    let same = |c: &str| std::fs::canonicalize(c).unwrap_or_else(|_| c.into()) == here;
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.into());
+    let here = real(cwd);
+    let worktrees = crate::worktree::home(state.parent().unwrap_or(state));
+    // the conversations in a worktree of this folder count too
+    let same = |c: &str| real(Path::new(c)) == here || real(Path::new(&history::folder_of(&worktrees, c))) == here;
     stored
         .iter()
         .find(|t| same(&t.cwd) && !live::read_index(state, &t.id).is_empty())
@@ -1044,6 +1047,8 @@ mod tests {
             last_profile: None,
             ctx_tokens: None,
             seen: vec![],
+            contexts: vec![],
+            answered: 0,
             turns: vec![],
         };
         crate::serve::history::save(&d, &s).unwrap();
@@ -1054,6 +1059,14 @@ mod tests {
         assert_eq!(resolve_thread(&d, &proj, Some("aaa")).unwrap(), "aaa-111");
         assert!(resolve_thread(&d, &proj, Some("zzz")).is_err());
         assert!(resolve_thread(&d, &d, None).is_err(), "another folder");
+        // a conversation in a worktree of the folder, even one that is gone
+        let state = d.join("serve");
+        let repo = d.join("worktrees/proj-1");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(repo.join(".repo.json"), json!({"root": proj}).to_string()).unwrap();
+        s.cwd = repo.join("w1").display().to_string();
+        crate::serve::history::save(&state, &s).unwrap();
+        assert_eq!(resolve_thread(&state, &proj, None).unwrap(), "bbb-222");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

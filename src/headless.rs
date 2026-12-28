@@ -119,7 +119,12 @@ impl RunReport {
             (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
         });
         UsageReport {
-            total: Usage { input_tokens: sum(&|u| u.input_tokens), output_tokens: sum(&|u| u.output_tokens), cost_usd: cost },
+            total: Usage {
+                input_tokens: sum(&|u| u.input_tokens),
+                output_tokens: sum(&|u| u.output_tokens),
+                cost_usd: cost,
+                cached_input_tokens: sum(&|u| u.cached_input_tokens),
+            },
             passes: self
                 .passes
                 .iter()
@@ -374,7 +379,7 @@ pub fn drive(pattern: Pattern, team: &Team, main: &Profile, ctx: &Ctx, rn: &dyn 
                     Launch::Escalate { issues, rejected } => {
                         fix_launched = true;
                         let Some(p) = team.escalate.clone() else { break };
-                        let same = roles::family(&p) == roles::family(main);
+                        let same = roles::cli(&p) == roles::cli(main);
                         (
                             PassSpec {
                                 role: Role::Escalate,
@@ -755,7 +760,7 @@ mod tests {
             .collect();
         let text = format!("looked.\n```json\n{{\"verdict\":\"{verdict}\",\"issues\":[{}],\"summary\":\"s\"}}\n```", issues.join(","));
         let mut r = PassResult::new(Status::Finished, &text);
-        r.usage = Usage { input_tokens: Some(10), output_tokens: Some(5), cost_usd: Some(0.01) };
+        r.usage = Usage { input_tokens: Some(10), output_tokens: Some(5), cost_usd: Some(0.01), cached_input_tokens: None };
         r
     }
     fn done(text: &str) -> PassResult {
@@ -794,7 +799,7 @@ mod tests {
         let rn = Fake::default().say("codex-mid", reply("revise", "high", 2)).say("claude-top", done("fixed it"));
         let d = drive(Pattern::Cascade, &cascade_team(), &prof("claude-low"), &ctx(false), &rn);
         assert_eq!(rn.asked(), vec![(Role::Judge, "codex-mid".into()), (Role::Escalate, "claude-top".into())]);
-        // same family (claude) as the main: its session continues
+        // same CLI (claude) as the main: its session continues
         assert_eq!(rn.asked.lock().unwrap()[1].2.as_deref(), Some("sess-main"));
         assert_eq!(d.final_text.as_deref(), Some("fixed it"));
         assert!(!d.unresolved && !d.restored);
@@ -960,7 +965,7 @@ mod tests {
             status: "finished".into(),
             verdict: None,
             issues: vec![],
-            usage: Usage { input_tokens: Some(100), output_tokens: Some(20), cost_usd: Some(0.5) },
+            usage: Usage { input_tokens: Some(100), output_tokens: Some(20), cost_usd: Some(0.5), cached_input_tokens: None },
             duration_ms: 1200,
         };
         let mut passes = vec![main];

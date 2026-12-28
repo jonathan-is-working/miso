@@ -548,7 +548,8 @@ pub struct ChatConfig {
     /// What the agents may do without asking, since nobody can answer a native
     /// permission prompt in headless mode: "read" (agents' own defaults; prompts are
     /// denied), "edits" (file edits in the project), "auto" (the agents' automatic
-    /// approval modes). Never a bypass of the sandbox.
+    /// approval modes). Never a bypass of the sandbox. "ask" (`miso serve` only): claude
+    /// and codex put what needs permission to the user; agents that cannot run as "edits".
     #[serde(default = "d_permissions")]
     pub permissions: String,
     /// An agent that would run looser than `permissions` (it lacks that level and nothing
@@ -556,7 +557,7 @@ pub struct ChatConfig {
     #[serde(default)]
     pub strict_permissions: bool,
     /// Maximum size (characters) of the conversation excerpt handed to an agent that
-    /// did not see the latest turns (0: nothing is handed over).
+    /// did not see the latest turns (0: nothing is handed over; the default: as its context allows).
     #[serde(default = "d_context_chars")]
     pub context_chars: usize,
     /// Hidden folder (relative to the current directory) where agents are asked to write
@@ -589,8 +590,9 @@ pub struct ChatConfig {
     /// Ask which agent to use when a new conversation opens (`/agent` reopens the panel).
     #[serde(default = "d_true")]
     pub picker: bool,
-    /// Run each new conversation in its own git worktree (branch `miso/<id>`): "off", "ask"
-    /// (a yes/no at start) or "always". Only inside a git repository.
+    /// Run each new conversation of the served UI in its own git worktree (branch `miso/<name>`,
+    /// see `worktree`): "off" or "always". Only inside a git repository with a commit. "ask"
+    /// belonged to the former built-in chat and is treated as "off".
     #[serde(default = "d_worktree")]
     pub worktree: String,
     /// Desktop notification (OSC 777, `notify-send` as a fallback) when a turn longer than 20 s
@@ -632,7 +634,7 @@ fn d_permissions() -> String {
 }
 
 fn d_context_chars() -> usize {
-    24000
+    crate::serve::handoff::DEFAULT_CHARS
 }
 
 /// Default working folder. A project that already has the former `.sr` folder and no `.miso`
@@ -821,7 +823,13 @@ fn confine(mut project: toml::Table, global: &toml::Table) -> (toml::Table, Vec<
     let rank = |l: &str| LEVELS.iter().position(|x| *x == l);
     let own = level(global).unwrap_or_else(d_permissions);
     // an unknown word is left to the validation, which refuses it
-    let keep = level(&project).is_some_and(|l| rank(&l).is_none_or(|r| rank(&own).is_none_or(|o| r <= o)));
+    let keep = level(&project).is_some_and(|l| match (l.as_str(), own.as_str()) {
+        // `ask` allows commands the user says yes to, but edits nothing unasked: it replaces only
+        // the looser levels, and only `read` replaces it
+        ("ask", o) => matches!(o, "ask" | "auto" | "all"),
+        (p, "ask") => p == "read" || rank(p).is_none(),
+        (p, o) => rank(p).is_none_or(|r| rank(o).is_none_or(|o| r <= o)),
+    });
     if !keep {
         if let Some(l) = level(&project) {
             ignored.push(format!("chat.permissions = \"{l}\" (yours is \"{own}\")"));
@@ -961,8 +969,8 @@ impl Config {
         if !matches!(self.chat.worktree.as_str(), "off" | "ask" | "always") {
             return Err(format!("chat.worktree \"{}\": expected off | ask | always", self.chat.worktree));
         }
-        if !matches!(self.chat.permissions.as_str(), "read" | "edits" | "auto" | "all") {
-            return Err(format!("chat.permissions \"{}\": expected read | edits | auto | all", self.chat.permissions));
+        if !matches!(self.chat.permissions.as_str(), "read" | "edits" | "ask" | "auto" | "all") {
+            return Err(format!("chat.permissions \"{}\": expected read | edits | ask | auto | all", self.chat.permissions));
         }
         if let Some(s) = &self.selector {
             match s.provider.as_str() {
@@ -1444,6 +1452,15 @@ agent = "claude"
         for (p, n) in [(&loose, 1), (&written("silent", base), 0)] {
             let (c, ignored) = Config::load_project(p, Some(&strict)).unwrap();
             assert_eq!((c.chat.strict_permissions, ignored.len()), (true, n), "{ignored:?}");
+        }
+        // `ask` against the others: a project never gets more done without the user's yes
+        for (own, theirs, kept) in
+            [("edits", "ask", "edits"), ("auto", "ask", "ask"), ("ask", "edits", "ask"), ("ask", "all", "ask"), ("ask", "read", "read")]
+        {
+            let g = written(&format!("ask-g-{own}-{theirs}"), &format!("{base}[chat]\npermissions = \"{own}\"\n"));
+            let p = written(&format!("ask-p-{own}-{theirs}"), &format!("{base}[chat]\npermissions = \"{theirs}\"\n"));
+            let (c, _) = Config::load_project(&p, Some(&g)).unwrap();
+            assert_eq!(c.chat.permissions, kept, "{own} {theirs}");
         }
         assert!(Config::load_project(&written("bad", &format!("{base}[chat]\npermissions = \"yolo\"\n")), Some(&global)).is_err());
     }

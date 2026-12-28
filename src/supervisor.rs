@@ -284,6 +284,9 @@ pub fn execute(
                         | Event::SubagentEnd { .. }
                         | Event::UserText { .. }
                         | Event::Steered { .. }
+                        | Event::Approval(_)
+                        | Event::ApprovalCancelled { .. }
+                        | Event::ApprovalResolved { .. }
                         | Event::Tick => {}
                         Event::Denials(n) => {
                             newline(&mut at_line_start);
@@ -296,6 +299,7 @@ pub fn execute(
                             say!(show, "{}", st.yellow(&format!("  ✗ {b}")));
                             out.blockers.push(b);
                         }
+                        Event::CachedInput(n) => out.usage.cached_input_tokens = Some(out.usage.cached_input_tokens.unwrap_or(0) + n),
                         Event::Usage { input_tokens, output_tokens, cost_usd } => {
                             let add = |a: Option<u64>, b: Option<u64>| match (a, b) {
                                 (None, None) => None,

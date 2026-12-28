@@ -27,6 +27,7 @@ mod snapshot;
 mod supervisor;
 mod theme;
 mod view;
+mod worktree;
 
 use clap::{Parser, Subcommand};
 use fusion::continuity::{self, Outcome, Record};
@@ -58,9 +59,10 @@ struct Cli {
     /// Removed with the former built-in chat (pick a model in the Codex UI with /model)
     #[arg(long, hide = true)]
     agent: Option<String>,
-    /// Removed with the former built-in chat
-    #[arg(long, hide = true)]
-    worktree: bool,
+    /// Work in a git worktree of this repository: `--worktree=NAME` creates or reopens that one,
+    /// `--worktree` gives each new conversation its own
+    #[arg(long, value_name = "NAME", num_args = 0..=1, require_equals = true, default_missing_value = "")]
+    worktree: Option<String>,
     /// Quota-saving routing for this invocation (same as --tier eco), whatever [routing] says
     #[arg(long, global = true, conflicts_with = "tier")]
     eco: bool,
@@ -94,7 +96,7 @@ fn apply_routing(cfg: &mut Config, eco: bool, tier: Option<&str>) -> Result<(), 
 enum Cmd {
     /// New task: pick a configuration, then run the agent
     #[command(
-        after_long_help = "Review at the fusion tiers: with `--tier high|max` on the command line (or `[routing] headless_review = true`), a run\nthat wrote files in a git repository is read by a judge or by critics, then escalated or revised, as in the chat.\nA configured `tier = \"high\"` alone routes accordingly but never reviews. If a rejected draft is put back, its snapshot\nand the `git restore` command that brings it back are printed on stderr.\n\nExit codes:\n  0    finished: accepted, nothing to review, or only remarks (nit, low, medium)\n  1    the main run failed\n  3    actionable issues (critical or high, or a reject) remain: no revision or escalation ran or finished\n  130  interrupted (Ctrl-C)"
+        after_long_help = "Review at the fusion tiers: with `--tier high|max` on the command line (or `[routing] headless_review = true`), a run\nthat wrote files in a git repository is read by a judge or by critics, then escalated or revised, as in the chat.\nA configured `tier = \"high\"` alone routes accordingly but never reviews. If a rejected draft is put back, its snapshot\nand the `git restore` command that brings it back are printed on stderr.\n\nExit codes:\n  0    finished: accepted, nothing to review, or only remarks (nit, low; medium beside an accept)\n  1    the main run failed\n  3    actionable issues (a reject, a revise of medium or more, or any critical or high) remain: no revision or escalation ran or finished\n  130  interrupted (Ctrl-C)"
     )]
     Run {
         /// Explicit profile (no selector call)
@@ -117,6 +119,9 @@ enum Cmd {
         /// Write the token and cost totals, and those of each pass, to this file as JSON
         #[arg(long, value_name = "PATH")]
         usage_output_file: Option<PathBuf>,
+        /// Run in a git worktree and leave it there (--worktree=NAME creates or reopens that one)
+        #[arg(long, value_name = "NAME", num_args = 0..=1, require_equals = true, default_missing_value = "")]
+        worktree: Option<String>,
         /// Request ("-" to read stdin)
         #[arg(required = true, num_args = 1.., trailing_var_arg = true)]
         prompt: Vec<String>,
@@ -169,9 +174,18 @@ enum Cmd {
     },
     /// The Codex TUI as Miso's front-end: serves in-process, then runs `codex --remote` (what bare `miso` does)
     Ui {
+        /// Work in a git worktree: --worktree=NAME creates or reopens it, --worktree gives each
+        /// new conversation its own
+        #[arg(long, value_name = "NAME", num_args = 0..=1, require_equals = true, default_missing_value = "")]
+        worktree: Option<String>,
         /// Extra arguments for codex
         #[arg(last = true)]
         extra: Vec<String>,
+    },
+    /// The git worktrees Miso made for this repository (`miso worktree` alone lists them)
+    Worktree {
+        #[command(subcommand)]
+        cmd: Option<WorktreeCmd>,
     },
     /// Embedded terminal: route the first request, then open the chosen native TUI (Ctrl-]: menu)
     Embed,
@@ -250,6 +264,125 @@ enum Cmd {
         #[arg(long, default_value_t = 1)]
         view: usize,
     },
+}
+
+#[derive(Subcommand)]
+enum WorktreeCmd {
+    /// Name, branch, base, state and folder of each
+    List,
+    /// Print the folder of one
+    Path { name: String },
+    /// What it changed since its base, uncommitted and new files included
+    Diff { name: String },
+    /// Merge its branch into the base branch, checked out and clean here (git merge --no-ff)
+    Merge {
+        name: String,
+        /// Commit its uncommitted files with this message first
+        #[arg(long, value_name = "MESSAGE")]
+        commit: Option<String>,
+    },
+    /// Remove it and its branch; refuses when work would be lost
+    Remove {
+        name: String,
+        /// Remove even with uncommitted files or unmerged commits
+        #[arg(long)]
+        force: bool,
+    },
+    /// Push its branch and open a pull request with `gh`; asks first
+    Pr {
+        name: String,
+        #[arg(long, requires = "body")]
+        title: Option<String>,
+        #[arg(long, requires = "title")]
+        body: Option<String>,
+        /// Title and body from the commits
+        #[arg(long, conflicts_with_all = ["title", "body"], required_unless_present = "title")]
+        fill: bool,
+        /// Do not ask
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+/// The folder of Miso's worktrees.
+fn worktrees_home() -> PathBuf {
+    worktree::home(&sessions::default_dir())
+}
+
+/// The UI, in the worktree `--worktree` asks for.
+fn run_ui(mut cfg: Config, cwd: &Path, flag: Option<&str>, extra: &[String]) -> Result<ExitCode, String> {
+    let home = worktrees_home();
+    match flag {
+        None => serve::ui::run(cfg, cwd.to_path_buf(), extra),
+        Some("") => {
+            worktree::check(&home, cwd)?;
+            cfg.chat.worktree = "always".into();
+            serve::ui::run(cfg, cwd.to_path_buf(), extra)
+        }
+        Some(name) => {
+            let w = worktree::open(&home, cwd, Some(name), None)?;
+            eprintln!("miso: {}", w.summary());
+            let code = serve::ui::run(cfg, w.cwd.clone(), extra);
+            eprintln!("miso: worktree {name} kept at {} · merge: miso worktree merge {name}", w.path.display());
+            code
+        }
+    }
+}
+
+fn worktree_command(cmd: WorktreeCmd, cwd: &Path, st: &Style) -> Result<ExitCode, String> {
+    use std::io::{BufRead, IsTerminal, Write};
+    let home = worktrees_home();
+    match cmd {
+        WorktreeCmd::List => {
+            let all = worktree::list(&home, cwd)?;
+            if all.is_empty() {
+                println!("No Miso worktree for this repository.");
+            }
+            for w in all {
+                let base = w.meta.base_branch.clone().unwrap_or_else(|| adapters::short(&w.meta.base_commit, 12));
+                let state = match w.state {
+                    None => "folder gone".to_string(),
+                    Some((0, 0)) => "clean".to_string(),
+                    Some((dirty, ahead)) => format!("{dirty} uncommitted, {ahead} commit(s)"),
+                };
+                println!("{}  {}  from {base}  {state}  {}", st.bold(&w.meta.name), w.meta.branch, st.dim(&w.path.display().to_string()));
+            }
+        }
+        WorktreeCmd::Path { name } => println!("{}", worktree::path(&home, cwd, &name)?.display()),
+        WorktreeCmd::Diff { name } => {
+            let out = worktree::diff(&home, cwd, &name, std::io::stdout().is_terminal())?;
+            // a closed pipe (`| head`) is not an error
+            let _ = std::io::stdout().write_all(&out);
+        }
+        WorktreeCmd::Merge { name, commit } => println!("{}", worktree::merge(&home, cwd, &name, commit.as_deref())?),
+        WorktreeCmd::Remove { name, force } => println!("{}", worktree::remove(&home, cwd, &name, force)?),
+        WorktreeCmd::Pr { name, title, body, fill, yes } => {
+            let pr = worktree::pr_plan(&home, cwd, &name)?;
+            let mut extra: Vec<&str> = vec![];
+            if fill {
+                extra.push("--fill");
+            }
+            if let (Some(t), Some(b)) = (&title, &body) {
+                extra.extend(["--title", t.as_str(), "--body", b.as_str()]);
+            }
+            println!("Will push {} to {}, then open a pull request into {}.", pr.branch, pr.remote, pr.base);
+            if !yes {
+                if !std::io::stdin().is_terminal() {
+                    return Err("`miso worktree pr` asks for confirmation: run it in a terminal or add --yes".into());
+                }
+                print!("Continue? [y/N] ");
+                let _ = std::io::stdout().flush();
+                let mut line = String::new();
+                let _ = std::io::stdin().lock().read_line(&mut line);
+                if !matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+                    println!("Nothing changed.");
+                    return Ok(ExitCode::SUCCESS);
+                }
+            }
+            worktree::pr_run(&pr, &extra)?;
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn main() -> ExitCode {
@@ -340,10 +473,8 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
 
     match cli.cmd {
         None => {
-            if cli.agent.is_some() || cli.worktree {
-                return Err(
-                    "--agent and --worktree went away with the former built-in chat: pick the model in the Codex UI (/model)".into()
-                );
+            if cli.agent.is_some() {
+                return Err("--agent went away with the former built-in chat: pick the model in the Codex UI (/model)".into());
             }
             let mut extra = Vec::new();
             match cli.resume.as_deref() {
@@ -354,8 +485,9 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             if !cli.prompt.is_empty() {
                 extra.push(cli.prompt.join(" "));
             }
-            serve::ui::run(load_cfg()?, cwd.clone(), &extra)
+            run_ui(load_cfg()?, &cwd, cli.worktree.as_deref(), &extra)
         }
+        Some(Cmd::Worktree { cmd }) => worktree_command(cmd.unwrap_or(WorktreeCmd::List), &cwd, &st),
         Some(Cmd::RefreshModels) => {
             let cfg = load_cfg()?;
             for b in refresh::run_real(&cfg) {
@@ -429,7 +561,7 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             serve::shutdown(&sh);
             Ok(ExitCode::SUCCESS)
         }
-        Some(Cmd::Ui { extra }) => serve::ui::run(load_cfg()?, cwd.clone(), &extra),
+        Some(Cmd::Ui { worktree, extra }) => run_ui(load_cfg()?, &cwd, worktree.as_deref(), &extra),
         Some(Cmd::Embed) => {
             use std::io::IsTerminal;
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
@@ -439,14 +571,32 @@ fn real_main(cli: Cli) -> Result<ExitCode, String> {
             interactive::run(interactive::Env { cfg, cwd: cwd.clone(), project })?;
             Ok(ExitCode::SUCCESS)
         }
-        Some(Cmd::Run { profile, agent, model, effort, verbose, output_format, usage_output_file, prompt }) => {
+        Some(Cmd::Run { profile, agent, model, effort, verbose, output_format, usage_output_file, worktree: flag, prompt }) => {
             let prompt = read_prompt(prompt)?;
             let cfg = load_cfg()?;
             let manual = ManualChoice { profile, agent, model, effort };
-            let outp = RunOut { explicit_tier: tier_arg.is_some(), json: output_format == "json", usage_file: usage_output_file };
-            run_task(&cfg, &cwd, &project, &st, &prompt, &manual, verbose, &outp, &open_store)
+            let mut outp =
+                RunOut { explicit_tier: tier_arg.is_some(), json: output_format == "json", usage_file: usage_output_file, worktree: None };
+            let Some(name) = flag else {
+                let _held = worktree::hold(&worktrees_home(), &cwd)?;
+                return run_task(&cfg, &cwd, &project, &st, &prompt, &manual, verbose, &outp, &open_store);
+            };
+            let w = worktree::open(&worktrees_home(), &cwd, Some(name.as_str()).filter(|n| !n.is_empty()), None)?;
+            eprintln!("{}", st.dim(&format!("  ◆ {}", w.summary())));
+            outp.worktree = Some(serde_json::json!({"name": w.name, "path": w.path, "branch": w.branch}));
+            let _held = worktree::hold(&worktrees_home(), &w.cwd)?;
+            // the task belongs to the worktree: `miso continue` must be run there
+            let project = w.path.display().to_string();
+            let code = run_task(&cfg, &w.cwd, &project, &st, &prompt, &manual, verbose, &outp, &open_store);
+            eprintln!("◆ worktree {}", w.name);
+            eprintln!("  path:     {}", w.path.display());
+            eprintln!("  branch:   {}", w.branch);
+            eprintln!("  merge:    miso worktree merge {} --commit \"<message>\"", w.name);
+            eprintln!("  continue: cd {} && miso continue \"<message>\"", w.cwd.display());
+            code
         }
         Some(Cmd::Continue { verbose, prompt }) => {
+            let _held = worktree::hold(&worktrees_home(), &cwd)?;
             let prompt = read_prompt(prompt)?;
             let store = open_store()?;
             let task = store.latest_for(&project).ok_or_else(|| format!("no task recorded for {project} — use `miso run`"))?.clone();
@@ -1023,7 +1173,7 @@ fn continuity_ctx(
         holder_capable: capable,
         overqualified: capable && last.is_some_and(|l| l.class > fx.required),
         better_elsewhere: candidates.iter().any(|p| p.agent != h && p.class >= fx.required),
-        large: input.holder_ctx.0.is_some_and(|t| t >= cfg.routing.switch_cost_tokens),
+        large: input.holder_ctx.0.is_some_and(|t| t >= cfg.routing.switch_cost_tokens) && !continuity::cache_expired(h, input.holder_idle),
         native_router: input.native_router.unwrap_or_else(|| continuity::native_router(h)),
         risk: fx.signals.risk,
         scope: fx.signals.scope,
@@ -1378,6 +1528,8 @@ struct RunOut {
     explicit_tier: bool,
     json: bool,
     usage_file: Option<PathBuf>,
+    /// The `worktree` object of the json result.
+    worktree: Option<serde_json::Value>,
 }
 
 fn pass_json(role: &str, profile: &registry::Profile, o: &supervisor::Outcome) -> headless::PassJson {
@@ -1522,7 +1674,13 @@ fn run_task(
         std::fs::write(path, body + "\n").map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
     if outp.json {
-        println!("{}", serde_json::to_string(&report).map_err(|e| e.to_string())?);
+        let mut line = serde_json::to_string(&report).map_err(|e| e.to_string())?;
+        if let Some(w) = &outp.worktree {
+            // spliced in at the end, so that the order of the other fields stays
+            line.pop();
+            line.push_str(&format!(",\"worktree\":{w}}}"));
+        }
+        println!("{line}");
     }
     Ok(ExitCode::from(code))
 }
