@@ -49,7 +49,7 @@ impl Adapter for Codex {
             c.args(["-c", &format!("model_reasoning_effort=\"{e}\"")]);
         }
         // what only the app-server takes never reaches `codex exec` (this is also its fallback)
-        c.args(l.profile.extra_args.iter().filter(|a| *a != super::codex_app::APP_FLAG));
+        c.args(l.profile.extra_args.iter().filter(|a| ![super::codex_app::APP_FLAG, super::codex_app::ASK_FLAG].contains(&a.as_str())));
         if let Some(id) = l.resume {
             c.arg(id);
         }
@@ -139,6 +139,9 @@ impl Adapter for Codex {
                     output_tokens: u["output_tokens"].as_u64(),
                     cost_usd: None,
                 });
+                if let Some(n) = u["cached_input_tokens"].as_u64() {
+                    ev.push(Event::CachedInput(n));
+                }
                 ev.push(Event::Result { ok: true, detail: None, final_text: None });
             }
             Some("turn.failed") => ev.push(Event::Result {
@@ -166,7 +169,13 @@ impl Adapter for Codex {
         if let Some(e) = &l.profile.effort {
             a.extend(["-c".into(), format!("model_reasoning_effort=\"{e}\"")]);
         }
-        a.extend(l.profile.extra_args.iter().filter(|a| *a != super::codex_app::APP_FLAG).cloned());
+        a.extend(
+            l.profile
+                .extra_args
+                .iter()
+                .filter(|a| ![super::codex_app::APP_FLAG, super::codex_app::ASK_FLAG].contains(&a.as_str()))
+                .cloned(),
+        );
         a.push("--".into());
         if let Some(id) = l.resume {
             a.push(id.to_string());

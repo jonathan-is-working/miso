@@ -13,6 +13,7 @@ pub mod image;
 mod replay;
 
 use crate::registry::{AgentKind, Config, Profile};
+use serde_json::Value;
 use std::process::Command;
 
 /// `SubagentEnd` id for a CLI that does not say which subagent came back: every running one ends.
@@ -61,6 +62,8 @@ pub enum Event {
         output_tokens: Option<u64>,
         cost_usd: Option<f64>,
     },
+    /// How much of the input of the last [`Event::Usage`] was read from the prompt cache.
+    CachedInput(u64),
     /// The agent's plan / to-do list, replaced as a whole at each update: (status, step), status
     /// being pending | in_progress | completed.
     Plan(Vec<(String, String)>),
@@ -105,12 +108,65 @@ pub enum Event {
         id: String,
         ok: bool,
     },
+    /// The agent waits for the user's permission (`chat.permissions = "ask"`).
+    Approval(Box<Approval>),
+    /// The agent no longer waits for its request `id`.
+    ApprovalCancelled {
+        id: Value,
+    },
+    /// The request to the client `request` is over (serve only): answered, or dropped.
+    ApprovalResolved {
+        request: String,
+        call: String,
+        allowed: bool,
+    },
     /// End of turn as reported by the agent. `ok=false` → technical failure.
     Result {
         ok: bool,
         detail: Option<String>,
         final_text: Option<String>,
     },
+}
+
+/// A permission an agent asks for while it works.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Approval {
+    /// The agent's own id of the request: its answer carries it back.
+    pub id: Value,
+    /// Id of the tool call it is about.
+    pub call: String,
+    pub ask: Asked,
+    /// Id of the request sent to the client (serve only, empty until then).
+    pub request: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Asked {
+    /// Claude: a tool and its input.
+    Tool { name: String, input: Value, note: Option<String> },
+    /// Codex: the parameters of its command approval request.
+    Command { params: Value },
+    /// Codex: the parameters of its file approval request, with the patch it is about.
+    Files { params: Value, changes: Vec<Value> },
+    /// Anything Miso cannot put to the user: refused.
+    Unsupported,
+}
+
+/// The user's answer. Whatever is not clearly a yes is [`Answer::Decline`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Accept,
+    AcceptForSession,
+    /// Refused: the agent goes on.
+    Decline,
+    /// Refused, and the turn stops.
+    Cancel,
+}
+
+impl Answer {
+    pub fn allows(self) -> bool {
+        matches!(self, Answer::Accept | Answer::AcceptForSession)
+    }
 }
 
 /// One quota window as reported in the CLI's own event stream.
@@ -227,7 +283,17 @@ pub fn for_profile(cfg: &Config, p: &Profile) -> Box<dyn Adapter> {
 
 /// How the profile's agent honours the permission level.
 pub fn profile_fit(cfg: &Config, p: &Profile, level: &str) -> Fit {
-    resolve_level(for_profile(cfg, p).capabilities().permission_levels, level)
+    agent_fit(p.agent, for_profile(cfg, p).capabilities().permission_levels, level)
+}
+
+/// `ask` is not a step of [`LEVELS`] (no other level may fall back to it): only claude and codex
+/// can put their requests to the user, the others run as `edits`.
+fn agent_fit(kind: AgentKind, native: &[&'static str], level: &str) -> Fit {
+    match level {
+        ASK if matches!(kind, AgentKind::Claude | AgentKind::Codex) => Fit::Native,
+        ASK => resolve_level(native, "edits").or_stricter("edits"),
+        _ => resolve_level(native, level),
+    }
 }
 
 /// The session mode of an ACP profile that enforces `level`: the level is resolved first (a
@@ -248,9 +314,15 @@ pub fn profile_permission_warning(cfg: &Config, p: &Profile, level: &str) -> Opt
             "{} has no '{level}' mode: it runs as '{to}' and may do more than asked (for instance run commands)",
             p.agent_name()
         )),
+        Fit::Stricter(to) if level == ASK => {
+            Some(format!("{} cannot ask for approval: it runs as '{to}' (edits files without asking, commands are denied)", p.agent_name()))
+        }
         _ => None,
     }
 }
+
+/// The permission level that puts the agents' requests to the user (`miso serve`).
+pub const ASK: &str = "ask";
 
 /// The permission level of review passes: stricter than `read` where `read` is only a promise
 /// (claude runs plan mode, codex its read-only sandbox, agy plan mode). Miso also checks the
@@ -280,6 +352,16 @@ pub enum Fit {
     Looser(&'static str),
 }
 
+impl Fit {
+    /// A level the agent has, asked in place of one it lacks, is still a stricter fit.
+    fn or_stricter(self, level: &'static str) -> Fit {
+        match self {
+            Fit::Native => Fit::Stricter(level),
+            other => other,
+        }
+    }
+}
+
 /// Resolve `level` against the natively supported `native` levels.
 pub fn resolve_level(native: &[&'static str], level: &str) -> Fit {
     let rank = |l: &str| LEVELS.iter().position(|x| *x == l);
@@ -305,7 +387,7 @@ pub fn resolve_level(native: &[&'static str], level: &str) -> Fit {
 }
 
 pub fn permission_fit(kind: AgentKind, level: &str) -> Fit {
-    resolve_level(for_agent(kind).capabilities().permission_levels, level)
+    agent_fit(kind, for_agent(kind).capabilities().permission_levels, level)
 }
 
 /// Visible warning when `kind` would run looser than `level`.
@@ -334,6 +416,16 @@ pub fn headless_permission_args(kind: AgentKind, level: &str) -> Vec<String> {
             AgentKind::Codex => &["-c", "sandbox_mode=\"read-only\""],
             AgentKind::Antigravity => &["--mode=plan"],
             AgentKind::Acp => &[],
+        };
+        return v.iter().map(|s| s.to_string()).collect();
+    }
+    if level == ASK && permission_fit(kind, level) == Fit::Native {
+        let v: &[&str] = match kind {
+            // every request comes on stdout and is answered on stdin (stream-json)
+            AgentKind::Claude => &["--permission-mode", "default", "--permission-prompt-tool", "stdio"],
+            // `never` is for `codex exec`, which cannot ask: the app-server turns it to `on-request`
+            AgentKind::Codex => &["-c", "sandbox_mode=\"workspace-write\"", "-c", "approval_policy=\"never\""],
+            _ => &[],
         };
         return v.iter().map(|s| s.to_string()).collect();
     }
@@ -560,6 +652,17 @@ agent = "acp:bare"
         assert_eq!(resolve_level(&["auto", "all"], "edits"), Looser("auto"));
         assert_eq!(resolve_level(&["read", "all"], "auto"), Stricter("read"));
         assert_eq!(resolve_level(&["all"], "read"), Looser("all"));
+    }
+
+    #[test]
+    fn ask_is_native_for_claude_and_codex_and_edits_for_the_others() {
+        assert_eq!(permission_fit(AgentKind::Claude, ASK), Fit::Native);
+        assert_eq!(permission_fit(AgentKind::Codex, ASK), Fit::Native);
+        assert_eq!(permission_fit(AgentKind::Antigravity, ASK), Fit::Stricter("edits"));
+        assert_eq!(headless_permission_args(AgentKind::Antigravity, ASK), ["--mode=accept-edits"]);
+        for k in ALL_KINDS {
+            assert!(!headless_permission_args(k, ASK).iter().any(|a| a.contains("dangerously") || a.contains("danger-full")));
+        }
     }
 
     #[test]

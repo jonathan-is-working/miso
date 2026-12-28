@@ -11,7 +11,7 @@
 //! A driver thread speaks the protocol and forwards what the translation needs as lines: the
 //! server's notifications as they are, and lines `{"sr": …}` of its own. [`parse`] reads both.
 
-use super::{short, Event, Launch};
+use super::{short, Approval, Asked, Event, Launch};
 use crate::registry::AgentKind;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -26,6 +26,12 @@ use std::time::Duration;
 /// In the extra arguments of a launch: this turn goes through `codex app-server` (added to served
 /// turns only; `codex exec` never sees it, so the fallback's argv is the usual one).
 pub const APP_FLAG: &str = "--miso-app-server";
+/// `chat.permissions = "ask"`: the server asks (`on-request`) and its requests go to the client.
+/// Like [`APP_FLAG`], `codex exec` never sees it: it keeps `approval_policy = "never"`.
+pub const ASK_FLAG: &str = "--miso-ask";
+
+/// Answers the server's request `id` with `result`.
+pub type AnswerFn = Arc<dyn Fn(&Value, Value) + Send + Sync>;
 
 /// How long the server has to start and answer `initialize` and `thread/start`.
 fn handshake() -> Duration {
@@ -61,7 +67,7 @@ fn only_config_args(extra: &[String]) -> bool {
     let mut it = extra.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            APP_FLAG => {}
+            APP_FLAG | ASK_FLAG => {}
             "-c" | "--config" => {
                 if !it.next().is_some_and(|p| carried(p)) {
                     return false;
@@ -212,10 +218,14 @@ pub fn start(
     out: Box<dyn Fn(String) + Send>,
     interrupted: &std::sync::atomic::AtomicBool,
     registered: &dyn Fn(i32, bool),
-) -> Result<(Child, SteerFn), StartErr> {
+) -> Result<(Child, SteerFn, AnswerFn), StartErr> {
     // like `codex exec`: the effort first, so that a pair of the arguments overrides it
     let mut pairs: Vec<String> = p.effort.map(|e| format!("model_reasoning_effort=\"{e}\"")).into_iter().collect();
     pairs.extend(config_pairs(p.extra_args));
+    let ask = p.extra_args.iter().any(|a| a == ASK_FLAG);
+    if ask {
+        pairs.push("approval_policy=\"on-request\"".into());
+    }
     let mut cmd = Command::new(p.exe);
     cmd.arg("app-server");
     for c in &pairs {
@@ -233,8 +243,9 @@ pub fn start(
     });
     let stdout = child.stdout.take().ok_or_else(|| StartErr::Failed("no stdout".into()))?;
     let (ready_tx, ready_rx) = channel::<Result<(), String>>();
-    // the sandbox and approvals of the arguments; `codex exec` never asks, so neither does this
+    // the sandbox and approvals of the arguments
     let setup = Setup {
+        ask,
         sandbox: pair(&pairs, "sandbox_mode").map(String::from),
         approval: pair(&pairs, "approval_policy").map(String::from),
         prompt: p.prompt.to_string(),
@@ -259,8 +270,11 @@ pub fn start(
     };
     match outcome {
         Some(Ok(())) => {
-            let l = link.clone();
-            Ok((child, Arc::new(move |t: &str, id: &str, im: &[super::image::Image]| l.steer(t, id, im))))
+            let (l, a) = (link.clone(), link.clone());
+            let steer: SteerFn = Arc::new(move |t: &str, id: &str, im: &[super::image::Image]| l.steer(t, id, im));
+            let answer: AnswerFn =
+                Arc::new(move |id: &Value, result: Value| a.write(&json!({"jsonrpc": "2.0", "id": id, "result": result})));
+            Ok((child, steer, answer))
         }
         other => {
             let stopped = interrupted.load(Ordering::SeqCst);
@@ -279,6 +293,7 @@ pub fn start(
 }
 
 struct Setup {
+    ask: bool,
     sandbox: Option<String>,
     approval: Option<String>,
     prompt: String,
@@ -291,13 +306,15 @@ struct Setup {
 fn drive(link: Arc<Link>, stdout: std::process::ChildStdout, out: Box<dyn Fn(String) + Send>, ready: Sender<Result<(), String>>, s: Setup) {
     let mut ready = Some(ready);
     let mut finished = false;
+    // the patches announced (by item id), for the approval request that only names the item
+    let mut patches: HashMap<String, Value> = HashMap::new();
     // before the handshake is over an error is the caller's to handle (it falls back); later it is the turn's
     let fail = |msg: String, ready: &mut Option<Sender<Result<(), String>>>| match ready.take() {
         Some(r) => drop(r.send(Err(msg))),
         None => out(json!({"sr": "error", "message": msg}).to_string()),
     };
     link.write(&json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"clientInfo": {"name": "miso", "version": env!("CARGO_PKG_VERSION")}}}));
-    let (mut usage_base, mut usage_now) = (None::<(u64, u64)>, None::<(u64, u64)>);
+    let (mut usage_base, mut usage_now) = (None::<[u64; 3]>, None::<[u64; 3]>);
     let mut rd = BufReader::new(stdout);
     let mut buf = String::new();
     loop {
@@ -338,6 +355,10 @@ fn drive(link: Arc<Link>, stdout: std::process::ChildStdout, out: Box<dyn Fn(Str
                     let mut p = json!({});
                     if let Some(a) = &s.approval {
                         p["approvalPolicy"] = json!(a);
+                    }
+                    if s.ask {
+                        // the user's configuration may send approvals to an automatic reviewer
+                        p["approvalsReviewer"] = json!("user");
                     }
                     if let Some(sb) = &s.sandbox {
                         p["sandbox"] = json!(sb);
@@ -390,8 +411,14 @@ fn drive(link: Arc<Link>, stdout: std::process::ChildStdout, out: Box<dyn Fn(Str
             }
             continue;
         }
-        // a request of the server: nothing is approved by anyone (`codex exec` never asks either)
+        // a request of the server: unless the user is asked, nothing is approved by anyone
+        // (`codex exec` never asks either)
         if let Some(id) = m.get("id").cloned() {
+            if s.ask && matches!(method, "item/commandExecution/requestApproval" | "item/fileChange/requestApproval") {
+                let changes = m["params"]["itemId"].as_str().and_then(|i| patches.get(i)).cloned().unwrap_or_else(|| json!([]));
+                out(json!({"sr": "approval", "id": id, "method": method, "params": m["params"], "changes": changes}).to_string());
+                continue;
+            }
             let mut r = json!({"jsonrpc": "2.0", "id": id});
             if matches!(method, "item/commandExecution/requestApproval" | "item/fileChange/requestApproval") {
                 r["result"] = json!({"decision": "decline"});
@@ -407,6 +434,12 @@ fn drive(link: Arc<Link>, stdout: std::process::ChildStdout, out: Box<dyn Fn(Str
             (ids.0.clone(), ids.1.clone())
         };
         let p = &m["params"];
+        let patch = s.ask && p["item"]["type"] == "fileChange";
+        if patch && method == "item/started" {
+            if let Some(i) = p["item"]["id"].as_str() {
+                patches.insert(i.to_string(), p["item"]["changes"].clone());
+            }
+        }
         if p["threadId"].as_str().is_some_and(|t| !main.is_empty() && t != main) {
             continue;
         }
@@ -427,21 +460,25 @@ fn drive(link: Arc<Link>, stdout: std::process::ChildStdout, out: Box<dyn Fn(Str
                     continue;
                 }
                 let u = &m["params"]["tokenUsage"];
-                let pair = |x: &Value| (x["inputTokens"].as_u64().unwrap_or(0), x["outputTokens"].as_u64().unwrap_or(0));
-                let (total, last) = (pair(&u["total"]), pair(&u["last"]));
+                let counts = |x: &Value| ["inputTokens", "outputTokens", "cachedInputTokens"].map(|k| x[k].as_u64().unwrap_or(0));
+                let (total, last) = (counts(&u["total"]), counts(&u["last"]));
                 // the totals cover the whole thread: this turn starts where its first call began
-                usage_base.get_or_insert((total.0.saturating_sub(last.0), total.1.saturating_sub(last.1)));
+                usage_base.get_or_insert(std::array::from_fn(|i| total[i].saturating_sub(last[i])));
                 usage_now = Some(total);
                 // the last call alone is what the context holds
-                out(json!({"sr": "context", "used": last.0 + last.1, "window": u["modelContextWindow"]}).to_string());
+                out(json!({"sr": "context", "used": last[0] + last[1], "window": u["modelContextWindow"]}).to_string());
             }
+            // asked about before it is applied: a call and its result rather than a report
+            "item/started" | "item/completed" if patch => out(json!({"sr": "patch", "method": method, "item": p["item"]}).to_string()),
             "item/started" | "item/completed" | "error" | "warning" => out(buf.trim_end().to_string()),
+            "serverRequest/resolved" if s.ask => out(buf.trim_end().to_string()),
             "turn/completed" => {
                 if other_turn(&p["turn"]["id"]) {
                     continue;
                 }
                 if let (Some(b), Some(n)) = (usage_base, usage_now) {
-                    out(json!({"sr": "usage", "input": n.0.saturating_sub(b.0), "output": n.1.saturating_sub(b.1)}).to_string());
+                    let [input, output, cached] = std::array::from_fn(|i| n[i].saturating_sub(b[i]));
+                    out(json!({"sr": "usage", "input": input, "output": output, "cached": cached}).to_string());
                 }
                 out(buf.trim_end().to_string());
                 // the turn is over: closing stdin ends the server
@@ -459,12 +496,25 @@ pub fn parse(v: &Value) -> Vec<Event> {
         Some("session") => return vec![Event::Session(v["id"].as_str().unwrap_or("").into())],
         Some("model") => return vec![Event::Model(v["model"].as_str().unwrap_or("").into())],
         Some("usage") => {
-            return vec![Event::Usage { input_tokens: v["input"].as_u64(), output_tokens: v["output"].as_u64(), cost_usd: None }]
+            let mut ev = vec![Event::Usage { input_tokens: v["input"].as_u64(), output_tokens: v["output"].as_u64(), cost_usd: None }];
+            ev.extend(v["cached"].as_u64().map(Event::CachedInput));
+            return ev;
         }
         Some("context") => return vec![Event::Context { used: v["used"].as_u64().filter(|n| *n > 0), window: v["window"].as_u64() }],
         Some("error") => {
             return vec![Event::Result { ok: false, detail: Some(short(v["message"].as_str().unwrap_or("error"), 300)), final_text: None }]
         }
+        Some("approval") => {
+            let params = v["params"].clone();
+            let ask = if v["method"] == "item/fileChange/requestApproval" {
+                Asked::Files { params, changes: v["changes"].as_array().cloned().unwrap_or_default() }
+            } else {
+                Asked::Command { params }
+            };
+            let call = v["params"]["itemId"].as_str().unwrap_or("").to_string();
+            return vec![Event::Approval(Box::new(Approval { id: v["id"].clone(), call, ask, request: String::new() }))];
+        }
+        Some("patch") => return patch(v),
         _ => {}
     }
     let p = &v["params"];
@@ -524,6 +574,7 @@ pub fn parse(v: &Value) -> Vec<Event> {
             Some("subAgentActivity") => ev.extend(sub_agent_activity(it)),
             _ => {}
         },
+        "serverRequest/resolved" => ev.push(Event::ApprovalCancelled { id: p["requestId"].clone() }),
         "warning" => ev.push(Event::Warning(short(p["message"].as_str().unwrap_or("warning"), 200))),
         "error" => {
             if p["willRetry"] != true {
@@ -542,6 +593,20 @@ pub fn parse(v: &Value) -> Vec<Event> {
         _ => {}
     }
     ev
+}
+
+/// A patch of a turn that asks: announced as a tool call naming its files, ended by its result.
+fn patch(v: &Value) -> Vec<Event> {
+    let it = &v["item"];
+    let id = it["id"].as_str().unwrap_or("").to_string();
+    let changes = it["changes"].clone();
+    let paths: Vec<&str> = changes.as_array().into_iter().flatten().filter_map(|c| c["path"].as_str()).collect();
+    if v["method"] == "item/started" {
+        let title = short(&format!("apply_patch {}", paths.join(", ")), 140);
+        vec![Event::ToolCall { id, title, input: json!({"paths": paths, "changes": changes}) }]
+    } else {
+        vec![Event::ToolResult { id, ok: it["status"] == "completed", output: String::new() }]
+    }
 }
 
 /// How Codex 0.180 announces its subagents: one item when an agent starts, one when it ends.

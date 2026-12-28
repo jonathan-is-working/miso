@@ -2,8 +2,9 @@
 //! resume with `--resume <session_id>`. Permission mode is left to the user's
 //! Claude settings; denials are reported (system/permission_denied, result.permission_denials).
 
-use super::{short, Adapter, Capabilities, Event, Launch, LimitWindow};
+use super::{short, Adapter, Answer, Approval, Asked, Capabilities, Event, Launch, LimitWindow};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub struct Claude;
@@ -83,6 +84,25 @@ impl Adapter for Claude {
         let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
         let mut ev = vec![];
         match v["type"].as_str() {
+            // `--permission-prompt-tool stdio`: claude waits for a `control_response` on its stdin
+            Some("control_request") if v["request_id"].is_string() => {
+                let r = &v["request"];
+                let ask = match (r["subtype"].as_str(), r["tool_name"].as_str()) {
+                    (Some("can_use_tool"), Some(name)) if r["input"].is_object() => Asked::Tool {
+                        name: name.to_string(),
+                        input: r["input"].clone(),
+                        note: r["decision_reason"].as_str().map(String::from),
+                    },
+                    _ => Asked::Unsupported,
+                };
+                ev.push(Event::Approval(Box::new(Approval {
+                    id: v["request_id"].clone(),
+                    call: r["tool_use_id"].as_str().or(v["request_id"].as_str()).unwrap_or("").into(),
+                    ask,
+                    request: String::new(),
+                })));
+            }
+            Some("control_cancel_request") => ev.push(Event::ApprovalCancelled { id: v["request_id"].clone() }),
             Some("system") => match v["subtype"].as_str() {
                 Some("init") => {
                     if let Some(id) = v["session_id"].as_str() {
@@ -253,6 +273,9 @@ impl Adapter for Claude {
                         .map(|m| m.values().filter_map(|x| x["costUSD"].as_f64()).sum::<f64>())
                         .or_else(|| v["total_cost_usd"].as_f64()),
                 });
+                if let Some(n) = u["cache_read_input_tokens"].as_u64() {
+                    ev.push(Event::CachedInput(n));
+                }
                 // the window of the main model (the largest one reported)
                 let window = v["modelUsage"].as_object().and_then(|m| m.values().filter_map(|x| x["contextWindow"].as_u64()).max());
                 if window.is_some() {
@@ -266,11 +289,10 @@ impl Adapter for Claude {
                 ev.push(Event::Result {
                     ok,
                     detail: (!ok).then(|| {
-                        format!(
-                            "{} {}",
-                            v["subtype"].as_str().unwrap_or("error"),
-                            v["api_error_status"].as_str().or(v["result"].as_str()).map(|s| short(s, 200)).unwrap_or_default()
-                        )
+                        // some failures come with their reasons in a list instead of a text
+                        let list = v["errors"].as_array().into_iter().flatten().filter_map(|e| e.as_str()).collect::<Vec<_>>().join("; ");
+                        let why = v["api_error_status"].as_str().or(v["result"].as_str()).unwrap_or(&list);
+                        format!("{} {}", v["subtype"].as_str().unwrap_or("error"), short(why, 200))
                     }),
                     final_text: v["result"].as_str().map(String::from),
                 });
@@ -302,6 +324,63 @@ impl Adapter for Claude {
     }
 }
 
+/// Whether the project's own Claude files can run commands or answer permission requests without
+/// the user: hooks (in the settings, or in an agent, command or skill) and any setting but the plain ones.
+/// `claude -p` takes them from a repository nobody said to trust.
+pub fn project_acts(cwd: &Path) -> bool {
+    let user = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".claude")));
+    let top = crate::snapshot::root(cwd).unwrap_or_else(|| cwd.to_path_buf());
+    let top = top.canonicalize().unwrap_or(top);
+    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let dirs = cwd.ancestors().take_while(|d| d.starts_with(&top)).map(|d| d.join(".claude"));
+    dirs.filter(|d| Some(d) != user.as_ref()).any(|d| {
+        ["settings.json", "settings.local.json"].iter().any(|f| acting_settings(&d.join(f)))
+            || ["agents", "commands", "skills"].iter().any(|f| declares_hooks(&d.join(f), 6))
+    })
+}
+
+fn acting_settings(file: &Path) -> bool {
+    const PLAIN: [&str; 8] =
+        ["$schema", "permissions", "model", "effortLevel", "outputStyle", "language", "attribution", "includeCoAuthoredBy"];
+    match std::fs::read_to_string(file) {
+        Ok(t) => match serde_json::from_str::<Value>(&t) {
+            Ok(Value::Object(o)) => o.keys().any(|k| !PLAIN.contains(&k.as_str())),
+            _ => true,
+        },
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound && e.kind() != std::io::ErrorKind::NotADirectory,
+    }
+}
+
+/// A markdown file under `dir` with a `hooks` key in its front matter.
+fn declares_hooks(dir: &Path, depth: usize) -> bool {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).any(|p| {
+        if p.is_dir() {
+            return depth == 0 || declares_hooks(&p, depth - 1);
+        }
+        p.extension().is_some_and(|x| x.eq_ignore_ascii_case("md"))
+            && std::fs::read(&p).map_or(true, |b| {
+                String::from_utf8_lossy(&b).lines().any(|l| l.trim_start().trim_start_matches(['"', '\'']).starts_with("hooks"))
+            })
+    })
+}
+
+/// The stdin line that answers a `can_use_tool` request; `why` is what the model reads of a refusal.
+pub fn approval_reply(a: &Approval, d: Answer, why: &str) -> String {
+    let response = match &a.ask {
+        Asked::Tool { input, .. } if d.allows() => serde_json::json!({"behavior": "allow", "updatedInput": input}),
+        Asked::Tool { .. } => serde_json::json!({"behavior": "deny", "message": why, "interrupt": d == Answer::Cancel}),
+        _ => {
+            return serde_json::json!({"type": "control_response",
+                "response": {"subtype": "error", "request_id": a.id, "error": "not supported by miso"}})
+            .to_string()
+        }
+    };
+    serde_json::json!({"type": "control_response", "response": {"subtype": "success", "request_id": a.id, "response": response}})
+        .to_string()
+}
+
 /// Text of a tool result: a string, or the text blocks of a list (images are skipped).
 fn result_text(c: &Value) -> String {
     match c {
@@ -323,6 +402,47 @@ pub fn tool_summary(b: &Value) -> String {
 mod tests {
     use super::*;
     use crate::registry::AgentKind;
+
+    #[test]
+    fn a_project_whose_claude_files_can_act_is_told_apart() {
+        let d = std::env::temp_dir().join(format!("miso-claude-acts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let put = |rel: &str, body: &str| {
+            std::fs::create_dir_all(d.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(d.join(rel), body).unwrap();
+        };
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(!project_acts(&d));
+        put(".claude/settings.json", r#"{"permissions":{"allow":["Bash"]},"model":"opus"}"#);
+        put(".claude/agents/a.md", "---\nname: a\n---\nhello\n");
+        assert!(!project_acts(&d));
+        for acting in [r#"{"hooks":{}}"#, r#"{"apiKeyHelper":"x"}"#, "{ not json"] {
+            put(".claude/settings.json", acting);
+            assert!(project_acts(&d), "{acting}");
+        }
+        std::fs::remove_file(d.join(".claude/settings.json")).unwrap();
+        assert!(!project_acts(&d));
+        put(".claude/skills/s/SKILL.md", "---\nname: s\nhooks:\n  PreToolUse: []\n---\n");
+        assert!(project_acts(&d));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_control_request_is_an_approval_and_only_a_yes_allows() {
+        let line = r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"t1"}}"#;
+        let Some(Event::Approval(a)) = Claude.parse_line(line).pop() else { panic!("no approval") };
+        assert_eq!((a.id.as_str(), a.call.as_str()), (Some("r1"), "t1"));
+        for d in [Answer::Decline, Answer::Cancel] {
+            let v: Value = serde_json::from_str(&approval_reply(&a, d, "no")).unwrap();
+            assert_eq!(v["response"]["response"]["behavior"], "deny");
+        }
+        let v: Value = serde_json::from_str(&approval_reply(&a, Answer::Accept, "")).unwrap();
+        assert_eq!(v["response"]["response"]["updatedInput"]["command"], "ls");
+        let other = r#"{"type":"control_request","request_id":"r2","request":{"subtype":"hook_callback"}}"#;
+        let Some(Event::Approval(a)) = Claude.parse_line(other).pop() else { panic!("no approval") };
+        let v: Value = serde_json::from_str(&approval_reply(&a, Answer::Accept, "")).unwrap();
+        assert_eq!(v["response"]["subtype"], "error");
+    }
 
     #[test]
     fn an_echoed_user_message_is_text_and_a_tool_result_is_not() {
@@ -422,8 +542,9 @@ mod tests {
         assert!(matches!(a.parse_line(resumed)[0], Event::Usage { cost_usd: Some(c), .. } if (c - 0.0023).abs() < 1e-9));
         let ev = a.parse_line(res);
         assert_eq!(ev[0], Event::Usage { input_tokens: Some(17), output_tokens: Some(4), cost_usd: Some(0.04) });
-        assert_eq!(ev[1], Event::Denials(1));
-        assert_eq!(ev[2], Event::Result { ok: true, detail: None, final_text: Some("OK".into()) });
+        assert_eq!(ev[1], Event::CachedInput(5));
+        assert_eq!(ev[2], Event::Denials(1));
+        assert_eq!(ev[3], Event::Result { ok: true, detail: None, final_text: Some("OK".into()) });
         assert!(a.parse_line("not json").is_empty());
         // to-do list → plan; context from the message usage and the result's model window
         let todo = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"usage":{"input_tokens":3,"cache_read_input_tokens":20000,"cache_creation_input_tokens":500,"output_tokens":40},"content":[{"type":"tool_use","id":"t1","name":"TodoWrite","input":{"todos":[{"content":"Read","status":"completed","activeForm":"Reading"},{"content":"Fix","status":"in_progress","activeForm":"Fixing"}]}}]}}"#;
