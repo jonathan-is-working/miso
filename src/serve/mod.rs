@@ -1256,7 +1256,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("miso-serve-unit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cfg = Config::parse(
-            "reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"claude\"\nmodel = \"m\"\neffort = \"low\"\n[[profile]]\nid = \"off\"\nagent = \"claude\"\nenabled = false\n",
+            "reference = \"a\"\n[cli]\nclaude = \"/bin/sh\"\n[[profile]]\nid = \"a\"\nagent = \"claude\"\nmodel = \"m\"\neffort = \"low\"\n[[profile]]\nid = \"off\"\nagent = \"claude\"\nenabled = false\n",
         )
         .unwrap();
         Arc::new(Shared {

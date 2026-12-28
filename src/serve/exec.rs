@@ -1060,7 +1060,7 @@ mod tests {
     #[test]
     fn a_message_with_an_image_is_not_routed_to_an_agent_that_cannot_see_it() {
         let cfg = Config::parse(
-            "reference = \"a\"\n[[profile]]\nid = \"a\"\nagent = \"acp:x\"\nclass = \"frontier\"\n[[acp]]\nname = \"x\"\ncommand = [\"/bin/sh\"]\n[[profile]]\nid = \"b\"\nagent = \"claude\"\nmodel = \"m\"\neffort = \"low\"\nclass = \"fast\"\n",
+            "reference = \"a\"\n[cli]\nclaude = \"/bin/sh\"\n[[profile]]\nid = \"a\"\nagent = \"acp:x\"\nclass = \"frontier\"\n[[acp]]\nname = \"x\"\ncommand = [\"/bin/sh\"]\n[[profile]]\nid = \"b\"\nagent = \"claude\"\nmodel = \"m\"\neffort = \"low\"\nclass = \"fast\"\n",
         )
         .unwrap();
         let pick = Pick::Tier(fusion::Tier::Standard);

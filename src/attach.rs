@@ -1010,8 +1010,10 @@ mod tests {
         // a fresh heartbeat of a pid that does not exist
         r.heartbeat = Some(50_000);
         r.pid = Some(u32::MAX - 1);
-        assert_eq!(r.state_at(51_000), "lost", "dead pid");
-        let json = rows_json("t", &[r.clone()], 51_000);
+        // only Linux can tell that the pid is gone; elsewhere the heartbeat decides
+        let now = if std::path::Path::new("/proc/self").exists() { 51_000 } else { 61_000 };
+        assert_eq!(r.state_at(now), "lost", "dead pid");
+        let json = rows_json("t", &[r.clone()], now);
         assert_eq!(json[0]["state"], "lost");
         r.ended = Some(50_500);
         assert_eq!(r.state_at(99_000), "done", "an ended row is never lost");
