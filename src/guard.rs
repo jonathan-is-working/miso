@@ -65,7 +65,11 @@ pub fn repo_relative(root: &Path, cwd: &Path, p: &str) -> Option<String> {
             other => parts.push(other.as_os_str().to_os_string()),
         }
     }
-    let norm: PathBuf = parts.iter().collect();
+    let mut norm: PathBuf = parts.iter().collect();
+    // an absolute path under a `cwd` reached through a symbolic link
+    if let Ok(rest) = norm.strip_prefix(cwd) {
+        norm = cwd_c.join(rest);
+    }
     let rel = norm.strip_prefix(&root_c).or_else(|_| norm.strip_prefix(root)).ok()?;
     let s = rel.to_string_lossy().to_string();
     (!s.is_empty()).then_some(s)
@@ -341,6 +345,11 @@ mod tests {
         assert_eq!(repo_relative(&root, &dir.join("sub"), "../a.txt"), Some("a.txt".into()));
         assert_eq!(repo_relative(&root, &dir, "../../outside"), None);
         assert_eq!(repo_relative(&root, &dir, root.to_str().unwrap()), None);
+        let link = dir.with_extension("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert_eq!(repo_relative(&root, &link, link.join("a.txt").to_str().unwrap()), Some("a.txt".into()));
+        std::fs::remove_file(&link).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
