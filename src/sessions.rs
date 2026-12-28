@@ -36,6 +36,9 @@ pub struct Usage {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub cost_usd: Option<f64>,
+    /// The part of `input_tokens` read from the prompt cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
 }
 
 impl Usage {
@@ -140,6 +143,25 @@ pub struct Task {
     /// Reviewers left out of this turn ("agent: why").
     #[serde(default)]
     pub skipped_reviewers: Vec<String>,
+    /// What the agent was told of the conversation it had missed.
+    #[serde(default)]
+    pub handoff: Option<HandoffRecord>,
+    /// The agent that failed on the same message just before (automatic failover).
+    #[serde(default)]
+    pub took_over_from: Option<crate::registry::AgentKind>,
+}
+
+/// The size of one context handoff.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HandoffRecord {
+    pub chars: usize,
+    /// What it could have taken.
+    pub budget_chars: usize,
+    /// Turns the agent had missed, and those of them that did not fit.
+    pub turns: usize,
+    pub omitted: usize,
+    /// Only the turns since its last one (else the whole conversation).
+    pub delta: bool,
 }
 
 /// Last known state of a quota window, as reported by an agent CLI.
@@ -332,6 +354,8 @@ impl Store {
             pattern_rule: None,
             fallback: None,
             skipped_reviewers: vec![],
+            handoff: None,
+            took_over_from: None,
         });
         id
     }

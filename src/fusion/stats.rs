@@ -67,6 +67,21 @@ pub struct ContinuityStats {
     pub reread_tokens_avoided: u64,
     /// Turns per continuity rule.
     pub rules: Vec<CountStats>,
+    /// Messages that went to an agent which had missed turns, the ones that only sent what it had
+    /// missed since its last answer, and the ones where something did not fit.
+    pub handoffs: usize,
+    pub handoffs_delta: usize,
+    pub handoffs_partial: usize,
+    /// Size of a handoff, estimated at 4 characters per token.
+    pub handoff_tokens_median: u64,
+    /// Share of those turns that finished.
+    pub handoff_success_pct: f64,
+    /// Messages taken over from an agent that could not answer.
+    pub failovers: usize,
+    /// Share of the input read from the prompt cache, over the runs that told: those of an agent
+    /// that went on, and those that started with a handoff.
+    pub cached_pct: Option<f64>,
+    pub cached_after_handoff_pct: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -260,16 +275,36 @@ fn counts(it: impl Iterator<Item = String>) -> Vec<CountStats> {
     v
 }
 
+fn cached_pct<'a>(tasks: impl Iterator<Item = &'a &'a Task>) -> Option<f64> {
+    let (mut cached, mut input) = (0, 0);
+    for r in tasks.flat_map(|t| &t.runs).filter(|r| is_main(r.role.as_deref())) {
+        if let (Some(c), Some(i)) = (r.usage.cached_input_tokens, r.usage.input_tokens) {
+            cached += c;
+            input += i;
+        }
+    }
+    (input > 0).then(|| cached as f64 * 100.0 / input as f64)
+}
+
 fn by_continuity(tasks: &[&Task]) -> ContinuityStats {
     use super::continuity::Outcome;
     let recs: Vec<&super::continuity::Record> = tasks.iter().filter_map(|t| t.continuity.as_ref()).collect();
     let keeps: Vec<&&super::continuity::Record> = recs.iter().filter(|r| r.outcome == Outcome::Keep).collect();
+    let handed: Vec<(&&Task, crate::sessions::HandoffRecord)> = tasks.iter().filter_map(|t| t.handoff.map(|h| (t, h))).collect();
     ContinuityStats {
         keeps: keeps.len(),
         switches: counts(recs.iter().filter(|r| r.outcome != Outcome::Keep).map(|r| r.outcome.reason_word().to_string())),
         selector_calls_saved: keeps.iter().filter(|r| r.selector_saved).count(),
         reread_tokens_avoided: keeps.iter().filter_map(|r| r.switch_cost_tokens).sum(),
         rules: counts(recs.iter().map(|r| r.rule.clone())),
+        handoffs: handed.len(),
+        handoffs_delta: handed.iter().filter(|(_, h)| h.delta).count(),
+        handoffs_partial: handed.iter().filter(|(_, h)| h.omitted > 0).count(),
+        handoff_tokens_median: median(handed.iter().map(|(_, h)| h.chars as u64 / 4).collect()),
+        handoff_success_pct: pct(handed.iter().filter(|(t, _)| t.status == Status::Finished).count(), handed.len()),
+        cached_pct: cached_pct(tasks.iter().filter(|t| t.handoff.is_none())),
+        cached_after_handoff_pct: cached_pct(tasks.iter().filter(|t| t.handoff.is_some())),
+        failovers: tasks.iter().filter(|t| t.took_over_from.is_some()).count(),
     }
 }
 
@@ -403,6 +438,24 @@ pub fn render(s: &Stats, bold: &dyn Fn(&str) -> String) -> String {
             o.push_str(&format!("          rule {:<26} {:>4}\n", x.reason, x.count));
         }
     }
+    if c.handoffs + c.failovers > 0 {
+        o.push_str(&format!("\n{}\n", bold("Context handoffs")));
+        o.push_str(&format!(
+            "  {:>5}  handoffs, {} of them only the missed turns, {} with turns left out\n",
+            c.handoffs, c.handoffs_delta, c.handoffs_partial
+        ));
+        o.push_str(&format!("  {:>5}  tokens each (median, estimated)\n", c.handoff_tokens_median));
+        o.push_str(&format!("  {:>4.0}%  of those turns finished\n", c.handoff_success_pct));
+        o.push_str(&format!("  {:>5}  messages taken over from an agent that could not answer\n", c.failovers));
+    }
+    if c.cached_pct.or(c.cached_after_handoff_pct).is_some() {
+        o.push_str(&format!("\n{}\n", bold("Input read from the prompt cache")));
+        for (v, what) in [(c.cached_pct, "agent that went on"), (c.cached_after_handoff_pct, "agent that was handed the conversation")] {
+            if let Some(v) = v {
+                o.push_str(&format!("  {v:>4.0}%  {what}\n"));
+            }
+        }
+    }
     if !s.kinds.is_empty() {
         o.push_str(&format!("\n{}\n", bold("Per kind of request")));
         o.push_str(&format!("  {:<10} {:>6}  {:<22} {:>8}\n", "kind", "turns", "most used profile", "success"));
@@ -443,7 +496,7 @@ pub(crate) mod tests {
                 duration_ms: 4000,
                 status,
                 exit_code: Some(0),
-                usage: Usage { input_tokens: None, output_tokens: None, cost_usd: Some(cost) },
+                usage: Usage { cost_usd: Some(cost), ..Usage::default() },
                 summary: None,
                 blockers: vec![],
                 error: None,
@@ -464,7 +517,26 @@ pub(crate) mod tests {
             pattern_rule: None,
             fallback: None,
             skipped_reviewers: vec![],
+            handoff: None,
+            took_over_from: None,
         }
+    }
+
+    #[test]
+    fn handoffs_failovers_and_the_cache_are_counted() {
+        let mut went_on = task(0, "main", Status::Finished, None, 0.0, 1);
+        let mut handed = task(1, "main", Status::Finished, None, 0.0, 1);
+        for (t, cached) in [(&mut went_on, 90), (&mut handed, 10)] {
+            t.runs[0].usage = Usage { input_tokens: Some(100), cached_input_tokens: Some(cached), ..Usage::default() };
+        }
+        handed.handoff = Some(crate::sessions::HandoffRecord { chars: 4000, budget_chars: 48_000, turns: 3, omitted: 1, delta: true });
+        handed.took_over_from = Some(crate::registry::AgentKind::Claude);
+        let s = aggregate(&[went_on, handed], NOW, 30, None);
+        let c = &s.continuity;
+        assert_eq!((c.handoffs, c.handoffs_delta, c.handoffs_partial, c.handoff_tokens_median, c.failovers), (1, 1, 1, 1000, 1));
+        assert_eq!((c.cached_pct, c.cached_after_handoff_pct), (Some(90.0), Some(10.0)));
+        let text = render(&s, &|t| t.to_string());
+        assert!(text.contains("Context handoffs") && text.contains("90%  agent that went on"), "{text}");
     }
 
     #[test]

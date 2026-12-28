@@ -2182,7 +2182,7 @@ mod tests {
                     duration_ms: 4000,
                     status,
                     exit_code: Some(0),
-                    usage: Usage { input_tokens: Some(100), output_tokens: Some(10), cost_usd: cost },
+                    usage: Usage { input_tokens: Some(100), output_tokens: Some(10), cost_usd: cost, cached_input_tokens: None },
                     summary: Some(format!("msg {at}")),
                     blockers: vec![],
                     error: None,
@@ -2204,6 +2204,8 @@ mod tests {
             pattern_rule: None,
             fallback: None,
             skipped_reviewers: vec![],
+            handoff: None,
+            took_over_from: None,
         }
     }
 
