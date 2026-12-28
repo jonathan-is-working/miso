@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Fake codex whose app-server never answers a turn (the handshake times out) and whose `exec` is
+# codex-files. The quota and catalogue probes (`app-server` alone) just fail.
+case "$1" in app-server) [ $# -gt 1 ] && sleep 60; exit 1 ;; esac
+exec "$(dirname "$0")/codex-files" "$@"

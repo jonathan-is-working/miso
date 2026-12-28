@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Fake claude / codex / agy for the effort tests: records its argv in $FAKE_LOG and answers in
+# the three streaming formats (each adapter ignores the lines of the others).
+case "$*" in models|*"/quota"*|*"/usage"*|"-p /model"|"app-server"*|*"--version"*) exit 1 ;; esac
+# the stdin can stay open: stop after 2 s of silence (macOS has no `timeout`)
+IN=
+while IFS= read -r -t 2 line; do IN="$IN$line "; done
+IN="$IN$line"
+echo "ARGV $* STDIN:$IN" >> "${FAKE_LOG:-/dev/null}"
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"s1","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+echo '{"type":"thread.started","thread_id":"c1"}'
+echo '{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"ok"}}'
+echo '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'
+echo '{"event":"init","conversation_id":"a1","init":{"model":"x"}}'
+echo '{"event":"step_update","step_update":{"step_type":"agent_response","state":"DONE","text_delta":"ok"}}'

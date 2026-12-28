@@ -1,6 +1,6 @@
 # Miso — example configuration.
 # Copy to ~/.config/miso/config.toml (or ./miso.toml in a project, or point
-# $SR_CONFIG / --config at it). No secret in this file.
+# $MISO_CONFIG (or the older $SR_CONFIG) / --config at it). No secret in this file.
 #
 # The model ids below must be FILLED IN / CHECKED for your accounts:
 #  - claude: aliases documented by `claude --help` (opus, sonnet, fable) or a full name;
@@ -26,53 +26,112 @@ avoid_below_pct = 20
 # contains = ["review", "relis"]
 # profile = "codex-high"
 
-# Unified conversation (`miso`): agents run headless, nobody can answer their approval
-# prompts. This level says what they may do on their own:
+# Routing mode.
+#  "fusion" (default): routes by the class each task needs (see `class` on the profiles): the
+#     cheapest sufficient class, quota as a soft constraint, the agent holding the conversation
+#     kept when it is capable. The tier says how much review a turn gets:
+#       standard (default) : one pass, no review
+#       high               : a change that wrote files is read by a judge (cascade), or critiqued
+#                            by agents of other model families; a rejected draft is put back
+#                            and escalated to a stronger agent
+#       max                : like high, plus a critique of high-risk text answers
+#     high and max cost extra passes (more quota, more time) on the turns they review.
+#  "eco": the quota-saving routing of earlier versions: one pass, the cheapest capable
+#     configuration, never a review. Set mode = "eco" to get the old behaviour back.
+# Override per run with --eco / --tier <standard|high|max|eco>, per session with /eco, /tier,
+# /fusion or Ctrl-F.
+# The Miso TUI draws the vim mode (/vim) as a badge at the right of the status line, in the colours
+# of a shared theme file (JSON with hex colours: bg, accent, ok, theme, due, warn). Default:
+# ~/second-brain/data/theme.json when it exists, else built-in colours.
+# [ui]
+# theme_file = "~/second-brain/data/theme.json"
+
+# `miso refresh-models` (and /refresh-models in the TUI) also refreshes the native model router
+# (your checkout with install.sh and lib/router_models.py), when you have it.
+# Without `path` it is found from the `source` of ~/.native-model-router/models.json, then
+# ~/Projects/native-model-router. Only `install.sh --refresh-models --<tool>` is ever run.
+# [native_router]
+# path = "~/Projects/native-model-router"
+# tools = ["codex", "agy"]      # any of "claude", "codex", "agy"
+
+[routing]
+mode = "fusion"            # "fusion" | "eco"
+tier = "standard"          # standard | high | max (ignored in eco)
+review_min_lines = 20      # written lines from which a review is considered
+review_rounds = 1          # review rounds at most per turn
+max_passes = 4             # absolute guard: passes per turn; must be >= critics + 2
+review_diff_chars = 20000  # diff characters handed to the reviewers (else a --stat summary)
+critics = 2                # critics from other model families than the main (tiers below override it)
+parallel_critics = true    # run the critics at the same time (they are read-only)
+# `miso run` reviews at tier high/max only with --tier on the command line; true: also when the
+# tier comes from this file.
+headless_review = false
+# Adaptive gating from the local history (last 30 days, at least 10 samples): skip a review a
+# judge nearly always accepts, rank down a profile that often fails. Fusion only; see `miso stats`.
+learn = true
+# "augment": every model the native CLIs offer is a routing candidate next to your [[profile]]
+# entries; "off": only your own profiles are (cost control, e.g. a single cheap profile).
+catalog = "augment"
+# Continuity: for each message of a conversation, keep the agent that holds it (its session and
+# prompt cache are warm, and it delegates reading to the cheap native subagents of its own CLI:
+# ~/.claude/agents, ~/.codex/agents, ~/.gemini/config/agents) unless a switch clearly wins, so no
+# selector call is made. It switches when the agent is under switch_min_quota_pct % of quota or
+# failed, or when the task needs a class it cannot reach (a long conversation, switch_cost_tokens
+# or more, only switches at high risk or a wide scope while the agent can delegate). A model
+# picked by hand always wins. "off": the previous routing. Fusion tiers only (eco never uses it);
+# the rules are the [[continuity_rule]] entries of the decision table.
+continuity = "on"
+switch_min_quota_pct = 15
+switch_cost_tokens = 40000
+# A decision table of your own (class and review rules, see src/fusion/table.toml in the
+# sources) replaces the embedded one. Without this line, ~/.config/miso/fusion-table.toml is read
+# when it exists. A broken table is a startup error naming the file and the rule.
+# table = "~/.config/miso/fusion-table.toml"
+
+# Limits per tier. When a field is left out, the flat value above applies if you changed it,
+# else the tier's own default: high 2 critics in 4 passes, max 3 critics in 5 passes (a family
+# each, then another model of a non-main family). max_passes must be >= critics + 2.
+# [routing.high]
+# critics = 2
+# max_passes = 4
+# [routing.max]
+# critics = 3
+# max_passes = 5
+
+# The Codex UI (`miso`) and `miso serve`: agents run headless, and except at the level "ask"
+# nobody answers their approval prompts. This level says what they may do on their own:
 #   "read"  : read-only (claude: your settings; codex read-only; agy --mode=plan)
 #   "edits" : project files may be edited (claude acceptEdits, codex workspace-write,
 #             agy --mode=accept-edits); anything else is denied (✗)
 #   "auto"  : claude --permission-mode auto. codex and agy have no such mode: they run
 #             the nearest stricter level ("edits").
+#   "ask"   : (TUI) claude and codex ask you, in the approval panel, for what needs permission;
+#             agy cannot ask and runs as "edits"
 #   "all"   : (default) no sandbox, nothing asked: claude --dangerously-skip-permissions,
 #             codex danger-full-access + approval never, agy default mode. Agents act as you.
 # A level an agent lacks runs as the nearest stricter one it has. If it only has looser
-# ones, it runs as the nearest looser one and a warning is shown (chat notice, `miso route`).
+# ones, it runs as the nearest looser one and a warning is shown (`miso route`).
 # `miso doctor` prints the agent x level table (native / stricter / looser).
-# Shift-Tab changes it for the session. Ctrl-O opens the session in the native TUI.
 [chat]
 permissions = "all"
 # true: an agent that would run looser than `permissions` is not used for routing
 # (`miso route` shows why). false: it runs with a warning.
 strict_permissions = false
-# Maximum size (characters) of the conversation excerpt handed to an agent that missed the
-# latest exchanges (less when its window is nearly full; halved when a task state exists).
-context_chars = 24000
-# Hidden folder (relative to the current directory) where agents must write their working files
-# (reports, plans, notes…). Created with a "*" .gitignore: never versioned.
-work_dir = ".sr"
-# codex through `codex app-server` (live approvals, edit diffs); false = `codex exec --json`.
-codex_app_server = true
 # Keep routing to the agent that holds the conversation (its native session remembers
 # everything); the selector then only picks its model and effort. It moves to another agent when
 # that one has less than sticky_min_pct % of quota left, cannot take the message, or is forced.
 sticky = true
 sticky_min_pct = 20
-# The agents keep a short task state in <work_dir>/state/<conversation>.md, read first by an
-# agent taking over (with the files changed since its last turn, then the latest exchanges).
-state_file = true
-# More directories the agents may read and work in, in every conversation ("~" = whole home).
-# add_dirs = ["~"]
-# Let codex use the network in its sandbox (git clone, gh, package managers).
-# network = false
-# Ask which agent to use when a new conversation opens: Auto (the router picks per message) or
-# one installed agent and its model. The last choice is preselected; /agent reopens the panel,
-# `miso --agent codex` skips it. false = always start in Auto.
-picker = true
-# Run each new conversation in its own git worktree (branch miso/<id>, under the state folder)
-# so the project tree stays untouched: "off", "ask" (a yes/no at start) or "always".
-# `miso --worktree` forces it for one conversation. /worktree shows, merges or removes it.
-# Nothing is deleted automatically. Only inside a git repository.
+# What an agent that did not see the latest turns is told of them. At the default, as much as its
+# context has room for (about 16 000 tokens at most); any other value is a limit in characters
+# (0: nothing).
+context_chars = 24000
+# "always": each new conversation of the TUI works in its own git worktree, on a branch miso/<name>
+# (`miso worktree` lists, diffs, merges and removes them). "off": in the folder itself.
 worktree = "off"
+# The other keys of this section (work_dir, codex_app_server, state_file,
+# add_dirs, network, picker, notify) belonged to the former built-in chat. They are
+# still accepted, so that an existing configuration loads, but they are ignored.
 
 # Executables: a name resolved through PATH, or an absolute path.
 [cli]
@@ -100,7 +159,12 @@ timeout_secs = 20
 
 # Candidate profiles = (agent, model, effort).
 #  strengths / notes : capabilities DECLARED by you (passed to the selector, not measured)
-#  cost_tier         : ESTIMATE (low | medium | high), only used as a tie-breaker
+#  class             : fast | balanced | frontier. Fusion routing picks the cheapest class that fits the
+#                      task (absent: derived from cost_tier, else balanced, `miso doctor` warns)
+#  roles             : optional list of roles the profile may take (main, judge, escalate, critic,
+#                      revise); absent = all. Example: roles = ["main", "critic"] keeps a
+#                      cheap profile away from judging and escalation.
+#  cost_tier         : ESTIMATE (low | medium | high), validated; tie-breaker in eco
 #  extra_args        : arguments added as is to the CLI (argv, never a shell).
 #                      Options that disable safeguards (bypass/yolo) are refused.
 #  enabled = false   : excludes the profile without deleting it.
@@ -114,6 +178,7 @@ model = "fable"                      # alias of the latest Fable
 effort = "max"
 strengths = ["hardest tasks", "long autonomous sessions", "architecture", "elusive bugs"]
 notes = "the most powerful and the most expensive in quota: only when the task requires it"
+class = "frontier"                       # fast | balanced | frontier
 cost_tier = "high"
 
 [[profile]]
@@ -122,6 +187,7 @@ agent = "claude"
 model = "opus"
 effort = "high"
 strengths = ["hard debugging", "multi-file refactoring", "Rust", "long reasoning"]
+class = "frontier"                       # fast | balanced | frontier
 cost_tier = "high"
 # Example: allow edits without prompting in headless mode (the user's choice):
 # extra_args = ["--permission-mode", "acceptEdits"]
@@ -132,6 +198,7 @@ agent = "claude"
 model = "sonnet"
 effort = "medium"
 strengths = ["everyday tasks", "small fixes", "tests", "documentation"]
+class = "balanced"                       # fast | balanced | frontier
 cost_tier = "medium"
 
 [[profile]]
@@ -140,6 +207,7 @@ agent = "claude"
 model = "haiku"
 effort = "low"
 strengths = ["questions", "greetings", "short explanations", "small obvious edits"]
+class = "fast"                       # fast | balanced | frontier
 cost_tier = "low"
 
 [[profile]]
@@ -148,6 +216,7 @@ agent = "codex"
 # model = "<model-id>"               # omitted = model of ~/.codex/config.toml
 effort = "high"
 strengths = ["feature implementation", "scripts and shell tooling", "TypeScript/Python"]
+class = "balanced"                       # fast | balanced | frontier
 cost_tier = "medium"
 # For codex, prefer -c key=value (accepted by both `exec` and `exec resume`):
 # extra_args = ["-c", "sandbox_mode=\"workspace-write\""]
@@ -157,6 +226,7 @@ id = "agy-gemini-flash"
 agent = "antigravity"
 model = "gemini-3.8-flash-high"      # the effort is in the model name: agy refuses --effort on top
 strengths = ["quick tasks", "web front-end", "browser navigation"]
+class = "fast"                       # fast | balanced | frontier
 cost_tier = "low"
 enabled = true
 
@@ -167,6 +237,7 @@ id = "agy-claude-opus"
 agent = "antigravity"
 model = "claude-opus-4-6-thinking"   # check with `agy models`
 strengths = ["long reasoning", "refactoring", "agy quota separate from Claude Code"]
+class = "frontier"                       # fast | balanced | frontier
 cost_tier = "low"
 
 [[profile]]
@@ -174,6 +245,7 @@ id = "agy-claude-sonnet"
 agent = "antigravity"
 model = "claude-sonnet-4-6"          # check with `agy models`
 strengths = ["everyday tasks", "agy quota separate from Claude Code"]
+class = "balanced"                       # fast | balanced | frontier
 cost_tier = "low"
 
 [[profile]]
@@ -181,6 +253,7 @@ id = "agy-gpt-oss"
 agent = "antigravity"
 model = "gpt-oss-120b-medium"        # check with `agy models`
 strengths = ["simple tasks", "scripts"]
+class = "fast"                       # fast | balanced | frontier
 cost_tier = "low"
 
 # ACP agents (Agent Client Protocol, JSON-RPC over the agent's stdio): any agent that speaks it

@@ -12,6 +12,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 pub struct Outcome {
+    /// The agent that ran.
+    pub agent: crate::registry::AgentKind,
     pub status: Status,
     pub exit_code: Option<i32>,
     pub duration_ms: u64,
@@ -24,6 +26,15 @@ pub struct Outcome {
     pub model: Option<String>,
     /// Latest quota windows reported during the run.
     pub limits: Vec<crate::adapters::LimitWindow>,
+    /// Why the run failed (rate limit, auth, crash...), when it did.
+    pub failure: Option<crate::fusion::failure::Failure>,
+    /// The agent called a tool: it may have touched files.
+    pub tools_seen: bool,
+    /// The agent's last message, whole (`summary` is a cut of it).
+    pub final_text: Option<String>,
+    /// The tool calls made, `(title, input)`: what a read-only guard reads to know which files an
+    /// agent says it wrote.
+    pub tools: Vec<(String, serde_json::Value)>,
 }
 
 pub struct Style {
@@ -58,6 +69,25 @@ impl Style {
     }
 }
 
+/// Where the agent's stream is shown: the terminal's stdout (the default), stderr (stdout is
+/// kept for a machine-readable result) or nowhere (a reviewer's verdict is read, not shown).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Show {
+    Stdout,
+    Stderr,
+    Silent,
+}
+
+macro_rules! say {
+    ($show:expr, $($a:tt)*) => {
+        match $show {
+            Show::Stdout => println!($($a)*),
+            Show::Stderr => eprintln!($($a)*),
+            Show::Silent => {}
+        }
+    };
+}
+
 enum Line {
     Out(String),
     Err(String),
@@ -65,6 +95,7 @@ enum Line {
 
 const GRACE: Duration = Duration::from_secs(5);
 
+/// Run the agent and supervise it; its stream is shown where `show` says.
 #[allow(clippy::too_many_arguments)]
 pub fn execute(
     adapter: &dyn Adapter,
@@ -75,10 +106,12 @@ pub fn execute(
     on_session: &mut dyn FnMut(&str),
     on_running: &mut dyn FnMut(),
     acp: Option<crate::acp_client::Params>,
+    show: Show,
 ) -> Outcome {
     let st = Style::detect();
     let start = Instant::now();
     let mut out = Outcome {
+        agent: launch.profile.agent,
         status: Status::Failed,
         exit_code: None,
         duration_ms: 0,
@@ -89,11 +122,18 @@ pub fn execute(
         session: None,
         model: None,
         limits: vec![],
+        failure: None,
+        tools_seen: false,
+        final_text: None,
+        tools: vec![],
     };
 
     let mut cmd = adapter.command(launch);
     cmd.current_dir(cwd).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.stdin(if adapter.prompt_on_stdin() { Stdio::piped() } else { Stdio::null() });
+    // the agent leads its own process group: an interrupt or a kill reaches its descendants too
+    // (the terminal's Ctrl-C no longer does, so it is forwarded below)
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
 
     let (tx, rx) = mpsc::channel::<Line>();
     // ACP: a driver speaks the protocol with the agent and forwards its messages as lines
@@ -149,6 +189,7 @@ pub fn execute(
     }
     drop(tx);
 
+    let mut tool_ids: Vec<(String, usize)> = vec![];
     let mut stderr_tail: VecDeque<String> = VecDeque::new();
     let mut at_line_start = true;
     let mut last_text: Option<String> = None;
@@ -160,7 +201,7 @@ pub fn execute(
 
     let newline = |at: &mut bool| {
         if !*at {
-            println!();
+            say!(show,);
             *at = true;
         }
     };
@@ -173,16 +214,19 @@ pub fn execute(
                     let is_json = line.trim_start().starts_with('{');
                     if !is_json && !line.trim().is_empty() {
                         newline(&mut at_line_start);
-                        println!("{line}");
+                        say!(show, "{line}");
                     } else if verbose && is_json {
                         newline(&mut at_line_start);
-                        println!("{}", st.dim(&crate::adapters::short(&line, 200)));
+                        say!(show, "{}", st.dim(&crate::adapters::short(&line, 200)));
                     }
                 }
                 for ev in events {
                     match ev {
                         Event::Model(m) => out.model = Some(m),
-                        Event::RateLimits(w) => out.limits = w,
+                        Event::RateLimits(w) => {
+                            out.limits = w;
+                            crate::limits::invalidate();
+                        }
                         Event::Session(id) => {
                             if out.session.is_none() {
                                 on_session(&id);
@@ -191,44 +235,71 @@ pub fn execute(
                         }
                         Event::Text(t) => {
                             newline(&mut at_line_start);
-                            println!("{}", t.trim_end());
+                            say!(show, "{}", t.trim_end());
                             last_text = Some(t);
                         }
                         Event::TextDelta(d) => {
-                            print!("{d}");
-                            let _ = std::io::stdout().flush();
+                            match show {
+                                Show::Stdout => {
+                                    print!("{d}");
+                                    let _ = std::io::stdout().flush();
+                                }
+                                Show::Stderr => eprint!("{d}"),
+                                Show::Silent => {}
+                            }
                             at_line_start = d.ends_with('\n');
                             delta_buf.push_str(&d);
                         }
                         Event::Tool(t) => {
+                            out.tools_seen = true;
+                            out.tools.push((t.clone(), serde_json::Value::Null));
                             newline(&mut at_line_start);
-                            println!("{}", st.dim(&format!("  ▸ {t}")));
+                            say!(show, "{}", st.dim(&format!("  ▸ {t}")));
                         }
                         Event::Warning(w) => {
                             newline(&mut at_line_start);
-                            println!("{}", st.yellow(&format!("  ! {w}")));
+                            say!(show, "{}", st.yellow(&format!("  ! {w}")));
                         }
-                        Event::ToolCall { title, .. } => {
+                        Event::ToolCall { id, title, input } => {
+                            out.tools_seen = true;
+                            tool_ids.push((id.clone(), out.tools.len()));
+                            out.tools.push((title.clone(), input));
                             newline(&mut at_line_start);
-                            println!("{}", st.dim(&format!("  ▸ {title}")));
+                            say!(show, "{}", st.dim(&format!("  ▸ {title}")));
                         }
-                        Event::ToolResult { ok: false, output, .. } => {
+                        Event::ToolResult { ok: false, id, output } => {
+                            out.tools_seen = true;
+                            // a call the stream says failed (a denied write) wrote nothing: it names no file
+                            if let Some(i) = tool_ids.iter().find(|(t, _)| *t == id).map(|(_, i)| *i) {
+                                out.tools[i].0.clear();
+                            }
                             newline(&mut at_line_start);
                             let first = output.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed");
-                            println!("{}", st.yellow(&format!("    └ {}", crate::adapters::short(first, 200))));
+                            say!(show, "{}", st.yellow(&format!("    └ {}", crate::adapters::short(first, 200))));
                         }
-                        Event::ToolResult { .. } | Event::Plan(_) | Event::Context { .. } => {}
+                        Event::ToolResult { .. } => out.tools_seen = true,
+                        Event::Plan(_) | Event::Context { .. } => {}
+                        Event::SubagentStart { .. }
+                        | Event::SubagentProgress { .. }
+                        | Event::SubagentEnd { .. }
+                        | Event::UserText { .. }
+                        | Event::Steered { .. }
+                        | Event::Approval(_)
+                        | Event::ApprovalCancelled { .. }
+                        | Event::ApprovalResolved { .. }
+                        | Event::Tick => {}
                         Event::Denials(n) => {
                             newline(&mut at_line_start);
                             let b = format!("{n} permission request(s) denied in headless mode");
-                            println!("{}", st.yellow(&format!("  ✗ {b}")));
+                            say!(show, "{}", st.yellow(&format!("  ✗ {b}")));
                             out.blockers.push(b);
                         }
                         Event::Blocked(b) => {
                             newline(&mut at_line_start);
-                            println!("{}", st.yellow(&format!("  ✗ {b}")));
+                            say!(show, "{}", st.yellow(&format!("  ✗ {b}")));
                             out.blockers.push(b);
                         }
+                        Event::CachedInput(n) => out.usage.cached_input_tokens = Some(out.usage.cached_input_tokens.unwrap_or(0) + n),
                         Event::Usage { input_tokens, output_tokens, cost_usd } => {
                             let add = |a: Option<u64>, b: Option<u64>| match (a, b) {
                                 (None, None) => None,
@@ -269,10 +340,12 @@ pub fn execute(
             if let Some(c) = &acp_ctl {
                 c.interrupt();
             }
+            signal_group(child.id(), libc::SIGINT);
             newline(&mut at_line_start);
             eprintln!("{}", st.yellow("■ interrupt requested — stopping the agent…"));
         }
         if interrupt_at.is_some_and(|t| t.elapsed() > GRACE) {
+            signal_group(child.id(), libc::SIGKILL);
             let _ = child.kill();
         }
         if exit_status.is_none() {
@@ -304,7 +377,9 @@ pub fn execute(
     if last_text.is_none() && !delta_buf.trim().is_empty() {
         last_text = Some(delta_buf);
     }
-    out.summary = last_text.map(|t| crate::adapters::short(t.trim(), 300));
+    out.tools.retain(|(t, _)| !t.is_empty());
+    out.summary = last_text.as_ref().map(|t| crate::adapters::short(t.trim(), 300));
+    out.final_text = last_text.map(|t| t.trim().to_string());
 
     let stderr_hint = || {
         let tail: Vec<_> = stderr_tail.iter().rev().take(5).rev().cloned().collect();
@@ -315,31 +390,54 @@ pub fn execute(
         }
     };
 
-    out.status = if interrupted.load(Ordering::SeqCst) {
-        out.error = Some("interrupted by the user".into());
-        Status::Interrupted
-    } else if !status.success() {
-        out.error = Some(match &result {
-            Some((false, Some(d))) => format!("{d}{}", stderr_hint()),
-            _ => {
-                format!("the CLI exited with {}{}", out.exit_code.map(|c| format!("code {c}")).unwrap_or("a signal".into()), stderr_hint())
-            }
-        });
-        Status::Failed
+    let result_detail = result.as_ref().and_then(|(ok, d)| if *ok { None } else { d.clone() });
+    (out.status, out.error) = classify(interrupted.load(Ordering::SeqCst), status.success(), out.exit_code, result, &stderr_hint());
+    match out.status {
+        Status::Finished => crate::fusion::health::note_outcome(launch.profile.agent, None),
+        Status::Failed => {
+            let tail = stderr_tail.iter().cloned().collect::<Vec<_>>().join("\n");
+            let ev = crate::fusion::failure::EventsSummary { result_detail, limits: out.limits.clone(), timed_out: false };
+            let f = crate::fusion::failure::classify_failure(launch.profile.agent, out.exit_code, &tail, &ev);
+            crate::fusion::health::note_outcome(launch.profile.agent, Some(&f));
+            out.failure = Some(f);
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Final state of a run, and the note to show. Exit 0 without any recognized end event is
+/// `Suspect`: the process ended cleanly but nothing proves the agent finished its work.
+fn classify(
+    interrupted: bool,
+    success: bool,
+    exit_code: Option<i32>,
+    result: Option<(bool, Option<String>)>,
+    stderr_hint: &str,
+) -> (Status, Option<String>) {
+    if interrupted {
+        (Status::Interrupted, Some("interrupted by the user".into()))
+    } else if !success {
+        let e = match result {
+            Some((false, Some(d))) => format!("{d}{stderr_hint}"),
+            _ => format!("the CLI exited with {}{stderr_hint}", exit_code.map(|c| format!("code {c}")).unwrap_or("a signal".into())),
+        };
+        (Status::Failed, Some(e))
     } else {
         match result {
-            Some((true, _)) => Status::Finished,
-            Some((false, d)) => {
-                out.error = Some(d.unwrap_or_else(|| "the agent reported an error".into()));
-                Status::Failed
-            }
-            None => {
-                out.error = Some(format!("code 0 but no recognized end event{}", stderr_hint()));
-                Status::Finished
-            }
+            Some((true, _)) => (Status::Finished, None),
+            Some((false, d)) => (Status::Failed, Some(d.unwrap_or_else(|| "the agent reported an error".into()))),
+            None => (Status::Suspect, Some(format!("code 0 but no recognized end event{stderr_hint}"))),
         }
-    };
-    out
+    }
+}
+
+/// Send `sig` to the whole process group the agent leads.
+fn signal_group(pid: u32, sig: i32) {
+    // SAFETY: plain kill(2) on a group we created with process_group(0)
+    unsafe {
+        libc::kill(-(pid as i32), sig);
+    }
 }
 
 fn read_lines(r: impl std::io::Read, mut send: impl FnMut(String) -> bool) {
@@ -356,5 +454,33 @@ fn read_lines(r: impl std::io::Read, mut send: impl FnMut(String) -> bool) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_zero_without_end_event_is_suspect_with_a_note() {
+        let (st, note) = classify(false, true, Some(0), None, "; stderr: x");
+        assert_eq!(st, Status::Suspect);
+        assert!(note.unwrap().contains("no recognized end event; stderr: x"));
+    }
+
+    #[test]
+    fn other_outcomes_are_unchanged() {
+        assert_eq!(classify(false, true, Some(0), Some((true, None)), "").0, Status::Finished);
+        assert_eq!(classify(false, true, Some(0), Some((false, Some("d".into()))), "").1.as_deref(), Some("d"));
+        assert_eq!(classify(false, false, Some(2), None, "").0, Status::Failed);
+        assert_eq!(classify(true, false, None, None, "").0, Status::Interrupted);
+    }
+
+    #[test]
+    fn old_task_files_still_load_and_suspect_round_trips() {
+        let old: Status = serde_json::from_str("\"finished\"").unwrap();
+        assert_eq!(old, Status::Finished);
+        let s: Status = serde_json::from_str(&serde_json::to_string(&Status::Suspect).unwrap()).unwrap();
+        assert_eq!(s, Status::Suspect);
     }
 }

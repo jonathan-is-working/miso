@@ -68,6 +68,27 @@ impl Adapter for Antigravity {
                             ev.push(Event::TextDelta(t.into()));
                         }
                     }
+                    // a subagent (`invoke_subagent`): launched at once, it works in the background; the
+                    // result comes back as a `system_message` step, which is what ends it; that step names
+                    // no subagent (see the test), so the oldest running one ends
+                    Some("subagent") => {
+                        let conv = s["conversation_id"].as_str().unwrap_or("");
+                        for (i, a) in s["subagent_info"]["subagents"].as_array().into_iter().flatten().enumerate() {
+                            let id = format!("{conv}#{}#{i}", s["step_index"]);
+                            match state {
+                                "ACTIVE" => ev.push(Event::SubagentStart {
+                                    id,
+                                    name: a["type_name"].as_str().unwrap_or("agent").into(),
+                                    task: short(a["role"].as_str().or(a["initial_prompt"].as_str()).unwrap_or(""), 120),
+                                }),
+                                "DONE" | "" => {}
+                                _ => ev.push(Event::SubagentEnd { id, ok: false }),
+                            }
+                        }
+                    }
+                    Some("system_message") if state == "DONE" => {
+                        ev.push(Event::SubagentEnd { id: crate::adapters::OLDEST_SUBAGENT.into(), ok: true })
+                    }
                     Some("tool") => {
                         let name = s["tool_name"].as_str().unwrap_or("outil");
                         let params = &s["tool_info"]["parameters"];
@@ -159,6 +180,39 @@ mod tests {
     }
 
     #[test]
+    fn invoke_subagent_starts_a_subagent_and_the_returned_result_ends_it() {
+        let a = Antigravity;
+        let active = r#"{"event":"step_update","step_update":{"conversation_id":"c","step_index":2,"state":"ACTIVE","step_type":"subagent","tool_name":"invoke_subagent","subagent_info":{"subagents":[{"type_name":"research","role":"Workspace File Lister","initial_prompt":"List all files"}]}}}"#;
+        assert_eq!(
+            a.parse_line(active),
+            vec![Event::SubagentStart { id: "c#2#0".into(), name: "research".into(), task: "Workspace File Lister".into() }]
+        );
+        // the launch is acknowledged at once: not an end
+        let done = r#"{"event":"step_update","step_update":{"conversation_id":"c","step_index":2,"state":"DONE","step_type":"subagent","tool_name":"invoke_subagent","subagent_info":{"subagents":[{"type_name":"research","conversation_id":"sub"}]}}}"#;
+        assert!(a.parse_line(done).is_empty());
+        let back =
+            r#"{"event":"step_update","step_update":{"conversation_id":"c","step_index":4,"state":"DONE","step_type":"system_message"}}"#;
+        assert_eq!(a.parse_line(back), vec![Event::SubagentEnd { id: "<oldest>".into(), ok: true }]);
+    }
+
+    #[test]
+    fn the_recorded_handback_step_names_nobody_so_the_oldest_subagent_ends() {
+        // In the recorded stream the `system_message` step that hands a subagent's result back has
+        // only the conversation, the step index, the state and a duration: nothing says which
+        // subagent it is (the child's own conversation id shows up on the launch step only). If
+        // agy ever adds a field here, this test tells: match on it, keep oldest-first as fallback.
+        let text = include_str!("../../tests/fixtures/antigravity/subagent.jsonl");
+        let step: serde_json::Value = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .find(|v| v["step_update"]["step_type"] == "system_message")
+            .unwrap();
+        let mut keys: Vec<&str> = step["step_update"].as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["conversation_id", "duration_seconds", "state", "step_index", "step_type"]);
+    }
+
+    #[test]
     fn prompt_with_leading_dash_stays_a_value() {
         let p = Profile {
             id: "a".into(),
@@ -171,9 +225,12 @@ mod tests {
             strengths: vec![],
             notes: None,
             cost_tier: None,
+            class: crate::fusion::Class::Balanced,
+            class_defaulted: false,
+            roles: vec![],
             extra_args: vec![],
         };
-        let c = Antigravity.command(&Launch { exe: "agy", profile: &p, prompt: "--help me", resume: Some("c1") });
+        let c = Antigravity.command(&Launch { exe: "agy", profile: &p, prompt: "--help me", images: &[], resume: Some("c1") });
         let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy().to_string()).collect();
         assert_eq!(args, ["--print=--help me", "--output-format", "stream-json", "--conversation=c1"]);
     }

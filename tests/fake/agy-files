@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Fake `agy --print=<prompt> --output-format stream-json` that writes, edits and deletes files in
+# $FAKE_TARGET, reporting each step (ACTIVE, once the file is changed) the way agy streams it.
+case "$1" in --print=*) ;; *) exit 1 ;; esac  # probes (version, models) change nothing
+cd "$FAKE_TARGET" || exit 1
+step() { echo "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"c\",\"step_index\":$1,\"state\":\"ACTIVE\",\"step_type\":\"tool\",\"tool_name\":\"$2\",\"tool_info\":{\"name\":\"$2\",\"parameters\":{\"Path\":\"$3\"}}}}"; }
+echo '{"event":"init","conversation_id":"c","init":{"model":"m"}}'
+sleep "${FAKE_SLEEP:-0}"
+printf 'print(1)\nprint(2)\n' > snake.py;  step 1 write_to_file "$FAKE_TARGET/snake.py"
+printf 'x\ny\n' > README;                  step 2 replace_file_content "$FAKE_TARGET/README"
+rm old.py;                                step 3 delete_file "$FAKE_TARGET/old.py"
+echo '{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"agent_response","text_delta":"done"}}'
+echo '{"event":"result","result":{"conversation_id":"c","status":"SUCCESS","response":"done\n","usage":{"input_tokens":1,"output_tokens":1}}}'

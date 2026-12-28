@@ -254,7 +254,7 @@ pub fn summarize(tasks: &[Task], configured: &[Profile], project: Option<&str>, 
             row.runs += 1;
             s.runs += 1;
             match r.status {
-                Status::Finished => {
+                Status::Finished | Status::Suspect => {
                     row.finished += 1;
                     s.finished += 1
                 }
@@ -463,7 +463,7 @@ fn status_style(s: Status) -> Style {
     Style::new().fg(match s {
         Status::Finished => th::ok(),
         Status::Failed => th::due(),
-        Status::Interrupted => th::warn(),
+        Status::Interrupted | Status::Suspect => th::warn(),
         _ => th::accent(),
     })
 }
@@ -558,7 +558,7 @@ pub struct Pager {
 }
 
 pub struct ThemePicker {
-    /// 0 = follow second-brain, i+1 = THEMES[i]
+    /// 0 = follow second-brain, i+1 = themes()[i]
     pub sel: usize,
     original: usize,
     original_follow: bool,
@@ -644,7 +644,7 @@ struct Settings {
 
 fn apply_theme_setting(follow: bool, name: Option<&str>) {
     let i = if follow { th::second_brain() } else { name.and_then(th::by_name) };
-    th::set(i.or_else(|| th::by_name("kanso-zen")).unwrap_or(0));
+    th::set(i.or_else(|| th::by_name("github-dark")).unwrap_or(0));
 }
 
 impl App {
@@ -699,7 +699,7 @@ impl App {
         let Some(p) = &self.settings else { return };
         // keep the other settings (e.g. `miso`'s vim mode)
         let mut st: Settings = std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        st.theme = Some(if self.follow_sb { "follow".into() } else { th::current().name.into() });
+        st.theme = Some(if self.follow_sb { "follow".into() } else { th::current().name.to_string() });
         if let Ok(s) = serde_json::to_string_pretty(&st) {
             let _ = std::fs::write(p, s);
         }
@@ -1046,7 +1046,7 @@ impl App {
             return;
         }
         if let Some(tp) = &mut self.theme_picker {
-            let n = th::THEMES.len() + 1;
+            let n = th::themes().len() + 1;
             match k.code {
                 KeyCode::Char('j') | KeyCode::Down | KeyCode::Tab => {
                     tp.sel = (tp.sel + 1) % n;
@@ -1611,18 +1611,19 @@ fn draw_pager(f: &mut Frame, p: &Pager) {
 
 fn draw_theme_picker(f: &mut Frame, app: &App) {
     let Some(tp) = &app.theme_picker else { return };
-    let sb = th::second_brain().map(|i| th::THEMES[i].label).unwrap_or("—");
+    let sb = th::second_brain().map(|i| th::themes()[i].label.as_ref()).unwrap_or("—");
     let mut items = vec![ListItem::new(Line::from(vec![
         Span::styled(format!(" {}", "follow second-brain"), Style::new().fg(th::text())),
         Span::styled(format!("  ({sb})"), Style::new().fg(th::faint())),
     ]))];
-    for t in th::THEMES {
+    for t in th::themes() {
         items.push(ListItem::new(Line::from(vec![
-            Span::styled(" ■ ", Style::new().fg(th::hex(t.accent)).bg(th::hex(t.bg))),
+            Span::styled(" ■ ", Style::new().fg(th::hex(&t.accent)).bg(th::hex(&t.bg))),
             Span::styled(format!(" {}", t.label), Style::new().fg(th::text())),
         ])));
     }
-    let area = centered(f.area(), 50, items.len() as u16 + 2);
+    let max_h = f.area().height.saturating_sub(2);
+    let area = centered(f.area(), 56, (items.len() as u16 + 2).min(max_h));
     f.render_widget(Clear, area);
     let mut st = ListState::default().with_selected(Some(tp.sel));
     f.render_stateful_widget(
@@ -1955,6 +1956,36 @@ fn draw_runs(f: &mut Frame, app: &mut App, s: &Summary, area: Rect) {
     );
 }
 
+/// Period of the fusion panel, in days.
+const FUSION_DAYS: u64 = 30;
+
+/// The fusion panel: per pattern the turns, the share of reviewer verdicts that accepted, the
+/// escalations and revisions, and the average extra cost of a turn. Fits 34 columns.
+fn fusion_lines(st: &crate::fusion::stats::Stats) -> Vec<Line<'static>> {
+    let mut out = vec![];
+    for p in &st.patterns {
+        out.push(Line::from(vec![
+            Span::styled(format!(" {:<9}", p.pattern), Style::new().fg(th::text()).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("{} turn{}", p.turns, if p.turns == 1 { "" } else { "s" }), Style::new().fg(th::muted())),
+        ]));
+        if p.pattern == "single" {
+            continue;
+        }
+        let accept = p.accept_pct.map_or("—".to_string(), |a| format!("{a:.0} %"));
+        out.push(Line::styled(format!("   accepted {accept} · esc {} · rev {}", p.escalations, p.revisions), Style::new().fg(th::text())));
+        let extra = if p.turns > 0 && p.extra_cost_usd > 0.0 {
+            format!("${:.3} / turn", p.extra_cost_usd / p.turns as f64)
+        } else {
+            "—".to_string()
+        };
+        out.push(Line::styled(format!("   extra cost {extra}"), Style::new().fg(th::muted())));
+    }
+    if out.is_empty() {
+        out.push(Line::styled(" no reviewed turn yet", Style::new().fg(th::muted())));
+    }
+    out
+}
+
 fn draw_routing(f: &mut Frame, app: &mut App, s: &Summary, body: Rect) {
     let [left, right] = Layout::horizontal([Constraint::Length(36), Constraint::Min(40)]).areas(body);
     let mut lines = vec![
@@ -1972,6 +2003,18 @@ fn draw_routing(f: &mut Frame, app: &mut App, s: &Summary, body: Rect) {
         lines.push(Line::from(Span::styled(" ! mostly fallback: check the", Style::new().fg(th::warn()))));
         lines.push(Line::from(Span::styled("   selector key (miso doctor)", Style::new().fg(th::warn()))));
     }
+    // the fusion panel goes under the counters when the terminal is tall enough for both
+    let fusion =
+        fusion_lines(&crate::fusion::stats::aggregate(&app.tasks, now(), FUSION_DAYS, (!app.all_projects).then_some(app.project.as_str())));
+    let want = fusion.len() as u16 + 2;
+    let need = lines.len() as u16 + 2;
+    let left = if left.height >= need + want {
+        let [top, bottom] = Layout::vertical([Constraint::Length(need), Constraint::Min(want)]).areas(left);
+        f.render_widget(Paragraph::new(fusion).block(panel(format!("fusion · {FUSION_DAYS} d"), false)), bottom);
+        top
+    } else {
+        left
+    };
     f.render_widget(Paragraph::new(lines).block(panel("routing".into(), false)), left);
 
     let focused = app.focus == Panel::Decisions;
@@ -2031,110 +2074,6 @@ fn draw_routing(f: &mut Frame, app: &mut App, s: &Summary, body: Rect) {
 }
 
 // ======================= entry points =======================
-
-/// Apply the theme saved by `miso dash` (`T`), following second-brain by default.
-pub fn load_theme_setting() {
-    let st: Settings = std::fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    apply_theme_setting(st.theme.as_deref().is_none_or(|t| t == "follow"), st.theme.as_deref());
-}
-
-/// Save a theme choice ("follow" or a theme name) for `miso` and `miso dash`.
-pub fn save_theme_setting(theme: &str) {
-    let p = settings_path();
-    let mut st: Settings = std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    st.theme = Some(theme.to_string());
-    if let Ok(s) = serde_json::to_string_pretty(&st) {
-        let _ = std::fs::write(p, s);
-    }
-}
-
-/// Whether the saved theme choice is "follow second-brain" (the default).
-pub fn theme_follows() -> bool {
-    std::fs::read_to_string(settings_path())
-        .ok()
-        .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
-        .and_then(|st| st.theme)
-        .is_none_or(|t| t == "follow")
-}
-
-/// Vim keys in `miso`'s input box: saved choice, on by default.
-pub fn load_vim_setting() -> bool {
-    std::fs::read_to_string(settings_path())
-        .ok()
-        .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
-        .and_then(|st| st.vim)
-        .unwrap_or(true)
-}
-
-pub fn save_vim_setting(on: bool) {
-    let p = settings_path();
-    let mut st: Settings = std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    st.vim = Some(on);
-    if let Ok(s) = serde_json::to_string_pretty(&st) {
-        let _ = std::fs::write(p, s);
-    }
-}
-
-/// (shown, pet, custom name) of `miso`'s companion.
-pub fn load_companion_setting() -> (bool, Option<String>, Option<String>) {
-    let st: Settings = std::fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    (st.companion.unwrap_or(true), st.companion_pet, st.companion_name)
-}
-
-pub fn save_companion_setting(on: bool, pet: &str, name: Option<&str>) {
-    let p = settings_path();
-    let mut st: Settings = std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    st.companion = Some(on);
-    st.companion_pet = Some(pet.to_string());
-    st.companion_name = name.map(String::from);
-    if let Ok(s) = serde_json::to_string_pretty(&st) {
-        let _ = std::fs::write(p, s);
-    }
-}
-
-/// Items of `miso`'s status line (None: the default).
-pub fn load_statusline_setting() -> Option<Vec<String>> {
-    let st: Settings = std::fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    st.statusline
-}
-
-pub fn save_statusline_setting(items: &[String]) {
-    let p = settings_path();
-    let mut st: Settings = std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    st.statusline = Some(items.to_vec());
-    if let Ok(s) = serde_json::to_string_pretty(&st) {
-        let _ = std::fs::write(p, s);
-    }
-}
-
-/// Miso's verb on `miso`'s working line: saved choice, on by default.
-pub fn load_spinner_setting() -> bool {
-    let st: Settings = std::fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    st.spinner.unwrap_or(true)
-}
-
-pub fn load_tools_setting() -> bool {
-    let st: Settings = std::fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    st.tools_full.unwrap_or(false)
-}
-
-pub fn save_tools_setting(full: bool) {
-    let p = settings_path();
-    let mut st: Settings = std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    st.tools_full = Some(full);
-    if let Ok(s) = serde_json::to_string_pretty(&st) {
-        let _ = std::fs::write(p, s);
-    }
-}
-
-pub fn save_spinner_setting(on: bool) {
-    let p = settings_path();
-    let mut st: Settings = std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    st.spinner = Some(on);
-    if let Ok(s) = serde_json::to_string_pretty(&st) {
-        let _ = std::fs::write(p, s);
-    }
-}
 
 pub fn settings_path() -> PathBuf {
     crate::sessions::default_dir().join("dash.json")
@@ -2243,13 +2182,30 @@ mod tests {
                     duration_ms: 4000,
                     status,
                     exit_code: Some(0),
-                    usage: Usage { input_tokens: Some(100), output_tokens: Some(10), cost_usd: cost },
+                    usage: Usage { input_tokens: Some(100), output_tokens: Some(10), cost_usd: cost, cached_input_tokens: None },
                     summary: Some(format!("msg {at}")),
                     blockers: vec![],
                     error: None,
                     model: model.map(String::from),
+                    role: None,
+                    verdict: None,
+                    issues: None,
+                    wrote_during_review: false,
                 })
                 .collect(),
+            tier: None,
+            pattern: None,
+            kind: None,
+            chain_id: None,
+            undone: false,
+            overridden: false,
+            class_rule: None,
+            continuity: None,
+            pattern_rule: None,
+            fallback: None,
+            skipped_reviewers: vec![],
+            handoff: None,
+            took_over_from: None,
         }
     }
 
@@ -2406,8 +2362,8 @@ mod tests {
         assert!(a.theme_picker.is_some());
         keys(&mut a, "jj\x1b");
         assert_eq!(th::index(), before, "Esc restores the previous theme");
-        keys(&mut a, ":theme morta\n");
-        assert_eq!(th::current().name, "morta");
+        keys(&mut a, ":theme rose-pine\n");
+        assert_eq!(th::current().name, "rose-pine");
         assert!(!a.follow_sb);
         keys(&mut a, ":theme nope\n");
         assert!(msg(&a).starts_with("E185"));
@@ -2471,6 +2427,54 @@ mod tests {
         a.set_view(View::Quotas);
         let out = render(&mut a, 170, 45);
         assert!(out.contains("41.00 %") && out.contains("timeout 45s"));
+    }
+
+    #[test]
+    fn the_fusion_panel_lists_each_pattern_with_accept_rate_and_extra_cost() {
+        use crate::fusion::stats::{PatternStats, Stats};
+        let text = |ls: Vec<Line>| ls.iter().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect::<String>()).collect::<Vec<_>>();
+        let empty = Stats {
+            days: 30,
+            tasks: 0,
+            profiles: vec![],
+            patterns: vec![],
+            rules: vec![],
+            fallbacks: vec![],
+            skipped_reviewers: vec![],
+            kinds: vec![],
+            continuity: Default::default(),
+        };
+        assert_eq!(text(fusion_lines(&empty)), vec![" no reviewed turn yet"]);
+        let st = Stats {
+            patterns: vec![
+                PatternStats {
+                    pattern: "cascade".into(),
+                    turns: 4,
+                    accept_pct: Some(75.0),
+                    escalations: 1,
+                    revisions: 0,
+                    extra_cost_usd: 0.2,
+                    main_cost_usd: 0.4,
+                },
+                PatternStats {
+                    pattern: "single".into(),
+                    turns: 9,
+                    accept_pct: None,
+                    escalations: 0,
+                    revisions: 0,
+                    extra_cost_usd: 0.0,
+                    main_cost_usd: 0.0,
+                },
+            ],
+            ..empty
+        };
+        let t = text(fusion_lines(&st));
+        assert_eq!(t[0], " cascade  4 turns");
+        assert_eq!(t[1], "   accepted 75 % · esc 1 · rev 0");
+        assert_eq!(t[2], "   extra cost $0.050 / turn");
+        assert_eq!(t[3], " single   9 turns");
+        assert_eq!(t.len(), 4);
+        assert!(t.iter().all(|l| l.chars().count() <= 34));
     }
 
     #[test]

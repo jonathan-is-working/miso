@@ -19,6 +19,10 @@ pub struct ProfileQuota {
 
 /// Query the quota sources of the given agents in parallel.
 pub fn gather(cfg: &Config, agents: &[AgentKind]) -> Vec<AgentQuota> {
+    // unit tests never call the machine's CLIs nor read its session files: no reading = plenty
+    if cfg!(test) {
+        return vec![];
+    }
     let mut handles = vec![];
     for &a in agents {
         // ACP agents report no quota
@@ -36,6 +40,52 @@ pub fn gather(cfg: &Config, agents: &[AgentKind]) -> Vec<AgentQuota> {
     handles.into_iter().filter_map(|h| h.join().ok()).collect()
 }
 
+/// How long a quota reading is reused (routing decisions follow each other closely).
+pub const CACHE_TTL_SECS: u64 = 45;
+
+#[derive(Default)]
+struct Cache {
+    /// agent name -> (read at, reading)
+    entries: std::collections::HashMap<&'static str, (u64, AgentQuota)>,
+}
+
+impl Cache {
+    /// Quotas of `agents`, re-read through `fetch` only for those whose reading is older than
+    /// the TTL at `at` (seconds).
+    fn get(&mut self, agents: &[AgentKind], at: u64, fetch: &dyn Fn(&[AgentKind]) -> Vec<AgentQuota>) -> Vec<AgentQuota> {
+        let stale: Vec<AgentKind> = agents
+            .iter()
+            .copied()
+            .filter(|&a| self.entries.get(agent_name(a)).is_none_or(|(t, _)| at.saturating_sub(*t) >= CACHE_TTL_SECS))
+            .collect();
+        if !stale.is_empty() {
+            for q in fetch(&stale) {
+                if let Some(name) =
+                    [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity].map(agent_name).into_iter().find(|n| *n == q.agent)
+                {
+                    self.entries.insert(name, (at, q));
+                }
+            }
+        }
+        agents.iter().filter_map(|&a| self.entries.get(agent_name(a)).map(|(_, q)| q.clone())).collect()
+    }
+}
+
+static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+
+/// `gather`, reusing readings younger than `CACHE_TTL_SECS` (for routing decisions).
+pub fn gather_cached(cfg: &Config, agents: &[AgentKind]) -> Vec<AgentQuota> {
+    let Ok(mut g) = CACHE.lock() else { return gather(cfg, agents) };
+    g.get_or_insert_with(Cache::default).get(agents, now(), &|a| gather(cfg, a))
+}
+
+/// Forget the cached readings: an agent just reported fresh rate limits.
+pub fn invalidate() {
+    if let Ok(mut g) = CACHE.lock() {
+        *g = None;
+    }
+}
+
 fn agent_name(a: AgentKind) -> &'static str {
     match a {
         AgentKind::Claude => "claude",
@@ -46,7 +96,7 @@ fn agent_name(a: AgentKind) -> &'static str {
 }
 
 /// Rows of `q` that limit this (agent, model).
-fn applicable<'a>(agent: AgentKind, model: Option<&str>, q: &'a AgentQuota) -> Vec<&'a QuotaRow> {
+pub(crate) fn applicable<'a>(agent: AgentKind, model: Option<&str>, q: &'a AgentQuota) -> Vec<&'a QuotaRow> {
     let m = model.unwrap_or("").to_lowercase();
     match agent {
         AgentKind::Claude => q
@@ -122,79 +172,6 @@ pub fn for_agent_model(agent: AgentKind, model: Option<&str>, qs: &[AgentQuota])
     Some(ProfileQuota { min_remaining: min, text })
 }
 
-/// One quota window, ready to draw as a gauge.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Gauge {
-    /// Model group sharing the window ("" = the whole agent), e.g. "Gemini", "Sonnet".
-    pub group: String,
-    /// "5h", "week", "day"…
-    pub window: String,
-    /// Fraction left (0.0–1.0); a window whose reset time has passed counts as full.
-    pub left: f64,
-    /// "in 2 h 10 min", "Nov 18, 7:20pm", or "" when unknown.
-    pub reset: String,
-}
-
-fn group_label(agent: &str, scope: &str) -> String {
-    let s = scope.trim();
-    match agent {
-        "antigravity" => {
-            let l = s.to_lowercase();
-            if l.contains("gemini") {
-                "Gemini".into()
-            } else if l.contains("claude") || l.contains("gpt") {
-                "Claude & GPT".into()
-            } else {
-                s.into()
-            }
-        }
-        "claude" if !s.is_empty() && !s.to_lowercase().contains("all models") => {
-            s.trim_end_matches(" only").trim_end_matches(" Only").to_string()
-        }
-        _ => String::new(),
-    }
-}
-
-fn in_precise(secs: u64) -> String {
-    match secs {
-        s if s < 3600 => format!("in {} min", (s / 60).max(1)),
-        s if s < 86400 => format!("in {} h {:02} min", s / 3600, (s % 3600) / 60),
-        s => format!("in {} d {} h", s / 86400, (s % 86400) / 3600),
-    }
-}
-
-/// Every window of an agent as gauges, grouped (whole agent first) then 5h before day/week.
-pub fn gauges(q: &AgentQuota) -> Vec<Gauge> {
-    let t = now();
-    let mut v: Vec<Gauge> = q
-        .rows
-        .iter()
-        .filter_map(|r| {
-            let used = r.used?;
-            let passed = r.resets_at.is_some_and(|at| at <= t);
-            let reset = match (r.resets_at, &r.reset_text) {
-                (Some(at), _) if at > t => in_precise(at - t),
-                (_, Some(txt)) if !passed => txt.split(" (").next().unwrap_or(txt).trim().to_string(),
-                _ => String::new(),
-            };
-            Some(Gauge {
-                group: group_label(&q.agent, &r.scope),
-                window: window_label(&r.window),
-                left: if passed { 1.0 } else { (1.0 - used).clamp(0.0, 1.0) },
-                reset,
-            })
-        })
-        .collect();
-    let rank = |w: &str| match w {
-        "5h" => 0,
-        "day" => 1,
-        "week" => 2,
-        _ => 3,
-    };
-    v.sort_by(|a, b| (!a.group.is_empty(), &a.group, rank(&a.window)).cmp(&(!b.group.is_empty(), &b.group, rank(&b.window))));
-    v
-}
-
 pub fn for_profile(p: &Profile, qs: &[AgentQuota]) -> Option<ProfileQuota> {
     for_agent_model(p.agent, p.model.as_deref(), qs)
 }
@@ -245,17 +222,27 @@ mod tests {
         // reset time passed → window counts as full
         assert_eq!(for_agent_model(AgentKind::Codex, None, &qs).unwrap().min_remaining, 1.0);
         assert!(for_agent_model(AgentKind::Codex, None, &[]).is_none());
+    }
 
-        let g = gauges(&qs[1]);
-        assert_eq!(
-            g.iter().map(|g| (g.group.as_str(), g.window.as_str())).collect::<Vec<_>>(),
-            [("Claude & GPT", "week"), ("Gemini", "5h")]
-        );
-        assert!((g[0].left - 0.03).abs() < 1e-9);
-        let g = gauges(&qs[0]);
-        assert_eq!((g[0].group.as_str(), g[0].window.as_str()), ("", "5h"));
-        assert!(g[0].reset.starts_with("in 1 h 5") || g[0].reset == "in 2 h 00 min", "{}", g[0].reset);
-        assert_eq!((g[2].group.as_str(), g[2].window.as_str()), ("Sonnet", "week"));
-        assert_eq!(gauges(&qs[2])[0].left, 1.0, "reset passed → full");
+    #[test]
+    fn cache_reuses_readings_for_45_seconds_per_agent() {
+        use std::cell::RefCell;
+        let calls: RefCell<Vec<Vec<AgentKind>>> = RefCell::new(vec![]);
+        let fetch = |a: &[AgentKind]| {
+            calls.borrow_mut().push(a.to_vec());
+            a.iter().map(|k| q(agent_name(*k), vec![("", Window::Week, 0.5, None)])).collect()
+        };
+        let mut c = Cache::default();
+        let both = [AgentKind::Claude, AgentKind::Codex];
+        assert_eq!(c.get(&both, 1000, &fetch).len(), 2);
+        assert_eq!(c.get(&both, 1044, &fetch).len(), 2);
+        assert_eq!(calls.borrow().len(), 1, "still fresh at 44 s");
+        // a new agent is read alone; the others stay cached
+        c.get(&[AgentKind::Claude, AgentKind::Antigravity], 1044, &fetch);
+        assert_eq!(calls.borrow().last().unwrap(), &vec![AgentKind::Antigravity]);
+        // expired: read again
+        c.get(&both, 1045, &fetch);
+        assert_eq!(calls.borrow().last().unwrap(), &vec![AgentKind::Claude, AgentKind::Codex]);
+        assert_eq!(calls.borrow().len(), 3);
     }
 }

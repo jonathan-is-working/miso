@@ -64,3 +64,22 @@ of your quota.
 - codex: nothing; `codex exec --json` has no rate-limit field. Quotas come from
   `codex app-server` (see `src/quotas.rs`).
 - agy: nothing.
+
+## Subagents
+
+`claude/subagent.jsonl`, `codex/subagent.jsonl` and `antigravity/subagent.jsonl` were recorded on
+2026-12-23 (claude 2.1.352 with haiku, codex 0.179.0 with luna, agy 1.6.3 with Gemini Helium)
+from a throwaway folder of four files, asked to use the CLI's own subagent
+("Explore", "fast_explorer", "research") to list them and count them. Streaming deltas, thinking
+blocks and the init tool lists were dropped, paths were made generic; every other line is as
+printed. They show what each CLI reports about its subagents:
+
+- claude: `system` events `task_started` / `task_progress` (activity, exact token total) /
+  `task_notification` (status); the `Agent` call itself returns "Async agent launched" at once.
+- codex: only the `collab_tool_call` item of `spawn_agent` (receiver thread id, no prompt, no
+  state, no end).
+- agy: a `subagent` step (`type_name`, `role`, `initial_prompt`), acknowledged at once; its answer
+  comes back as a `system_message` step.
+- agy `subagent_parallel.jsonl` is not a recording: it is the real `subagent` turn with a second
+  parallel subagent (hand-edited, same step shapes). The `system_message` steps carry no subagent
+  id, so each one ends the oldest running agent only.

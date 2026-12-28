@@ -56,9 +56,18 @@ pub struct Decision {
     pub selector_usage: Option<LlmUsage>,
     /// Whether the small LLM was actually called (even if its answer was rejected).
     pub selector_called: bool,
+    /// The selector found the answer worth a review pass (fusion tiers only; eco never sets it).
+    #[serde(default)]
+    pub review_worth: bool,
+    /// The fusion table rule that set the class this turn required (fusion tiers only).
+    #[serde(default)]
+    pub class_rule: Option<String>,
+    /// The continuity step's outcome when a conversation had a holder (fusion tiers only).
+    #[serde(default)]
+    pub continuity: Option<crate::fusion::continuity::Record>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ManualChoice {
     pub profile: Option<String>,
     pub agent: Option<String>,
@@ -137,6 +146,9 @@ pub fn resolve_manual(cfg: &Config, choice: &ManualChoice, exe_available: &dyn F
                 strengths: vec![],
                 notes: None,
                 cost_tier: None,
+                class: crate::fusion::Class::Balanced,
+                class_defaulted: false,
+                roles: vec![],
                 extra_args: vec![],
             },
             _ => {
@@ -159,6 +171,9 @@ pub fn resolve_manual(cfg: &Config, choice: &ManualChoice, exe_available: &dyn F
         reason: "explicitly requested configuration".into(),
         selector_usage: None,
         selector_called: false,
+        review_worth: false,
+        class_rule: None,
+        continuity: None,
     })
 }
 
@@ -186,48 +201,117 @@ pub fn select_auto(
             reason: "only admissible configuration".into(),
             selector_usage: None,
             selector_called: false,
+            review_worth: false,
+            class_rule: None,
+            continuity: None,
         });
     }
     if let Some(d) = resolve_local(cfg, admissible, request, quota_left) {
         return Ok(d);
     }
-    let fallback = |why: String, usage: Option<LlmUsage>| -> Result<Decision, String> {
-        match admissible.iter().find(|p| p.id == cfg.reference) {
-            Some(p) => Ok(Decision {
-                profile: (*p).clone(),
-                reason: why.clone(),
-                source: Source::Fallback(why),
-                selector_usage: usage,
-                selector_called: false,
-            }),
-            None => Err(format!("{why}; and the reference configuration \"{}\" is not admissible", cfg.reference)),
-        }
-    };
     let Some(llm) = llm else {
-        return fallback("LLM selector not configured or API key missing".into(), None);
+        return fallback_decision(cfg, admissible, "LLM selector not configured or API key missing".into(), None);
     };
     let (system, user) = build_prompt(cfg, admissible, request, project_summary, quota);
+    ask(cfg, admissible, llm, &system, &user)
+}
+
+/// Final choice among the candidates the fusion policy left: no rule, no quota dominance
+/// (the policy did both); one candidate is the answer, otherwise one selector call.
+pub fn select_fusion(
+    cfg: &Config,
+    admissible: &[&Profile],
+    request: &str,
+    project_summary: &str,
+    llm: Option<LlmFn>,
+    quota: &dyn Fn(&Profile) -> Option<String>,
+    fx: &FusionPrompt,
+) -> Result<Decision, String> {
+    if admissible.is_empty() {
+        return Err("no admissible configuration (see `miso profiles`)".into());
+    }
+    if admissible.len() == 1 && cfg.efforts.get(&admissible[0].id).is_none_or(|l| l.len() < 2) {
+        return Ok(local(admissible[0], Source::SingleCandidate, "only configuration left after the capability filter".into()));
+    }
+    let Some(llm) = llm else {
+        return fallback_decision(cfg, admissible, "LLM selector not configured or API key missing".into(), None);
+    };
+    let (system, user) = build_prompt_fusion(cfg, admissible, request, project_summary, quota, fx);
+    ask(cfg, admissible, llm, &system, &user)
+}
+
+fn fallback_decision(cfg: &Config, admissible: &[&Profile], why: String, usage: Option<LlmUsage>) -> Result<Decision, String> {
+    match admissible.iter().find(|p| p.id == cfg.reference) {
+        Some(p) => Ok(Decision {
+            profile: (*p).clone(),
+            reason: why.clone(),
+            source: Source::Fallback(why),
+            selector_usage: usage,
+            selector_called: false,
+            review_worth: false,
+            class_rule: None,
+            continuity: None,
+        }),
+        None => Err(format!("{why}; and the reference configuration \"{}\" is not admissible", cfg.reference)),
+    }
+}
+
+/// One selector call and the validation of its answer (reference configuration on failure).
+fn ask(cfg: &Config, admissible: &[&Profile], llm: LlmFn, system: &str, user: &str) -> Result<Decision, String> {
+    let fallback = |why: String, usage: Option<LlmUsage>| fallback_decision(cfg, admissible, why, usage);
     let called = |d: Result<Decision, String>| d.map(|d| Decision { selector_called: true, ..d });
-    let reply = match llm(&system, &user) {
+    let reply = match llm(system, user) {
         Ok(r) => r,
         Err(e) => return called(fallback(format!("selector failed ({e})"), None)),
     };
     called(match parse_reply(&reply.text, admissible) {
-        Ok((id, reason, effort)) => {
+        Ok(Parsed { id, reason, effort, review_worth }) => {
             let p = admissible.iter().find(|p| p.id == id).expect("validated id");
             let mut profile = (*p).clone();
             // the selector may tune the reasoning effort among those the model accepts
             if let Some(e) = effort.filter(|e| cfg.efforts.get(&p.id).is_some_and(|l| l.contains(e))) {
                 profile.effort = Some(e);
             }
-            Ok(Decision { profile, source: Source::Llm, reason, selector_usage: reply.usage, selector_called: true })
+            Ok(Decision {
+                profile,
+                source: Source::Llm,
+                reason,
+                selector_usage: reply.usage,
+                selector_called: true,
+                review_worth,
+                class_rule: None,
+                continuity: None,
+            })
         }
         Err(why) => fallback(why, reply.usage),
     })
 }
 
 fn local(profile: &Profile, source: Source, reason: String) -> Decision {
-    Decision { profile: profile.clone(), source, reason, selector_usage: None, selector_called: false }
+    Decision {
+        profile: profile.clone(),
+        source,
+        reason,
+        selector_usage: None,
+        selector_called: false,
+        review_worth: false,
+        class_rule: None,
+        continuity: None,
+    }
+}
+
+/// The first `[[rule]]` whose text appears in the request and whose profile is admissible.
+pub fn resolve_rule(cfg: &Config, admissible: &[&Profile], request: &str) -> Option<Decision> {
+    let lower = request.to_lowercase();
+    for r in &cfg.rules {
+        let Some(hit) = r.contains.iter().find(|c| !c.trim().is_empty() && lower.contains(&c.to_lowercase())) else {
+            continue;
+        };
+        if let Some(p) = admissible.iter().find(|p| p.id == r.profile) {
+            return Some(local(p, Source::Rule, format!("rule: contains \"{}\"", clean(hit, 40))));
+        }
+    }
+    None
 }
 
 /// Deterministic stage between admissibility and the LLM: first matching rule whose profile is
@@ -238,14 +322,8 @@ pub fn resolve_local(
     request: &str,
     quota_left: &dyn Fn(&Profile) -> Option<f64>,
 ) -> Option<Decision> {
-    let lower = request.to_lowercase();
-    for r in &cfg.rules {
-        let Some(hit) = r.contains.iter().find(|c| !c.trim().is_empty() && lower.contains(&c.to_lowercase())) else {
-            continue;
-        };
-        if let Some(p) = admissible.iter().find(|p| p.id == r.profile) {
-            return Some(local(p, Source::Rule, format!("rule: contains \"{}\"", clean(hit, 40))));
-        }
+    if let Some(d) = resolve_rule(cfg, admissible, request) {
+        return Some(d);
     }
     // Quota dominance needs a known quota everywhere: an unknown one could be the better pick.
     let threshold = cfg.avoid_below_pct / 100.0;
@@ -276,10 +354,22 @@ struct SelectorOutput {
     reason: String,
     #[serde(default)]
     uncertain: bool,
+    /// Fusion tiers: the answer is worth a review pass.
+    #[serde(default)]
+    review_worth: bool,
+}
+
+/// A validated selector reply.
+#[derive(Debug, PartialEq)]
+pub struct Parsed {
+    pub id: String,
+    pub reason: String,
+    pub effort: Option<String>,
+    pub review_worth: bool,
 }
 
 /// Validate the selector's JSON. Err(explanation) → caller falls back.
-pub fn parse_reply(text: &str, admissible: &[&Profile]) -> Result<(String, String, Option<String>), String> {
+pub fn parse_reply(text: &str, admissible: &[&Profile]) -> Result<Parsed, String> {
     let start = text.find('{');
     let end = text.rfind('}');
     let json = match (start, end) {
@@ -295,7 +385,12 @@ pub fn parse_reply(text: &str, admissible: &[&Profile]) -> Result<(String, Strin
     }
     let reason = clean(&out.reason, 240);
     let effort = out.effort.map(|e| clean(&e, 20).to_lowercase()).filter(|e| !e.is_empty());
-    Ok((out.selected_config_id, if reason.is_empty() { "(no reason given)".into() } else { reason }, effort))
+    Ok(Parsed {
+        id: out.selected_config_id,
+        reason: if reason.is_empty() { "(no reason given)".into() } else { reason },
+        effort,
+        review_worth: out.review_worth,
+    })
 }
 
 /// Strip control characters and truncate text coming from the LLM before display.
@@ -316,7 +411,40 @@ pub fn build_prompt(
     project_summary: &str,
     quota: &dyn Fn(&Profile) -> Option<String>,
 ) -> (String, String) {
-    let system = "You route a software-development request to ONE coding-agent configuration \
+    build_prompt_inner(cfg, admissible, request, project_summary, quota, None)
+}
+
+/// What the fusion prompt adds to the eco one.
+pub struct FusionPrompt<'a> {
+    /// `Signals::line()`.
+    pub signals: String,
+    pub required: crate::fusion::Class,
+    /// Previous exchanges, oldest first (the newest 3 are shown).
+    pub exchanges: &'a [crate::fusion::Exchange],
+}
+
+/// Selector prompt of the fusion tiers: the eco prompt, plus the signals, the class the task
+/// needs, each candidate's class and a summary of the latest exchanges.
+pub fn build_prompt_fusion(
+    cfg: &Config,
+    admissible: &[&Profile],
+    request: &str,
+    project_summary: &str,
+    quota: &dyn Fn(&Profile) -> Option<String>,
+    fx: &FusionPrompt,
+) -> (String, String) {
+    build_prompt_inner(cfg, admissible, request, project_summary, quota, Some(fx))
+}
+
+fn build_prompt_inner(
+    cfg: &Config,
+    admissible: &[&Profile],
+    request: &str,
+    project_summary: &str,
+    quota: &dyn Fn(&Profile) -> Option<String>,
+    fx: Option<&FusionPrompt>,
+) -> (String, String) {
+    let mut system = "You route a software-development request to ONE coding-agent configuration \
 (agent CLI, model, effort). The user has a subscription to each agent, each with its own quota. \
 Goal: get the task done well while spreading usage so no agent runs out. Size the configuration \
 to the request: a greeting, a question or a small edit does not need the strongest model or a \
@@ -331,9 +459,33 @@ Reply with ONE JSON object and nothing else: {\"selected_config_id\": <one liste
 \"reason\": <max 25 words, in English>, \"uncertain\": <true if the listed \
 information is insufficient to prefer an option over the reference>}."
         .to_string();
+    if fx.is_some() {
+        system.push_str(
+            " Fusion mode: every listed candidate already has the capability class the task needs, \
+and quota is a constraint, not the goal: choose the configuration that does the task best, using \
+the signals and the latest exchanges. Add \"review_worth\": <true when the answer would deserve an \
+independent review because it is risky, wide or hard to verify, else false> to the JSON object.",
+        );
+    }
     let mut user = String::new();
     user.push_str("Request:\n");
     user.push_str(&truncate(request, 4000));
+    if let Some(fx) = fx {
+        user.push_str(&format!("\n\nSignals: {}\nRequired class: {}", fx.signals, fx.required));
+        let recent = &fx.exchanges[fx.exchanges.len().saturating_sub(3)..];
+        if !recent.is_empty() {
+            user.push_str("\n\nLatest exchanges (oldest first):\n");
+            for e in recent {
+                let files = if e.files.is_empty() { "none".to_string() } else { e.files.join(", ") };
+                user.push_str(&format!(
+                    "- user: {}\n  reply: {}\n  files touched: {}\n",
+                    clean(&e.user, 300),
+                    clean(&e.reply, 300),
+                    clean(&files, 300)
+                ));
+            }
+        }
+    }
     user.push_str("\n\nProject: ");
     user.push_str(project_summary);
     user.push_str("\n\nCandidates (strengths/notes are declared by the user; cost_tier is an estimate):\n");
@@ -354,6 +506,9 @@ information is insufficient to prefer an option over the reference>}."
         if let Some(l) = cfg.efforts.get(&p.id) {
             user.push_str(&format!("; efforts={}", l.join("|")));
         }
+        if fx.is_some() {
+            user.push_str(&format!("; class={}", p.class));
+        }
         user.push_str(&format!("; cost_tier={}", p.cost_tier.as_deref().unwrap_or("unknown")));
         user.push_str(&format!("; quota_left={}\n", quota(p).unwrap_or_else(|| "unknown".into())));
     }
@@ -372,10 +527,31 @@ fn truncate(s: &str, max: usize) -> String {
 /// Ask one installed agent CLI (its own login, no API key) in print mode: no tools, no
 /// saved session, neutral cwd (temp dir), prompt on stdin when the CLI supports it.
 pub fn call_cli(exe: &std::path::Path, a: &SelectorAgent, timeout_secs: u64, system: &str, user: &str) -> Result<LlmReply, String> {
-    use std::io::{Read, Write};
-    use std::process::{Command, Stdio};
+    let (mut cmd, stdin_text) = build_cli_command(exe, a, system, user)?;
+    cmd.current_dir(std::env::temp_dir());
+    let o = crate::proc::run_with_timeout(&mut cmd, stdin_text.as_deref(), Duration::from_secs(timeout_secs))
+        .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
+    if o.timed_out {
+        return Err(format!("timed out after {timeout_secs} s"));
+    }
+    if !o.success() {
+        let why = clean(o.stderr.lines().last().unwrap_or(""), 120);
+        return Err(if why.is_empty() { format!("exit code {}", o.code()) } else { format!("exit code {}: {why}", o.code()) });
+    }
+    let out = o.stdout;
+    parse_cli_reply(a.agent, &out)
+}
+
+/// The command to run for a selector call, and the text to write on its stdin.
+fn build_cli_command(
+    exe: &std::path::Path,
+    a: &SelectorAgent,
+    system: &str,
+    user: &str,
+) -> Result<(std::process::Command, Option<String>), String> {
+    use std::process::Command;
     let mut cmd = Command::new(exe);
-    let mut stdin_text = None;
+    let stdin_text;
     match a.agent {
         AgentKind::Claude => {
             cmd.args(["-p", "--output-format", "json", "--tools", "", "--no-session-persistence", "--strict-mcp-config"]);
@@ -389,8 +565,9 @@ pub fn call_cli(exe: &std::path::Path, a: &SelectorAgent, timeout_secs: u64, sys
             stdin_text = Some(user.to_string());
         }
         AgentKind::Antigravity => {
-            cmd.arg(format!("--print={system}\n\n{user}"));
-            cmd.args(["--output-format", "json", "--disable-slash-commands"]);
+            // the prompt goes on stdin (one NDJSON message): no argv size limit, not visible in `ps`
+            cmd.args(["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"]);
+            stdin_text = Some(format!("{}\n", serde_json::json!({"event": "user", "message": {"content": format!("{system}\n\n{user}")}})));
             if let Some(m) = &a.model {
                 cmd.arg(format!("--model={m}"));
             }
@@ -411,39 +588,7 @@ pub fn call_cli(exe: &std::path::Path, a: &SelectorAgent, timeout_secs: u64, sys
         }
         AgentKind::Acp => return Err("an ACP agent cannot be the selector".into()),
     }
-    let mut child = cmd
-        .current_dir(std::env::temp_dir())
-        .stdin(if stdin_text.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
-    if let (Some(t), Some(mut w)) = (stdin_text, child.stdin.take()) {
-        let _ = w.write_all(t.as_bytes());
-    }
-    let mut out = child.stdout.take().expect("piped");
-    let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = out.read_to_string(&mut s);
-        s
-    });
-    let start = std::time::Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break st,
-            Ok(None) if start.elapsed() < Duration::from_secs(timeout_secs) => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("timed out after {timeout_secs} s"));
-            }
-        }
-    };
-    let out = reader.join().unwrap_or_default();
-    if !status.success() {
-        return Err(format!("exit code {}", status.code().unwrap_or(-1)));
-    }
-    parse_cli_reply(a.agent, &out)
+    Ok((cmd, stdin_text))
 }
 
 /// Extract the answer and token usage from a CLI's print-mode output. Cost is not
@@ -464,7 +609,17 @@ pub fn parse_cli_reply(agent: AgentKind, out: &str) -> Result<LlmReply, String> 
             Ok(LlmReply { text: v["result"].as_str().unwrap_or_default().to_string(), usage: usage(input, u["output_tokens"].as_u64()) })
         }
         AgentKind::Antigravity => {
-            let v: serde_json::Value = serde_json::from_str(out.trim()).map_err(|_| "sortie d'agy illisible".to_string())?;
+            // `--output-format json` gives one object; `stream-json` gives lines, the last event being `result`
+            let whole = serde_json::from_str::<serde_json::Value>(out.trim()).ok().filter(|v| v["event"].is_null());
+            let v = whole
+                .or_else(|| {
+                    out.lines()
+                        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                        .filter(|v| v["event"] == "result")
+                        .map(|v| v["result"].clone())
+                        .next_back()
+                })
+                .ok_or_else(|| "sortie d'agy illisible".to_string())?;
             if v["status"].as_str().is_some_and(|s| s != "SUCCESS") {
                 return Err(format!("agy: status {}", clean(v["status"].as_str().unwrap_or("?"), 40)));
             }
@@ -609,6 +764,28 @@ mod tests {
     }
 
     #[test]
+    fn agy_selector_prompt_goes_on_stdin_not_in_argv() {
+        let a = SelectorAgent { agent: AgentKind::Antigravity, model: Some("m".into()), effort: None };
+        let (cmd, stdin) = build_cli_command(std::path::Path::new("agy"), &a, "SYS", "USER PROMPT").unwrap();
+        let args: Vec<String> = cmd.get_args().map(|x| x.to_string_lossy().into_owned()).collect();
+        assert!(args.iter().all(|x| !x.contains("USER PROMPT") && !x.contains("SYS")), "{args:?}");
+        assert!(args.contains(&"--input-format".to_string()) && args.contains(&"--model=m".to_string()));
+        let line: serde_json::Value = serde_json::from_str(stdin.unwrap().trim()).unwrap();
+        assert_eq!(line["event"], "user");
+        assert!(line["message"]["content"].as_str().unwrap().contains("USER PROMPT"));
+    }
+
+    #[test]
+    fn agy_stream_json_result_is_parsed() {
+        let out = "{\"event\":\"init\",\"init\":{}}\n{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"PONG\",\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}}\n";
+        let r = parse_cli_reply(AgentKind::Antigravity, out).unwrap();
+        assert_eq!(r.text, "PONG");
+        assert_eq!(r.usage.unwrap().input_tokens, 5);
+        let bad = "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"response\":\"\"}}";
+        assert!(parse_cli_reply(AgentKind::Antigravity, bad).is_err());
+    }
+
+    #[test]
     fn acp_default_model_means_the_profile_without_a_model_else_an_ad_hoc_one() {
         let c = Config::parse(
             r#"reference = "a-m"
@@ -641,6 +818,49 @@ model = "m2"
         c2.profiles.push(Profile { id: "a-def".into(), model: None, mode: None, ..c.profiles[1].clone() });
         let p = resolve_manual(&c2, &ManualChoice { agent: Some("acp:x".into()), ..Default::default() }, &all).unwrap().profile;
         assert_eq!(p.id, "a-def");
+    }
+
+    #[test]
+    fn review_worth_is_optional_and_defaults_to_false() {
+        let c = cfg();
+        let cands: Vec<&Profile> = c.profiles.iter().collect();
+        let id = &cands[0].id;
+        let base = format!("{{\"selected_config_id\":\"{id}\",\"reason\":\"r\",\"uncertain\":false");
+        assert!(!parse_reply(&format!("{base}}}"), &cands).unwrap().review_worth);
+        assert!(parse_reply(&format!("{base},\"review_worth\":true}}"), &cands).unwrap().review_worth);
+        assert!(!parse_reply(&format!("{base},\"review_worth\":false}}"), &cands).unwrap().review_worth);
+        assert!(parse_reply(&format!("{base},\"review_worth\":\"yes\"}}"), &cands).is_err());
+    }
+
+    #[test]
+    fn fusion_prompt_adds_signals_classes_and_the_last_three_exchanges() {
+        use crate::fusion::{Class, Exchange};
+        let c = cfg();
+        let cands: Vec<&Profile> = c.profiles.iter().collect();
+        let ex = |i: usize| Exchange {
+            user: format!("user{i} {}", "u".repeat(400)),
+            reply: format!("reply{i} {}", "r".repeat(400)),
+            files: vec![format!("src/f{i}.rs")],
+        };
+        let all: Vec<Exchange> = (0..5).map(ex).collect();
+        let fx = FusionPrompt {
+            signals: "kind=bugfix; scope=small; risk=low; continuation=false; paths=0".into(),
+            required: Class::Balanced,
+            exchanges: &all,
+        };
+        let (sys, user) = build_prompt_fusion(&c, &cands, "fix it", "", &|_| None, &fx);
+        assert!(sys.contains("review_worth"));
+        assert!(user.starts_with("Request:\nfix it\n\nSignals: kind=bugfix"));
+        assert!(user.contains("Required class: balanced"));
+        assert!(user.contains("class=balanced") || user.contains("class=fast") || user.contains("class=frontier"));
+        assert!(!user.contains("user1 ") && user.contains("user2 ") && user.contains("user4 "), "only the last three");
+        assert!(user.contains("files touched: src/f4.rs"));
+        // each side is cut at 300 characters
+        let line = user.lines().find(|l| l.contains("user4")).unwrap();
+        assert!(line.chars().count() < 330, "{}", line.chars().count());
+        // the eco prompt is the same text as before, without any of it
+        let (esys, euser) = build_prompt(&c, &cands, "fix it", "", &|_| None);
+        assert!(!esys.contains("review_worth") && !euser.contains("Signals:") && !euser.contains("class="));
     }
 
     #[test]

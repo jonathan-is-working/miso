@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Fake `codex` for the fusion tests: a judge that answers FAKE_VERDICT (accept | reject | revise)
+# as a structured verdict. FAKE_LOG records argv; the prompt is read from stdin.
+echo "$*" >> "${FAKE_LOG:-/dev/null}"
+case "$1" in app-server) exit 1 ;; esac
+prompt=$(cat)
+[ -n "$FAKE_PROMPTS" ] && printf '%s' "$prompt" | python3 -c 'import json,sys; print(json.dumps(["codex", sys.argv[1], sys.stdin.read()]))' "$*" >> "$FAKE_PROMPTS"
+sleep "${FAKE_JUDGE_SLEEP:-0}"
+echo "judge saw: $(printf '%s' "$prompt" | head -c 40 | tr '\n' ' ')" >> "${FAKE_LOG:-/dev/null}"
+echo '{"type":"thread.started","thread_id":"fake-codex-session"}'
+echo '{"type":"turn.started"}'
+case "${FAKE_VERDICT:-accept}" in
+  accept) body='{"verdict":"accept","issues":[],"summary":"looks right"}' ;;
+  reject) body='{"verdict":"reject","issues":[{"severity":"high","file":"hello.txt","line":1,"message":"the greeting is wrong"},{"severity":"low","file":"hello.txt","line":1,"message":"missing newline"}],"summary":"wrong"}' ;;
+  revise-high) body='{"verdict":"revise","issues":[{"severity":"high","file":"hello.txt","line":1,"message":"fix the greeting"}],"summary":"fix"}' ;;
+  revise) body='{"verdict":"revise","issues":[{"severity":"medium","file":"hello.txt","line":1,"message":"tweak the greeting"}],"summary":"small fix"}' ;;
+esac
+text=$(printf '```json\n%s\n```' "$body" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')
+echo "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"agent_message\",\"text\":$text}}"
+echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":20,"reasoning_output_tokens":0}}'

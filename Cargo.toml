@@ -23,9 +23,7 @@ ratatui = "0.29"
 portable-pty = "0.8"
 vt100 = "0.15"
 libc = "0.2"
-unicode-width = "0.2"
-pulldown-cmark = { version = "0.13", default-features = false }
-flate2 = "1"
 base64 = "0.22"
+tungstenite = "0.26"
 
 [dev-dependencies]

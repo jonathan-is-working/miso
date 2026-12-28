@@ -1,0 +1,10 @@
+{"type":"thread.started","thread_id":"01a2a2df-73e5-7630-909e-ce9b47f4c5b3"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"tool_call","tool":"exec"}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'pwd; rg --files | wc -l'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'pwd; rg --files | wc -l'","aggregated_output":"/tmp/work\n4\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_0","type":"tool_call","tool":"exec"}}
+{"type":"item.started","item":{"id":"item_2","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"01a2a2df-73e5-7630-909e-ce9b47f4c5b3","receiver_thread_ids":["01a2a2df-8d86-79c3-a17f-141b4e8fb8cd"],"prompt":null,"agents_states":{},"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"01a2a2df-73e5-7630-909e-ce9b47f4c5b3","receiver_thread_ids":["01a2a2df-8d86-79c3-a17f-141b4e8fb8cd"],"prompt":null,"agents_states":{},"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"There are 4 files in this folder.","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":44128,"cached_input_tokens":29332,"cache_write_input_tokens":0,"output_tokens":103,"reasoning_output_tokens":0}}

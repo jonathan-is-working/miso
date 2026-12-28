@@ -6,11 +6,21 @@ pub mod acp;
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
+pub mod codex_app;
+pub mod codex_rollout;
+pub mod image;
 #[cfg(test)]
 mod replay;
 
 use crate::registry::{AgentKind, Config, Profile};
+use serde_json::Value;
 use std::process::Command;
+
+/// `SubagentEnd` id for a CLI that does not say which subagent came back: every running one ends.
+pub const ALL_SUBAGENTS: &str = "*";
+/// `SubagentEnd` id for a CLI that reports a handback without saying whose: the one running the
+/// longest ends (agy's `system_message` step), the others keep working.
+pub const OLDEST_SUBAGENT: &str = "<oldest>";
 
 /// Normalized events extracted from a CLI's output.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +62,8 @@ pub enum Event {
         output_tokens: Option<u64>,
         cost_usd: Option<f64>,
     },
+    /// How much of the input of the last [`Event::Usage`] was read from the prompt cache.
+    CachedInput(u64),
     /// The agent's plan / to-do list, replaced as a whole at each update: (status, step), status
     /// being pending | in_progress | completed.
     Plan(Vec<(String, String)>),
@@ -61,12 +73,100 @@ pub enum Event {
         used: Option<u64>,
         window: Option<u64>,
     },
+    /// A subagent the CLI spawned itself starts (Claude Agent/Task tool, Codex spawn_agent, Agy
+    /// invoke_subagent): `id` keys the later events, `name` is its type, `task` what it was asked.
+    SubagentStart {
+        id: String,
+        name: String,
+        task: String,
+    },
+    /// What a running subagent does now (its latest tool) and its tokens: `tokens_add` is added
+    /// to its total, `tokens` replaces the total when the CLI reports one.
+    SubagentProgress {
+        id: String,
+        activity: Option<String>,
+        tokens_add: u64,
+        tokens: Option<u64>,
+    },
+    /// Nothing arrived for a moment (serve only): lets a throttled update go out late.
+    Tick,
+    /// A message of the user the agent took in while it worked (a steer), echoed by the CLI once
+    /// it reached the conversation: its text and the id the message was sent with, when the CLI
+    /// gives it back.
+    UserText {
+        text: String,
+        id: Option<String>,
+    },
+    /// A steer reached the conversation (serve only: made from [`Event::UserText`] with the
+    /// message the client sent).
+    Steered {
+        client_id: Option<String>,
+        items: Vec<serde_json::Value>,
+    },
+    /// A subagent ended.
+    SubagentEnd {
+        id: String,
+        ok: bool,
+    },
+    /// The agent waits for the user's permission (`chat.permissions = "ask"`).
+    Approval(Box<Approval>),
+    /// The agent no longer waits for its request `id`.
+    ApprovalCancelled {
+        id: Value,
+    },
+    /// The request to the client `request` is over (serve only): answered, or dropped.
+    ApprovalResolved {
+        request: String,
+        call: String,
+        allowed: bool,
+    },
     /// End of turn as reported by the agent. `ok=false` → technical failure.
     Result {
         ok: bool,
         detail: Option<String>,
         final_text: Option<String>,
     },
+}
+
+/// A permission an agent asks for while it works.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Approval {
+    /// The agent's own id of the request: its answer carries it back.
+    pub id: Value,
+    /// Id of the tool call it is about.
+    pub call: String,
+    pub ask: Asked,
+    /// Id of the request sent to the client (serve only, empty until then).
+    pub request: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Asked {
+    /// Claude: a tool and its input.
+    Tool { name: String, input: Value, note: Option<String> },
+    /// Codex: the parameters of its command approval request.
+    Command { params: Value },
+    /// Codex: the parameters of its file approval request, with the patch it is about.
+    Files { params: Value, changes: Vec<Value> },
+    /// Anything Miso cannot put to the user: refused.
+    Unsupported,
+}
+
+/// The user's answer. Whatever is not clearly a yes is [`Answer::Decline`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Accept,
+    AcceptForSession,
+    /// Refused: the agent goes on.
+    Decline,
+    /// Refused, and the turn stops.
+    Cancel,
+}
+
+impl Answer {
+    pub fn allows(self) -> bool {
+        matches!(self, Answer::Accept | Answer::AcceptForSession)
+    }
 }
 
 /// One quota window as reported in the CLI's own event stream.
@@ -85,6 +185,8 @@ pub struct Launch<'a> {
     pub exe: &'a str,
     pub profile: &'a Profile,
     pub prompt: &'a str,
+    /// Images attached to the prompt, read and checked already (empty for most launches).
+    pub images: &'a [image::Image],
     /// Native session id to resume, if this is a continuation.
     pub resume: Option<&'a str>,
 }
@@ -134,7 +236,28 @@ pub trait Adapter {
     /// `l.prompt` as first message. `new_session` is a UUID the CLI may adopt as its
     /// session id (only claude supports choosing it). Used by the embedded terminal.
     fn interactive_args(&self, l: &Launch, new_session: &str) -> Vec<String>;
+    /// Whether this launch keeps the agent's stdin open to feed it messages while it works (the
+    /// served turn of an agent that takes input mid-turn). The first message is the prompt.
+    fn live_input(&self, _l: &Launch) -> bool {
+        false
+    }
+    /// What a launch that does not keep its stdin open writes on it.
+    fn stdin_text(&self, l: &Launch) -> String {
+        l.prompt.to_string()
+    }
+    /// One message as the agent reads it on a live stdin (without the newline), with its own id.
+    fn input_line(&self, text: &str, _id: &str) -> String {
+        text.to_string()
+    }
+    /// The same with images, for an agent that takes them natively on its stdin.
+    fn input_line_with_images(&self, text: &str, id: &str, _images: &[image::Image]) -> String {
+        self.input_line(text, id)
+    }
 }
+
+/// The flag that makes a Claude launch read its messages as stream-json: added to the served
+/// turns only, the adapter reads it back to know the stdin stays open.
+pub const CLAUDE_LIVE_FLAG: &str = "--replay-user-messages";
 
 /// The session id miso picks for an interactive launch, when the CLI lets it choose one.
 pub fn session_to_adopt(adapter: &dyn Adapter, new_session: &str) -> Option<String> {
@@ -160,7 +283,17 @@ pub fn for_profile(cfg: &Config, p: &Profile) -> Box<dyn Adapter> {
 
 /// How the profile's agent honours the permission level.
 pub fn profile_fit(cfg: &Config, p: &Profile, level: &str) -> Fit {
-    resolve_level(for_profile(cfg, p).capabilities().permission_levels, level)
+    agent_fit(p.agent, for_profile(cfg, p).capabilities().permission_levels, level)
+}
+
+/// `ask` is not a step of [`LEVELS`] (no other level may fall back to it): only claude and codex
+/// can put their requests to the user, the others run as `edits`.
+fn agent_fit(kind: AgentKind, native: &[&'static str], level: &str) -> Fit {
+    match level {
+        ASK if matches!(kind, AgentKind::Claude | AgentKind::Codex) => Fit::Native,
+        ASK => resolve_level(native, "edits").or_stricter("edits"),
+        _ => resolve_level(native, level),
+    }
 }
 
 /// The session mode of an ACP profile that enforces `level`: the level is resolved first (a
@@ -181,7 +314,27 @@ pub fn profile_permission_warning(cfg: &Config, p: &Profile, level: &str) -> Opt
             "{} has no '{level}' mode: it runs as '{to}' and may do more than asked (for instance run commands)",
             p.agent_name()
         )),
+        Fit::Stricter(to) if level == ASK => {
+            Some(format!("{} cannot ask for approval: it runs as '{to}' (edits files without asking, commands are denied)", p.agent_name()))
+        }
         _ => None,
+    }
+}
+
+/// The permission level that puts the agents' requests to the user (`miso serve`).
+pub const ASK: &str = "ask";
+
+/// The permission level of review passes: stricter than `read` where `read` is only a promise
+/// (claude runs plan mode, codex its read-only sandbox, agy plan mode). Miso also checks the
+/// working tree afterwards (`chat::review::enforce_read_only`).
+pub const REVIEW: &str = "review";
+
+/// Whether the profile can run a verified read-only review pass: the CLI agents always can; an
+/// ACP agent only when its `[[acp]]` entry maps `read` to a session mode.
+pub fn review_capable(cfg: &Config, p: &Profile) -> bool {
+    match p.agent {
+        AgentKind::Acp => p.acp.as_deref().and_then(|n| cfg.acp_agent(n)).is_some_and(|a| a.modes.contains_key("read")),
+        _ => true,
     }
 }
 
@@ -197,6 +350,16 @@ pub enum Fit {
     Stricter(&'static str),
     /// Not available and nothing stricter exists: the nearest looser level runs (more than asked).
     Looser(&'static str),
+}
+
+impl Fit {
+    /// A level the agent has, asked in place of one it lacks, is still a stricter fit.
+    fn or_stricter(self, level: &'static str) -> Fit {
+        match self {
+            Fit::Native => Fit::Stricter(level),
+            other => other,
+        }
+    }
 }
 
 /// Resolve `level` against the natively supported `native` levels.
@@ -224,7 +387,7 @@ pub fn resolve_level(native: &[&'static str], level: &str) -> Fit {
 }
 
 pub fn permission_fit(kind: AgentKind, level: &str) -> Fit {
-    resolve_level(for_agent(kind).capabilities().permission_levels, level)
+    agent_fit(kind, for_agent(kind).capabilities().permission_levels, level)
 }
 
 /// Visible warning when `kind` would run looser than `level`.
@@ -246,6 +409,26 @@ pub fn permission_warning(kind: AgentKind, level: &str) -> Option<String> {
 /// A level the agent lacks runs as the nearest stricter one, else as the nearest looser one
 /// (`permission_warning` tells the user).
 pub fn headless_permission_args(kind: AgentKind, level: &str) -> Vec<String> {
+    if level == REVIEW {
+        // the strictest read-only mode of each agent (claude's `read` only means "your settings")
+        let v: &[&str] = match kind {
+            AgentKind::Claude => &["--permission-mode", "plan"],
+            AgentKind::Codex => &["-c", "sandbox_mode=\"read-only\""],
+            AgentKind::Antigravity => &["--mode=plan"],
+            AgentKind::Acp => &[],
+        };
+        return v.iter().map(|s| s.to_string()).collect();
+    }
+    if level == ASK && permission_fit(kind, level) == Fit::Native {
+        let v: &[&str] = match kind {
+            // every request comes on stdout and is answered on stdin (stream-json)
+            AgentKind::Claude => &["--permission-mode", "default", "--permission-prompt-tool", "stdio"],
+            // `never` is for `codex exec`, which cannot ask: the app-server turns it to `on-request`
+            AgentKind::Codex => &["-c", "sandbox_mode=\"workspace-write\"", "-c", "approval_policy=\"never\""],
+            _ => &[],
+        };
+        return v.iter().map(|s| s.to_string()).collect();
+    }
     let level = match permission_fit(kind, level) {
         Fit::Native => level,
         Fit::Stricter(l) | Fit::Looser(l) => l,
@@ -266,43 +449,6 @@ pub fn headless_permission_args(kind: AgentKind, level: &str) -> Vec<String> {
         _ => &[],
     };
     v.iter().map(|s| s.to_string()).collect()
-}
-
-/// Arguments that reopen `session` in the agent's native interactive UI, same model/effort.
-pub fn native_resume_args(p: &Profile, session: &str) -> Vec<String> {
-    let mut a: Vec<String> = vec![];
-    match p.agent {
-        AgentKind::Claude => {
-            if let Some(m) = &p.model {
-                a.extend(["--model".into(), m.clone()]);
-            }
-            if let Some(e) = &p.effort {
-                a.extend(["--effort".into(), e.clone()]);
-            }
-            a.extend(["--resume".into(), session.into()]);
-        }
-        AgentKind::Codex => {
-            a.push("resume".into());
-            if let Some(m) = &p.model {
-                a.extend(["-m".into(), m.clone()]);
-            }
-            if let Some(e) = &p.effort {
-                a.extend(["-c".into(), format!("model_reasoning_effort=\"{e}\"")]);
-            }
-            a.push(session.into());
-        }
-        AgentKind::Antigravity => {
-            if let Some(m) = &p.model {
-                a.push(format!("--model={m}"));
-            }
-            if let Some(e) = &p.effort {
-                a.push(format!("--effort={e}"));
-            }
-            a.push(format!("--conversation={session}"));
-        }
-        AgentKind::Acp => {}
-    }
-    a
 }
 
 /// Shorten a value for a one-line display.
@@ -339,13 +485,44 @@ mod interactive_tests {
             strengths: vec![],
             notes: None,
             cost_tier: None,
+            class: crate::fusion::Class::Balanced,
+            class_defaulted: false,
+            roles: vec![],
             extra_args: extra.iter().map(|s| s.to_string()).collect(),
         }
     }
 
     fn args(kind: AgentKind, prompt: &str, resume: Option<&str>) -> Vec<String> {
         let p = prof(kind, &["--extra"]);
-        for_agent(kind).interactive_args(&Launch { exe: "x", profile: &p, prompt, resume }, "uuid-1")
+        for_agent(kind).interactive_args(&Launch { exe: "x", profile: &p, prompt, images: &[], resume }, "uuid-1")
+    }
+
+    /// The main pass keeps the native router: nothing Miso adds takes the subagents away from
+    /// the agent it launches (the read-only review level only restricts what they may write).
+    #[test]
+    fn the_main_pass_never_disables_native_subagents() {
+        let banned = [
+            "--bare",
+            "--tools",
+            "--disallowedTools",
+            "--disallowed-tools",
+            "--allowedTools",
+            "--agents",
+            "--no-subagents",
+            "--disable",
+            "--agent",
+        ];
+        for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Antigravity] {
+            for level in ["read", "edits", "auto", "all"] {
+                let p = prof(kind, &[]);
+                let mut p = p;
+                p.extra_args = headless_permission_args(kind, level);
+                let c = for_agent(kind).command(&Launch { exe: "x", profile: &p, prompt: "p", images: &[], resume: Some("r") });
+                for a in c.get_args().map(|a| a.to_string_lossy().to_string()) {
+                    assert!(!banned.iter().any(|b| a == *b || a.starts_with(&format!("{b}="))), "{kind:?}/{level}: {a}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -376,7 +553,7 @@ mod interactive_tests {
         let c = for_agent(AgentKind::Claude).capabilities();
         assert_eq!(c.permission_levels, ["read", "edits", "auto", "all"]);
         assert!(c.live_approvals && c.choose_session_id && c.reports_limits_in_stream && c.efforts && c.resume && c.compact);
-        assert!(!c.steer && !c.interrupt && !c.app_server);
+        assert!(c.steer && !c.interrupt && !c.app_server);
         let c = for_agent(AgentKind::Codex).capabilities();
         assert_eq!(c.permission_levels, ["read", "edits", "all"]);
         assert!(c.live_approvals && c.app_server && c.steer && c.interrupt && c.resume && c.compact);
@@ -475,6 +652,17 @@ agent = "acp:bare"
         assert_eq!(resolve_level(&["auto", "all"], "edits"), Looser("auto"));
         assert_eq!(resolve_level(&["read", "all"], "auto"), Stricter("read"));
         assert_eq!(resolve_level(&["all"], "read"), Looser("all"));
+    }
+
+    #[test]
+    fn ask_is_native_for_claude_and_codex_and_edits_for_the_others() {
+        assert_eq!(permission_fit(AgentKind::Claude, ASK), Fit::Native);
+        assert_eq!(permission_fit(AgentKind::Codex, ASK), Fit::Native);
+        assert_eq!(permission_fit(AgentKind::Antigravity, ASK), Fit::Stricter("edits"));
+        assert_eq!(headless_permission_args(AgentKind::Antigravity, ASK), ["--mode=accept-edits"]);
+        for k in ALL_KINDS {
+            assert!(!headless_permission_args(k, ASK).iter().any(|a| a.contains("dangerously") || a.contains("danger-full")));
+        }
     }
 
     #[test]

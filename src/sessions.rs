@@ -12,6 +12,8 @@ pub enum Status {
     Starting,
     Running,
     Finished,
+    /// Exit code 0 but no end event: the process ended cleanly, nothing proves the work was done.
+    Suspect,
     Failed,
     Interrupted,
 }
@@ -22,6 +24,7 @@ impl std::fmt::Display for Status {
             Status::Starting => "starting",
             Status::Running => "running",
             Status::Finished => "finished",
+            Status::Suspect => "suspect",
             Status::Failed => "failed",
             Status::Interrupted => "interrupted",
         })
@@ -33,6 +36,9 @@ pub struct Usage {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub cost_usd: Option<f64>,
+    /// The part of `input_tokens` read from the prompt cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
 }
 
 impl Usage {
@@ -77,6 +83,18 @@ pub struct RunRecord {
     /// Model actually used as reported by the CLI (e.g. alias resolved).
     #[serde(default)]
     pub model: Option<String>,
+    /// Part played in a reviewed turn: main, judge, critic, escalate or revise.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// What a reviewer concluded: accept, revise, reject or unknown.
+    #[serde(default)]
+    pub verdict: Option<String>,
+    /// Issues the reviewer listed.
+    #[serde(default)]
+    pub issues: Option<u32>,
+    /// A read-only review pass wrote files anyway (they were put back).
+    #[serde(default)]
+    pub wrote_during_review: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -92,6 +110,58 @@ pub struct Task {
     pub status: Status,
     #[serde(default)]
     pub runs: Vec<RunRecord>,
+    /// Fusion tier in force when the task was routed (eco, standard, high, max).
+    #[serde(default)]
+    pub tier: Option<String>,
+    /// How the turn was handled: single, cascade or critique.
+    #[serde(default)]
+    pub pattern: Option<String>,
+    /// Kind of request read from the prompt (bugfix, feature...); main passes only.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Passes of one reviewed turn share this id.
+    #[serde(default)]
+    pub chain_id: Option<String>,
+    /// The user put the turn's files back with /undo within the next 2 user turns.
+    #[serde(default)]
+    pub undone: bool,
+    /// The user switched agent or model by hand right after this turn.
+    #[serde(default)]
+    pub overridden: bool,
+    /// The fusion table rule that set the class this turn required.
+    #[serde(default)]
+    pub class_rule: Option<String>,
+    /// What the continuity step decided (keep or switch, which rule, what a switch would cost).
+    #[serde(default)]
+    pub continuity: Option<crate::fusion::continuity::Record>,
+    /// The fusion table rule that chose the pattern (high and max turns).
+    #[serde(default)]
+    pub pattern_rule: Option<String>,
+    /// Why a multi-agent plan fell back to one agent (no judge, no other family...).
+    #[serde(default)]
+    pub fallback: Option<String>,
+    /// Reviewers left out of this turn ("agent: why").
+    #[serde(default)]
+    pub skipped_reviewers: Vec<String>,
+    /// What the agent was told of the conversation it had missed.
+    #[serde(default)]
+    pub handoff: Option<HandoffRecord>,
+    /// The agent that failed on the same message just before (automatic failover).
+    #[serde(default)]
+    pub took_over_from: Option<crate::registry::AgentKind>,
+}
+
+/// The size of one context handoff.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HandoffRecord {
+    pub chars: usize,
+    /// What it could have taken.
+    pub budget_chars: usize,
+    /// Turns the agent had missed, and those of them that did not fit.
+    pub turns: usize,
+    pub omitted: usize,
+    /// Only the turns since its last one (else the whole conversation).
+    pub delta: bool,
 }
 
 /// Last known state of a quota window, as reported by an agent CLI.
@@ -111,18 +181,60 @@ struct Data {
     limits: Vec<LimitSnapshot>,
 }
 
+/// Exclusive access to `tasks.json`: a mutex for the threads of this process and an advisory
+/// `flock` on `tasks.json.lock` for the other processes. Released on drop.
+struct FileLock {
+    _guard: std::sync::MutexGuard<'static, ()>,
+    file: Option<std::fs::File>,
+}
+
+impl FileLock {
+    fn take(tasks: &Path) -> FileLock {
+        static PROCESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let guard = PROCESS.lock().unwrap_or_else(|e| e.into_inner());
+        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(tasks.with_extension("json.lock")).ok();
+        if let Some(f) = &file {
+            use std::os::fd::AsRawFd;
+            // SAFETY: flock(2) on a descriptor we own.
+            unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) };
+        }
+        FileLock { _guard: guard, file }
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        if let Some(f) = &self.file {
+            use std::os::fd::AsRawFd;
+            // SAFETY: as above.
+            unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_UN) };
+        }
+    }
+}
+
 pub struct Store {
     path: PathBuf,
     data: Data,
     pub warning: Option<String>,
 }
 
+/// A fresh id for a chain of passes: `c` and the time in milliseconds, in hex.
+pub fn new_id() -> String {
+    let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    format!("c{millis:x}")
+}
+
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// An environment variable under its `MISO_<name>` name, else under the former `SR_<name>`.
+pub fn env_pref(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(format!("MISO_{name}")).or_else(|| std::env::var_os(format!("SR_{name}")))
+}
+
 pub fn default_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("SR_STATE_DIR") {
+    if let Some(d) = env_pref("STATE_DIR") {
         return PathBuf::from(d);
     }
     state_base().join("miso")
@@ -142,9 +254,9 @@ fn config_base() -> Option<PathBuf> {
 
 /// The project was called Smart Router: its folders (`~/.config/smart-router`,
 /// `~/.local/state/smart-router`) are moved to the `miso` ones once, when those do not exist yet.
-/// Not when the folders are chosen with `SR_STATE_DIR` / `SR_CONFIG` (tests, isolated runs).
+/// Not when the folders are chosen with `MISO_STATE_DIR` / `MISO_CONFIG` (or the older `SR_*`) (tests, isolated runs).
 pub fn migrate_old_dirs() {
-    if std::env::var_os("SR_STATE_DIR").is_some() || std::env::var_os("SR_CONFIG").is_some() {
+    if env_pref("STATE_DIR").is_some() || env_pref("CONFIG").is_some() {
         return;
     }
     let mut pairs = vec![(state_base().join("smart-router"), state_base().join("miso"))];
@@ -184,18 +296,42 @@ impl Store {
         Ok(Store { path, data, warning })
     }
 
-    /// Atomic write (temp file + rename).
+    /// Atomic write (temp file + rename), under the file lock.
     pub fn save(&mut self) -> Result<(), String> {
+        let _lock = FileLock::take(&self.path);
+        self.save_unlocked()
+    }
+
+    /// Open, change and save in one step under the file lock, so that concurrent writers (the
+    /// passes of a reviewed turn, several threads, another `miso`) never lose each other's records.
+    pub fn update<R>(dir: &Path, f: impl FnOnce(&mut Store) -> R) -> Result<R, String> {
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        let _lock = FileLock::take(&dir.join("tasks.json"));
+        let mut store = Store::open(dir)?;
+        let r = f(&mut store);
+        store.save_unlocked()?;
+        Ok(r)
+    }
+
+    fn save_unlocked(&mut self) -> Result<(), String> {
         self.data.version = 1;
-        let tmp = self.path.with_extension("json.tmp");
+        // a temp name of its own: two writers never share (and truncate) one file
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let tmp =
+            self.path.with_extension(format!("json.tmp.{}.{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
         let text = serde_json::to_string_pretty(&self.data).map_err(|e| e.to_string())?;
         std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| format!("cannot write {}: {e}", self.path.display()))
+        std::fs::rename(&tmp, &self.path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("cannot write {}: {e}", self.path.display())
+        })
     }
 
     pub fn create_task(&mut self, project: &str, profile: Profile, decision: DecisionRecord) -> String {
         let millis = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-        let id = format!("t{millis:x}");
+        // the counter keeps two tasks created in the same millisecond apart
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = format!("t{millis:x}{:02x}", SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % 256);
         let t = now();
         self.data.tasks.push(Task {
             id: id.clone(),
@@ -207,8 +343,63 @@ impl Store {
             native_session_id: None,
             status: Status::Starting,
             runs: vec![],
+            tier: None,
+            pattern: None,
+            kind: None,
+            chain_id: None,
+            undone: false,
+            overridden: false,
+            class_rule: None,
+            continuity: None,
+            pattern_rule: None,
+            fallback: None,
+            skipped_reviewers: vec![],
+            handoff: None,
+            took_over_from: None,
         });
         id
+    }
+
+    /// Change one task in place and save (learning marks set after the run ended).
+    pub fn annotate(dir: &Path, task_id: &str, f: impl FnOnce(&mut Task)) {
+        let _ = Store::update(dir, |store| {
+            if let Some(t) = store.task_mut(task_id) {
+                f(t);
+            }
+        });
+    }
+
+    /// Copy `tasks.json` to `tasks.json.bak` (replacing an older copy). Nothing to copy: Ok(None).
+    pub fn backup(&self) -> Result<Option<PathBuf>, String> {
+        if !self.path.exists() {
+            return Ok(None);
+        }
+        let bak = self.path.with_extension("json.bak");
+        std::fs::copy(&self.path, &bak).map_err(|e| format!("cannot write {}: {e}", bak.display()))?;
+        Ok(Some(bak))
+    }
+
+    /// Forget what the learning reads: every task goes, except the latest one of each project
+    /// (kept so `miso continue` still resumes), which loses its learning marks. Quota snapshots
+    /// stay. Returns (removed, kept). The caller backs up first and saves.
+    pub fn reset_learning(&mut self) -> (usize, usize) {
+        let before = self.data.tasks.len();
+        let mut latest: std::collections::HashMap<String, (u64, String)> = std::collections::HashMap::new();
+        for t in &self.data.tasks {
+            let key = (t.created_at, t.id.clone());
+            let e = latest.entry(t.project.clone()).or_insert_with(|| key.clone());
+            if key > *e {
+                *e = key;
+            }
+        }
+        self.data.tasks.retain(|t| latest.get(&t.project).is_some_and(|(_, id)| *id == t.id));
+        for t in &mut self.data.tasks {
+            (t.tier, t.pattern, t.kind, t.chain_id, t.undone, t.overridden) = (None, None, None, None, false, false);
+            for r in &mut t.runs {
+                (r.role, r.verdict, r.issues, r.wrote_during_review) = (None, None, None, false);
+            }
+        }
+        (before - self.data.tasks.len(), self.data.tasks.len())
     }
 
     pub fn task_mut(&mut self, id: &str) -> Option<&mut Task> {
@@ -249,7 +440,7 @@ impl Store {
         let mut o = (0, 0, 0);
         for r in self.data.tasks.iter().filter(|t| t.profile.id == profile_id).flat_map(|t| &t.runs) {
             match r.status {
-                Status::Finished => o.0 += 1,
+                Status::Finished | Status::Suspect => o.0 += 1,
                 Status::Failed => o.1 += 1,
                 Status::Interrupted => o.2 += 1,
                 _ => {}
@@ -282,10 +473,69 @@ mod tests {
     use crate::registry::tests::SAMPLE;
     use crate::registry::Config;
 
+    #[test]
+    fn miso_env_names_win_over_the_former_sr_ones() {
+        std::env::set_var("SR_ENVPREF_T", "old");
+        assert_eq!(env_pref("ENVPREF_T").unwrap(), "old");
+        std::env::set_var("MISO_ENVPREF_T", "new");
+        assert_eq!(env_pref("ENVPREF_T").unwrap(), "new");
+        std::env::remove_var("MISO_ENVPREF_T");
+        std::env::remove_var("SR_ENVPREF_T");
+        assert!(env_pref("ENVPREF_T").is_none());
+    }
+
     fn tmpdir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("sr-store-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn concurrent_writers_lose_no_record_and_never_reset_the_history() {
+        let dir = tmpdir("concurrent");
+        let cfg = Config::parse(SAMPLE).unwrap();
+        let profile = cfg.profiles[0].clone();
+        let hs: Vec<_> = (0..8)
+            .map(|i| {
+                let (dir, profile) = (dir.clone(), profile.clone());
+                std::thread::spawn(move || {
+                    for j in 0..10 {
+                        let (p, rec) = (
+                            profile.clone(),
+                            DecisionRecord {
+                                source: crate::selector::Source::Manual,
+                                reason: format!("{i}-{j}"),
+                                selector_usage: None,
+                                selector_called: false,
+                            },
+                        );
+                        let id = Store::update(&dir, |s| s.create_task("proj", p, rec)).unwrap();
+                        Store::annotate(&dir, &id, |t| t.tier = Some("high".into()));
+                    }
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        let s = Store::open(&dir).unwrap();
+        assert!(s.warning.is_none(), "{:?}", s.warning);
+        assert_eq!(s.tasks().len(), 80);
+        assert!(s.tasks().iter().all(|t| t.tier.as_deref() == Some("high")));
+        let ids: std::collections::HashSet<&str> = s.tasks().iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids.len(), 80, "task ids are unique");
+        // no temp file is left behind
+        assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains(".tmp")));
+    }
+
+    #[test]
+    fn a_corrupt_file_is_kept_aside_not_lost() {
+        let dir = tmpdir("corrupt-kept");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tasks.json"), "{ not json").unwrap();
+        let s = Store::open(&dir).unwrap();
+        assert!(s.warning.is_some());
+        assert!(std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("tasks.json.corrupt-")));
     }
 
     #[test]
@@ -309,6 +559,77 @@ mod tests {
         assert_eq!(t.profile.id, "codex-fast");
         assert_eq!(t.decision, rec);
         assert!(s.latest_for("/other").is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn old_tasks_json_without_learning_fields_still_loads() {
+        let dir = tmpdir("old");
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = Config::parse(SAMPLE).unwrap();
+        let profile = serde_json::to_value(&cfg.profiles[0]).unwrap();
+        let old = serde_json::json!({"version": 1, "tasks": [{
+            "id": "t1", "project": "/p", "created_at": 1, "updated_at": 2,
+            "profile": profile,
+            "decision": {"source": {"kind": "llm"}, "reason": "r", "selector_usage": null},
+            "native_session_id": null, "status": "finished",
+            "runs": [{"kind": "run", "started_at": 1, "duration_ms": 5, "status": "finished", "exit_code": 0,
+                      "usage": {"input_tokens": null, "output_tokens": null, "cost_usd": null},
+                      "summary": null, "error": null}]
+        }]});
+        std::fs::write(dir.join("tasks.json"), old.to_string()).unwrap();
+        let s = Store::open(&dir).unwrap();
+        assert!(s.warning.is_none(), "{:?}", s.warning);
+        let t = &s.tasks()[0];
+        assert!(t.tier.is_none() && t.pattern.is_none() && t.kind.is_none() && t.chain_id.is_none());
+        assert!(!t.undone && !t.overridden);
+        let r = &t.runs[0];
+        assert!(r.role.is_none() && r.verdict.is_none() && r.issues.is_none() && !r.wrote_during_review);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn annotate_changes_one_task() {
+        let dir = tmpdir("annotate");
+        let cfg = Config::parse(SAMPLE).unwrap();
+        let rec = DecisionRecord { source: Source::Llm, reason: "r".into(), selector_usage: None, selector_called: true };
+        let mut s = Store::open(&dir).unwrap();
+        let id = s.create_task("/p", cfg.profiles[0].clone(), rec);
+        s.save().unwrap();
+        Store::annotate(&dir, &id, |t| t.undone = true);
+        Store::annotate(&dir, "nope", |t| t.undone = true);
+        assert!(Store::open(&dir).unwrap().tasks()[0].undone);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reset_keeps_the_latest_task_of_each_project_without_marks_and_backs_up() {
+        let dir = tmpdir("reset");
+        let cfg = Config::parse(SAMPLE).unwrap();
+        let rec = DecisionRecord { source: Source::Llm, reason: "r".into(), selector_usage: None, selector_called: true };
+        let mut s = Store::open(&dir).unwrap();
+        assert_eq!(s.backup().unwrap(), None);
+        for (p, at) in [("/a", 1u64), ("/a", 2), ("/a", 3), ("/b", 1)] {
+            let id = s.create_task(p, cfg.profiles[0].clone(), rec.clone());
+            let t = s.task_mut(&id).unwrap();
+            t.id = format!("{p}{at}");
+            t.created_at = at;
+            t.undone = true;
+            t.tier = Some("high".into());
+        }
+        s.save().unwrap();
+        let bak = s.backup().unwrap().unwrap();
+        assert!(bak.ends_with("tasks.json.bak"));
+        assert_eq!(s.reset_learning(), (2, 2));
+        s.save().unwrap();
+        let s = Store::open(&dir).unwrap();
+        let mut ids: Vec<&str> = s.tasks().iter().map(|t| t.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, ["/a3", "/b1"]);
+        assert!(s.tasks().iter().all(|t| !t.undone && t.tier.is_none()));
+        // the backup still holds everything
+        let old: Data = serde_json::from_str(&std::fs::read_to_string(bak).unwrap()).unwrap();
+        assert_eq!(old.tasks.len(), 4);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

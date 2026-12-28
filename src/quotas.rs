@@ -13,7 +13,7 @@ use crate::sessions::{now, LimitSnapshot};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Window {
@@ -77,34 +77,16 @@ impl AgentQuota {
 /// Run a read-only CLI command with a timeout, from a neutral cwd (temp dir) so it does
 /// not touch the user's project history.
 fn run(exe: &Path, args: &[&str], secs: u64) -> Result<String, String> {
-    let mut child = Command::new(exe)
-        .args(args)
-        .current_dir(std::env::temp_dir())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let mut stdout = child.stdout.take().expect("piped");
-    let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
-    });
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(st)) => {
-                let out = reader.join().unwrap_or_default();
-                return if st.success() { Ok(out) } else { Err(format!("exit {}", st.code().unwrap_or(-1))) };
-            }
-            Ok(None) if start.elapsed() < Duration::from_secs(secs) => std::thread::sleep(Duration::from_millis(100)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("timeout {secs}s"));
-            }
-        }
+    let mut cmd = Command::new(exe);
+    cmd.args(args).current_dir(std::env::temp_dir());
+    let o = crate::proc::run_with_timeout(&mut cmd, None, Duration::from_secs(secs)).map_err(|e| e.to_string())?;
+    if o.timed_out {
+        return Err(format!("timeout {secs}s"));
+    }
+    if o.success() {
+        Ok(o.stdout)
+    } else {
+        Err(format!("exit {}", o.code()))
     }
 }
 
@@ -146,9 +128,80 @@ pub fn parse_claude_usage(text: &str) -> Vec<QuotaRow> {
             "week" => Window::Week,
             w => Window::Other(w.to_string()),
         };
-        rows.push(QuotaRow { scope, window, used: Some(pct / 100.0), resets_at: None, reset_text });
+        let resets_at = reset_text.as_deref().and_then(|t| parse_claude_reset(t, crate::sessions::now()));
+        rows.push(QuotaRow { scope, window, used: Some(pct / 100.0), resets_at, reset_text });
     }
     rows
+}
+
+/// The reset Claude prints, `Nov 17, 7:30pm (Europe/Paris)` or `4pm (Europe/Paris)`, as a Unix
+/// time. The zone in brackets is the user's own, so the date is read in local time; a time with
+/// no date is the next one to come, a date with no year the next one too.
+pub fn parse_claude_reset(text: &str, now: u64) -> Option<u64> {
+    let text = text.split('(').next()?.trim().trim_end_matches(',');
+    let (date, time) = match text.rsplit_once(',') {
+        Some((d, t)) => (Some(d.trim()), t.trim()),
+        None => match text.rsplit_once(" at ") {
+            Some((d, t)) => (Some(d.trim()), t.trim()),
+            None => (None, text),
+        },
+    };
+    let time = time.to_ascii_lowercase();
+    let (clock, pm) = if let Some(c) = time.strip_suffix("pm") { (c.trim(), true) } else { (time.strip_suffix("am")?.trim(), false) };
+    let (h, m) = match clock.split_once(':') {
+        Some((h, m)) => (h.parse::<i32>().ok()?, m.parse::<i32>().ok()?),
+        None => (clock.parse::<i32>().ok()?, 0),
+    };
+    if !(1..=12).contains(&h) || !(0..60).contains(&m) {
+        return None;
+    }
+    let hour = h % 12 + if pm { 12 } else { 0 };
+    let today = local_tm(now)?;
+    let (mut year, mon, day) = match date {
+        Some(d) => {
+            let mut it = d.split_whitespace();
+            let word = it.next().filter(|w| w.len() >= 3 && w.is_char_boundary(3))?;
+            let mon = MONTHS.iter().position(|x| word[..3].eq_ignore_ascii_case(x))? as i32;
+            let day = it.next()?.trim_end_matches(',').parse::<i32>().ok()?;
+            (today.tm_year, mon, day)
+        }
+        None => (today.tm_year, today.tm_mon, today.tm_mday),
+    };
+    let mut at = local_time(year, mon, day, hour, m)?;
+    if date.is_none() && at <= now {
+        at = local_time(year, mon, day + 1, hour, m)?;
+    } else if date.is_some() && at + 86_400 < now {
+        year += 1;
+        at = local_time(year, mon, day, hour, m)?;
+    }
+    Some(at)
+}
+
+const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+fn local_tm(t: u64) -> Option<libc::tm> {
+    let t = t as libc::time_t;
+    // SAFETY: localtime_r only writes the tm we hand it.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        (!libc::localtime_r(&t, &mut tm).is_null()).then_some(tm)
+    }
+}
+
+/// `year` counts from 1900 and `mon` from 0, as in `struct tm`; mktime normalises overflows.
+fn local_time(year: i32, mon: i32, day: i32, hour: i32, min: i32) -> Option<u64> {
+    // SAFETY: mktime reads and normalises the tm we own.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        tm.tm_year = year;
+        tm.tm_mon = mon;
+        tm.tm_mday = day;
+        tm.tm_hour = hour;
+        tm.tm_min = min;
+        tm.tm_isdst = -1;
+        let t = libc::mktime(&mut tm);
+        (t >= 0).then_some(t as u64)
+    }
 }
 
 /// Attach exact reset times from the last `rate_limit_event` seen by `miso` (same windows).
@@ -395,8 +448,13 @@ fn codex_app_server(exe: &Path, timeout: Duration) -> Result<AgentQuota, String>
 
 /// One read-only JSON-RPC call to `codex app-server` (initialize, then `method`); returns its result.
 pub fn codex_rpc(exe: &Path, method: &str, timeout: Duration) -> Result<serde_json::Value, String> {
+    codex_rpc_params(exe, method, serde_json::json!({}), timeout)
+}
+
+/// Like [`codex_rpc`] with explicit request params.
+pub fn codex_rpc_params(exe: &Path, method: &str, params: serde_json::Value, timeout: Duration) -> Result<serde_json::Value, String> {
     use std::io::{BufRead, Write};
-    use std::process::{Command, Stdio};
+    use std::process::Command;
     let mut child = Command::new(exe)
         .arg("app-server")
         .current_dir(std::env::temp_dir())
@@ -422,7 +480,7 @@ pub fn codex_rpc(exe: &Path, method: &str, timeout: Duration) -> Result<serde_js
     for m in msgs {
         let _ = writeln!(stdin, "{m}");
     }
-    let _ = writeln!(stdin, "{}", serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": {}}));
+    let _ = writeln!(stdin, "{}", serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params}));
     let _ = stdin.flush();
     let end = std::time::Instant::now() + timeout;
     let res = loop {
@@ -578,6 +636,24 @@ mod tests {
         assert_eq!((&r[0].window, r[0].used), (&Window::Session, Some(0.06)));
         assert_eq!(r[0].reset_text.as_deref(), Some("Nov 17, 7:30pm (Europe/Paris)"));
         assert_eq!((&r[1].window, r[1].scope.as_str(), r[1].used), (&Window::Week, "all models", Some(0.26)));
+    }
+
+    #[test]
+    fn claude_reset_text_becomes_a_time_to_come() {
+        let now = super::local_time(126, 10, 17, 12, 0).unwrap(); // Nov 17 2026, noon local
+        assert_eq!(parse_claude_reset("Nov 17, 7:30pm (Europe/Paris)", now), super::local_time(126, 10, 17, 19, 30));
+        assert_eq!(parse_claude_reset("Nov 20, 4pm (Europe/Paris)", now), super::local_time(126, 10, 20, 16, 0));
+        // a time alone: today if still to come, else tomorrow
+        assert_eq!(parse_claude_reset("3pm (Europe/Paris)", now), super::local_time(126, 10, 17, 15, 0));
+        assert_eq!(parse_claude_reset("11am (Europe/Paris)", now), super::local_time(126, 10, 18, 11, 0));
+        assert_eq!(parse_claude_reset("12am", now), super::local_time(126, 10, 18, 0, 0));
+        // a date already gone by is next year's
+        assert_eq!(parse_claude_reset("Jan 2, 9am (Europe/Paris)", now), super::local_time(127, 0, 2, 9, 0));
+        assert_eq!(parse_claude_reset("soon", now), None);
+        // the current wording, with the elapsed share of the window before the reset
+        let r = parse_claude_usage("Current session: 8% used · 3h 53m of 5h · resets Dec 23, 12pm (Europe/Paris)");
+        assert_eq!((r[0].used, r[0].reset_text.as_deref()), (Some(0.08), Some("Dec 23, 12pm (Europe/Paris)")));
+        assert!(r[0].resets_at.is_some());
     }
 
     #[test]

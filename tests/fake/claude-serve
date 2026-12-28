@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Fake `claude` for the app-server tests: streams text, runs a command, writes a file.
+# FAKE_PROMPTS: a file that gets each prompt, one JSON line [agent, argv, prompt].
+# FAKE_SLEEP=n keeps the turn open n seconds (interrupt tests). Records argv in $FAKE_LOG.
+echo "$*" >> "${FAKE_LOG:-/dev/null}"
+[ "$*" = "-p /model" ] && { echo 'Usage: /model <name>. Available: sonnet, opus, haiku, fable, best, or a full model ID.'; exit 0; }
+case "$*" in *"/usage"*)  # the quota probe
+  echo '{"result":"Current session: 25% used · resets 7pm (UTC)\nCurrent week (all models): 8% used · resets Nov 20, 7pm (UTC)"}'
+  exit 0 ;;
+esac
+case "$*" in
+  *"--input-format stream-json"*)  # realtime input: the first line is the prompt, the stdin stays open
+    IFS= read -r first
+    prompt=$(printf '%s' "$first" | python3 -c 'import json,sys; c=json.load(sys.stdin)["message"]["content"]; print(c if isinstance(c,str) else "".join(b.get("text","") for b in c),end="")')
+    export FAKE_FIRST_UUID=$(printf '%s' "$first" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("uuid",""),end="")')
+    export FAKE_FIRST_LINE="$first"
+    export FAKE_ARGV="$*"
+    case "$first" in *'"type":"image"'*) exec python3 "$(dirname "$0")/claude-live.py" "$prompt" ;; esac
+    case "$prompt" in *"live:"*) exec python3 "$(dirname "$0")/claude-live.py" "$prompt" ;; esac
+    echo "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":$(printf '%s' "$prompt" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')}]},\"parent_tool_use_id\":null,\"uuid\":\"$FAKE_FIRST_UUID\"}" ;;
+  *) prompt=$(cat) ;;
+esac
+[ -n "$FAKE_PROMPTS" ] && printf '%s' "$prompt" | python3 -c 'import json,sys; print(json.dumps(["claude", sys.argv[1], sys.stdin.read()]))' "$*" >> "$FAKE_PROMPTS"
+[ -n "$FAKE_PID" ] && echo $$ > "$FAKE_PID"
+sid="fake-serve-session"
+# FAKE_LIMIT: out of quota (limit), logged out (auth), or out of quota once a file was written (late)
+fail() { echo "{\"type\":\"result\",\"subtype\":\"error\",\"is_error\":true,\"result\":\"$1\",\"session_id\":\"$sid\"}"; exit 1; }
+echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$sid\",\"model\":\"fake-model\"}"
+case "$FAKE_LIMIT" in
+  limit) fail "Claude AI usage limit reached|$(( $(date +%s) + 3600 ))" ;;
+  auth) fail "Not logged in · Please run /login" ;;
+  late)
+    echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"w0","name":"Write","input":{"file_path":"half.txt","content":"half"}}]}}'
+    echo half > half.txt
+    echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"w0","content":"ok"}]}}'
+    fail "Claude AI usage limit reached|$(( $(date +%s) + 3600 ))" ;;
+esac
+echo "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"unifiedWindows\":{\"five_hour\":{\"utilization\":0.31,\"resetsAt\":$(( $(date +%s) + 3600 ))},\"seven_day\":{\"utilization\":0.09,\"resetsAt\":$(( $(date +%s) + 86400 ))}}}}"
+echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Looking "}}}'
+echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"around."}}}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Looking around."}]}}'
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo hi"}}]}}'
+echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"hi"}]}}'
+case "$prompt" in *"use agents"*)  # two parallel native subagents, as `claude -p --output-format stream-json` reports them
+  echo '{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"ag1","name":"Agent","input":{"subagent_type":"Explore","description":"List the files","prompt":"list"}},{"type":"tool_use","id":"ag2","name":"Agent","input":{"subagent_type":"worker","description":"Edit the docs","prompt":"edit"}}]}}'
+  sleep 0.4
+  echo '{"type":"assistant","parent_tool_use_id":"ag1","message":{"usage":{"input_tokens":10,"output_tokens":90},"content":[{"type":"tool_use","id":"s1","name":"Bash","input":{"command":"ls"}}]}}'
+  echo '{"type":"assistant","parent_tool_use_id":"ag2","message":{"usage":{"input_tokens":20,"output_tokens":180},"content":[{"type":"tool_use","id":"s2","name":"Read","input":{"file_path":"docs.md"}}]}}'
+  echo '{"type":"user","parent_tool_use_id":"ag1","message":{"content":[{"type":"tool_result","tool_use_id":"s1","content":"a b"}]}}'
+  sleep "${FAKE_AGENTS_SLEEP:-1.2}"
+  echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"ag1","content":"2 files"}]}}'
+  echo '{"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"ag2","content":"done"}]}}' ;;
+esac
+[ -n "$FAKE_EXTRA_FILE" ] && [ ! -e "$FAKE_EXTRA_FILE" ] && printf 'not the draft\n' > "$FAKE_EXTRA_FILE"
+case "$*" in *"--model e"*) printf 'better\n' > hello.txt; echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"escalated: fixed\"}]}}"; echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"escalated: fixed\",\"session_id\":\"$sid\",\"total_cost_usd\":0.02,\"usage\":{\"input_tokens\":20,\"output_tokens\":9}}"; exit 0 ;; esac
+if [ -n "$FAKE_HANG" ]; then case "$*:$prompt" in *"--resume"*"fix the greeting"*)  # a revision that never calls the model
+  touch "$FAKE_HANG"; sleep 30; exit 1 ;;
+esac; fi
+case "$prompt" in "two calls"*) printf 'hello\n' > hello.txt ;; esac
+case "$prompt" in "two calls"*)  # two model calls, then the totals of the turn
+  echo '{"type":"assistant","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":80,"output_tokens":10},"content":[]}}'
+  echo '{"type":"assistant","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":120,"output_tokens":20},"content":[{"type":"text","text":"done"}]}}'
+  echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"session_id\":\"$sid\",\"usage\":{\"input_tokens\":8900,\"output_tokens\":100}}"
+  exit 0 ;;
+esac
+case "$prompt" in *"show image"*)  # reads an image kept outside the working tree
+  img="${TMPDIR:-/tmp}/miso-fake-pic-$$.png"
+  printf '\211PNG\r\n\032\n' > "$img"
+  echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t3\",\"name\":\"Read\",\"input\":{\"file_path\":\"$img\"}}]}}"
+  echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t3","content":"image"}]}}' ;;
+esac
+case "$prompt" in *"edit readme"*)  # edits a tracked file, the way claude announces it before running it
+  echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t4\",\"name\":\"Edit\",\"input\":{\"file_path\":\"$PWD/README\",\"old_string\":\"x\",\"new_string\":\"x\\ny\"}}]}}"
+  sleep 0.3; printf 'x\ny\n' > README
+  echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t4","content":"ok"}]}}' ;;
+esac
+case "$prompt" in *"shell swap"*)  # deletes a file and creates another through the shell only
+  echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t5","name":"Bash","input":{"command":"rm old.py && cat > snake.py"}}]}}'
+  rm old.py; printf 'print(1)\nprint(2)\n' > snake.py
+  echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t5","content":""}]}}'
+  echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}}"
+  echo '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"s","usage":{"input_tokens":1,"output_tokens":1}}'
+  exit 0 ;;
+esac
+printf 'hello\n' > hello.txt
+echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t2\",\"name\":\"Write\",\"input\":{\"file_path\":\"$PWD/hello.txt\",\"content\":\"hello\"}}]}}"
+echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"ok"}]}}'
+if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
+echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"done: $prompt\"}]}}"
+echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done: $prompt\",\"session_id\":\"$sid\",\"total_cost_usd\":0.01,\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}"
