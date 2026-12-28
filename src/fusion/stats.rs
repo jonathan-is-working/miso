@@ -113,7 +113,7 @@ pub fn is_reviewer(role: Option<&str>) -> bool {
 }
 
 /// A pass of the main agent: not a reviewer, not an escalation or revision.
-fn is_main(role: Option<&str>) -> bool {
+pub fn is_main(role: Option<&str>) -> bool {
     matches!(role, None | Some("main"))
 }
 
